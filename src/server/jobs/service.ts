@@ -190,16 +190,13 @@ export const jobCoreLayer = (
           }),
         );
 
-      const saveProgress = (
-        id: string,
-        { fileName, sizeBytes, doneBytes, speedBps }: EngineProgress,
-      ) =>
-        save(id, {
-          doneBytes,
-          speedBps,
-          ...(fileName === null ? {} : { fileName }),
-          ...(sizeBytes === null ? {} : { sizeBytes }),
-        });
+      /** What an engine's snapshot changes in a job. */
+      const progressPatch = ({ fileName, sizeBytes, doneBytes, speedBps }: EngineProgress) => ({
+        doneBytes,
+        speedBps,
+        ...(fileName === null ? {} : { fileName }),
+        ...(sizeBytes === null ? {} : { sizeBytes }),
+      });
 
       const transfer = (record: JobRecord) =>
         Effect.gen(function* () {
@@ -213,23 +210,34 @@ export const jobCoreLayer = (
           const cookies = record.cookies ? yield* cipher.open(record.id, record.cookies) : [];
           yield* engine
             .download(engineRequest(record, cookies))
-            .pipe(Stream.runForEach((progress) => saveProgress(record.id, progress)));
+            .pipe(Stream.runForEach((progress) => save(record.id, progressPatch(progress))));
         });
 
-      const publish = (record: JobRecord) =>
-        engine
-          .publish(engineRequest(record, []))
-          .pipe(Effect.flatMap((progress) => saveProgress(record.id, progress)));
+      /**
+       * Records a published file, with its outcome in one write. The file is in
+       * place, so a storage error is retried rather than failing the job.
+       */
+      const recordDone = (id: string, published: EngineProgress) =>
+        finish(id, "done", { ...progressPatch(published), error: null }).pipe(
+          Effect.catchDefect(() => Effect.fail("storage" as const)),
+          Effect.retry({
+            schedule: Schedule.spaced(options.storageRetryMillis ?? 1000),
+            times: 3,
+          }),
+          Effect.catch(() =>
+            Effect.logError(`Job ${id}: its file is saved, but that could not be recorded`),
+          ),
+        );
 
       /** Records how a download ended. An interrupted one is not ours to record. */
       const settle = (
         record: JobRecord,
-        exit: Exit.Exit<unknown, EngineError | HostUnresolved | CookiesUnreadable>,
+        exit: Exit.Exit<EngineProgress, EngineError | HostUnresolved | CookiesUnreadable>,
       ): Effect.Effect<void> =>
         Effect.gen(function* () {
           if (Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)) return;
           if (Exit.isSuccess(exit)) {
-            yield* finish(record.id, "done", { error: null });
+            yield* recordDone(record.id, exit.value);
           } else {
             const failure = Exit.findErrorOption(exit);
             let reason = "Unexpected error";
@@ -268,7 +276,7 @@ export const jobCoreLayer = (
       const run = (record: JobRecord) =>
         Effect.uninterruptibleMask((restore) =>
           restore(transfer(record)).pipe(
-            Effect.andThen(publish(record)),
+            Effect.andThen(engine.publish(engineRequest(record, []))),
             Effect.exit,
             Effect.flatMap((exit) => settle(record, exit)),
           ),
@@ -401,11 +409,11 @@ export const jobCoreLayer = (
               yield* findIn(id, cancellable);
               yield* stop(id);
               const record = yield* findIn(id, cancellable);
-              // Files first: a crash in between must not leave them orphaned. If
-              // they stay, the job is stopped all the same, and can be cancelled again.
-              yield* discard(record).pipe(
-                Effect.tapCause(() => save(id, { state: "paused", speedBps: 0 })),
-              );
+              // Recorded as stopped before anything is deleted: if deleting fails,
+              // or Hoard stops here, the job stays put and can be cancelled again.
+              yield* save(id, { state: "paused", speedBps: 0 });
+              // Files before the final state: a crash must not leave them orphaned.
+              yield* discard(record);
               return toJob(yield* finish(id, "cancelled"));
             }),
           ),

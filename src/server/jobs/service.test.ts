@@ -26,7 +26,12 @@ const fakeEngine = () => {
   /** Bytes each job last reported, which a publish reports again. */
   const done = new Map<string, number>();
   /** Lets a test hold a publish open, or make `discard` fail. */
-  const control = { publishing: false, publishGate: Promise.resolve(), discardFails: false };
+  const control = {
+    publishing: false,
+    publishGate: Promise.resolve(),
+    discardFails: false,
+    onDiscard: (_jobId: string): void => {},
+  };
   const layer = Layer.succeed(DownloadEngine, {
     download: (job) =>
       Stream.callback<EngineProgress, EngineError>((queue) =>
@@ -47,6 +52,7 @@ const fakeEngine = () => {
       }),
     discard: (job) =>
       Effect.sync(() => {
+        control.onDiscard(job.jobId);
         if (control.discardFails) throw new Error("Permission denied");
         discarded.push(job.jobId);
       }),
@@ -277,8 +283,6 @@ describe("running jobs", () => {
       ["downloading", 0],
       ["downloading", 4],
       ["downloading", 10],
-      // What `publish` reports, before the job is marked done.
-      ["downloading", 10],
       ["done", 10],
     ]);
     expect(seen.at(-1)).toMatchObject({ fileName: "a (1).bin", speedBps: 0, error: null });
@@ -407,7 +411,7 @@ describe("pause, resume, cancel", () => {
 
 describe("failures around the engine", () => {
   test("a pause that arrives while the file is published leaves the job done", async () => {
-    const { engine, start, create } = setup();
+    const { repository, engine, start, create } = setup();
     let release = () => {};
     engine.control.publishGate = new Promise<void>((resolve) => (release = resolve));
     const jobs = start();
@@ -416,17 +420,50 @@ describe("failures around the engine", () => {
     engine.complete(job.id);
     await eventually(() => engine.control.publishing);
 
+    const reads = repository.calls.find;
     const pause = jobs
       .run((service) => service.pause(job.id))
       .then(
         () => "accepted",
         (error: { readonly _tag: string }) => error._tag,
       );
-    await Bun.sleep(20);
+    // It reads the job, then waits for the download to stop, without a pause.
+    await eventually(() => repository.calls.find > reads);
     release();
 
     expect(await pause).toBe("InvalidJobState");
     expect((await jobs.run((service) => service.get(job.id))).state).toBe("done");
+  });
+
+  test("a published file is recorded even if the first write fails", async () => {
+    const { repository, engine, start, create } = setup();
+    let release = () => {};
+    engine.control.publishGate = new Promise<void>((resolve) => (release = resolve));
+    const jobs = start();
+    const job = await create(jobs, "a.bin");
+    await eventually(() => engine.running.has(job.id));
+    engine.complete(job.id);
+    await eventually(() => engine.control.publishing);
+
+    repository.faults.updates = 1;
+    release();
+
+    await eventually(() => repository.records.get(job.id)?.state !== "downloading", 2000);
+    expect(repository.records.get(job.id)).toMatchObject({ state: "done", error: null });
+  });
+
+  test("a cancel is recorded as stopped before any file is deleted", async () => {
+    const { repository, engine, start, create } = setup();
+    const jobs = start();
+    const job = await create(jobs, "a.bin");
+    await eventually(() => engine.running.has(job.id));
+    let atDiscard: string | undefined;
+    engine.control.onDiscard = (id) => (atDiscard = repository.records.get(id)?.state);
+
+    await jobs.run((service) => service.cancel(job.id));
+
+    // A restart from here would leave the job alone instead of downloading again.
+    expect(atDiscard).toBe("paused");
   });
 
   test("a cancel that cannot delete the files leaves the job paused", async () => {

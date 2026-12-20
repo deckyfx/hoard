@@ -61,14 +61,23 @@ export const removeStaging = (staging: string): void =>
 
 /** Moves `source` to `target` only if `target` does not exist. */
 const moveExclusive = (source: string, target: string): boolean => {
+  let linked = false;
   try {
     linkSync(source, target);
-    unlinkSync(source);
-    return true;
+    linked = true;
   } catch (error) {
     const code = error instanceof Error && "code" in error ? String(error.code) : "";
     if (code === "EEXIST") return false;
     if (!NO_HARD_LINKS.has(code)) throw error;
+  }
+  if (linked) {
+    // The file is at `target` now, so nothing from here on may fail the move.
+    try {
+      unlinkSync(source);
+    } catch {
+      // Removing the staging folder, which follows, deletes it or reports.
+    }
+    return true;
   }
   try {
     // Claim the name first: `rename` alone would replace an existing file.
@@ -77,7 +86,13 @@ const moveExclusive = (source: string, target: string): boolean => {
     if (error instanceof Error && "code" in error && error.code === "EEXIST") return false;
     throw error;
   }
-  renameSync(source, target);
+  try {
+    renameSync(source, target);
+  } catch (error) {
+    // The claim is an empty file, which must not look like a download.
+    rmSync(target, { force: true });
+    throw error;
+  }
   return true;
 };
 
