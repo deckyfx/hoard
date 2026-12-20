@@ -35,13 +35,18 @@ export const LIMITS = {
   unfinishedJobs: 500,
   /** Jobs returned by the list route, newest first. */
   listedJobs: 200,
+  /** Progress streams one API key may hold open at once. */
+  streamsPerKey: 32,
 } as const;
 
 /** UTF-8 size of the text in a job's cookies, for {@link LIMITS}. */
 export const cookieBytes = (
   cookies: ReadonlyArray<{ domain: string; path: string; name: string; value: string }>,
 ): number =>
-  cookies.reduce((total, c) => total + Buffer.byteLength(c.domain + c.path + c.name + c.value), 0);
+  // Field by field: joined, two lone surrogates would count as one character.
+  cookies
+    .flatMap((c) => [c.domain, c.path, c.name, c.value])
+    .reduce((total, field) => total + Buffer.byteLength(field), 0);
 
 /** A job as clients see it. It never carries cookies. */
 export const Job = Schema.Struct({

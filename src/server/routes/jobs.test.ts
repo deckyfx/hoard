@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Effect, Layer, ManagedRuntime, Stream } from "effect";
 
 import { type ApiKeyInfo, Unauthorized } from "../../domain/ApiKey.ts";
-import type { Job } from "../../domain/Job.ts";
+import { type Job, LIMITS } from "../../domain/Job.ts";
 import { createApp } from "../app.ts";
 import { ApiKeys } from "../ports/ApiKeys.ts";
 import { Jobs } from "../ports/Jobs.ts";
@@ -155,6 +155,30 @@ describe("event stream", () => {
     await reader.cancel();
     for (let i = 0; i < 100 && !state.released; i += 1) await Bun.sleep(10);
     expect(state.released).toBe(true);
+  });
+
+  test("limits how many streams one key holds, and frees them on close", async () => {
+    const { app } = paused();
+    const watch = () =>
+      app.handle(
+        new Request("http://localhost/api/jobs/j1/events", {
+          headers: { authorization: "Bearer hk_any" },
+        }),
+      );
+    const readers = [];
+    for (let i = 0; i < LIMITS.streamsPerKey; i += 1) {
+      const reader = (await watch()).body!.getReader();
+      await reader.read();
+      readers.push(reader);
+    }
+    expect((await watch()).status).toBe(429);
+
+    await readers.pop()?.cancel();
+    await Bun.sleep(50);
+    const freed = await watch();
+    expect(freed.status).toBe(200);
+    await freed.body!.cancel();
+    await Promise.all(readers.map((reader) => reader.cancel()));
   });
 
   test("ends when the key is revoked", async () => {

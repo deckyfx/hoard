@@ -17,7 +17,8 @@ interface EdenResponse {
  *
  * @param request - Starts the call. It runs once per Effect execution.
  * @returns The response data, or an {@link ApiError} whose status is 0 when no
- *   response arrived.
+ *   readable response arrived. Eden rejects an unparseable body before it gives
+ *   out the status.
  */
 export const fromEden = <R extends EdenResponse>(
   request: () => PromiseLike<R>,

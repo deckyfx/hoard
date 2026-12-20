@@ -34,3 +34,8 @@ export class Forbidden extends Schema.TaggedError<Forbidden>()("Forbidden", {
 export class ApiKeyExists extends Schema.TaggedError<ApiKeyExists>()("ApiKeyExists", {
   keyName: Schema.String,
 }) {}
+
+/** The key already holds as many progress streams as it may. */
+export class TooManyStreams extends Schema.TaggedError<TooManyStreams>()("TooManyStreams", {
+  limit: Schema.Finite,
+}) {}

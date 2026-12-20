@@ -2,6 +2,9 @@
 
 Self-hosted download manager (tentative name).
 
+Needs Bun 1.5.0 or newer: `bun check`, `bun lint` and `bun fmt` are built in.
+Hoard has no TLS of its own. Beyond this machine, put it behind an HTTPS proxy.
+
 ```sh
 bun install
 cp .env.example .env   # then set HOARD_SECRET
