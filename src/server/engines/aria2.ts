@@ -16,7 +16,7 @@ import { type GuardProxy, startGuardProxy } from "./guardProxy.ts";
 import {
   isComplete,
   markComplete,
-  partialFileName,
+  shownFileName,
   prepareStaging,
   publishStaged,
   removeJobFiles,
@@ -207,7 +207,7 @@ const launch = (
   const report = (line: string) => {
     const progress = parseReadout(line);
     if (!progress) return;
-    const name = out ?? partialFileName(staging);
+    const name = out ?? shownFileName(staging);
     onProgress({ ...progress, fileName: name === null ? null : sanitizeFileName(name) });
   };
 

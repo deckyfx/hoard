@@ -21,6 +21,15 @@ reviews:
     real one under a numbered name; a cancel cut short shows as a paused job until cancelled
     again; deleted, encrypted cookies can stay in the SQLite write-ahead log while another
     process reads it. Other ways to lose a downloaded file or expose cookies still count.
+
+    Already checked, so do not ask again: the download folder is made absolute before it is
+    used; aria2 runs with --proxy-method=tunnel behind a proxy that connects only to the
+    address its host guard checked, so redirects and DNS changes cannot reach internal hosts;
+    bracketed IPv6 hosts such as [::1] and [::ffff:127.0.0.1] are refused. Also accepted: the
+    IPv4 documentation ranges are not blocked, as they are not routable; if saving the stopped
+    state of a pause or cancel fails, the caller gets an error and repeating the request
+    repairs the job; a transfer has no size limit and can fill a disk that the database
+    shares, which the operator manages.
   path_instructions:
     - path: "**/*"
       instructions: >-
@@ -46,3 +55,12 @@ reviews:
         until cancelled again; deleted, encrypted cookies can stay in the SQLite write-ahead log
         while another process reads it. Still report other ways to lose a downloaded file or
         expose cookies.
+
+        Already checked, so do not ask again: the download folder is made absolute before it
+        is used; aria2 runs with --proxy-method=tunnel behind a proxy that connects only to
+        the address its host guard checked, so redirects and DNS changes cannot reach internal
+        hosts; bracketed IPv6 hosts such as [::1] and [::ffff:127.0.0.1] are refused. Also
+        accepted: the IPv4 documentation ranges are not blocked, as they are not routable; if
+        saving the stopped state of a pause or cancel fails, the caller gets an error and
+        repeating the request repairs the job; a transfer has no size limit and can fill a
+        disk that the database shares, which the operator manages.

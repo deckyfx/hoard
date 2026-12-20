@@ -43,6 +43,18 @@ export const partialFileName = (staging: string): string | null =>
   dataFiles(readdirSync(staging))[0] ?? null;
 
 /**
+ * The name to show while a file downloads, `null` if it cannot be told. It is
+ * only for display, so a folder that cannot be listed must not fail the download.
+ */
+export const shownFileName = (staging: string): string | null => {
+  try {
+    return partialFileName(staging);
+  } catch {
+    return null;
+  }
+};
+
+/**
  * Creates the staging folder and returns the name of a file that can safely be
  * continued. A file without its control file may have holes, because aria2
  * writes several ranges at once, so it is deleted.

@@ -17,6 +17,7 @@ import {
   prepareStaging,
   publishStaged,
   removeJobFiles,
+  shownFileName,
   stagingDirectory,
 } from "./partialFiles.ts";
 
@@ -67,6 +68,15 @@ describe.skipIf(process.getuid?.() === 0)("publishing when cleanup fails", () =>
     expect(existsSync(join(directory, "a.bin"))).toBe(false);
     expect(publishStaged(staging, directory).fileName).toBe("a.bin");
     expect(existsSync(join(directory, "a.bin"))).toBe(true);
+  });
+
+  test("a folder that cannot be listed only hides the name being shown", () => {
+    const { staging } = stagedDownload();
+    expect(shownFileName(staging)).toBe("a.bin");
+
+    chmodSync(dirname(staging), 0o000);
+    expect(shownFileName(staging)).toBeNull();
+    chmodSync(dirname(staging), 0o700);
   });
 
   test("discard keeps the files when it cannot remove the note", () => {
