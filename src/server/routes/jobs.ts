@@ -1,7 +1,13 @@
 import { Effect, Exit, type ManagedRuntime, Option, Stream } from "effect";
 import { Elysia, sse, t } from "elysia";
 
-import { allows, type ApiKeyInfo, Forbidden, type Scope, type Unauthorized } from "../../domain/ApiKey.ts";
+import {
+  allows,
+  type ApiKeyInfo,
+  Forbidden,
+  type Scope,
+  type Unauthorized,
+} from "../../domain/ApiKey.ts";
 import {
   cookieBytes,
   type InvalidJobState,
@@ -52,7 +58,9 @@ const line = t.String({ pattern: "^[^\\x00-\\x1f]*$", maxLength: 8192 });
 
 const createBody = t.Object({
   url: t.String({ pattern: "^https?://[^\\x00-\\x20]+$", maxLength: 8192 }),
-  fileName: t.Optional(t.String({ pattern: "^[^\\x00-\\x1f]*$", maxLength: LIMITS.fileNameLength })),
+  fileName: t.Optional(
+    t.String({ pattern: "^[^\\x00-\\x1f]*$", maxLength: LIMITS.fileNameLength }),
+  ),
   tags: t.Array(t.String({ pattern: "^[^\\x00-\\x1f]*$", maxLength: LIMITS.tagLength }), {
     maxItems: 32,
   }),
@@ -136,11 +144,7 @@ export const jobRoutes = (runtime: ApiRuntime, { keyRecheckMillis = 5000 }: Rout
   const authorized = async <A, E extends Failure>(
     request: Request,
     scope: Scope | null,
-    use: (
-      jobs: Jobs["Service"],
-      key: ApiKeyInfo,
-      keys: ApiKeys["Service"],
-    ) => Effect.Effect<A, E>,
+    use: (jobs: Jobs["Service"], key: ApiKeyInfo, keys: ApiKeys["Service"]) => Effect.Effect<A, E>,
   ) => {
     const program = Effect.gen(function* () {
       const keys = yield* ApiKeys;
@@ -171,68 +175,70 @@ export const jobRoutes = (runtime: ApiRuntime, { keyRecheckMillis = 5000 }: Rout
     };
   };
 
-  return new Elysia({ prefix: "/api" })
-    // Without a key, a body is neither parsed nor validated. This is a parse
-    // hook, not `onRequest`: that one is global, and stops Bun serving the page.
-    .onParse(async ({ request }) => {
-      const result = await authorized(request, null, () => Effect.void);
-      if (!result.ok) throw new Refused(result.code, result.body);
-    })
-    .onError(({ error, status }) =>
-      error instanceof Error && error.cause instanceof Refused
-        ? status(error.cause.code, error.cause.body)
-        : undefined,
-    )
-    .get("/me", async ({ request, status }) => {
-      const result = await authorized(request, null, (_, { name, scopes }) =>
-        Effect.succeed({ name, scopes }),
-      );
-      return result.ok ? result.value : status(result.code, result.body);
-    })
-    .post(
-      "/jobs",
-      async ({ request, body, status }) => {
-        const result = await authorized(request, "jobs:add", (jobs) =>
-          cookieBytes(body.cookies) > LIMITS.cookieBytes
-            ? Effect.fail(new UrlRefused({ reason: "The cookies for this URL are too large" }))
-            : jobs.create(body),
+  return (
+    new Elysia({ prefix: "/api" })
+      // Without a key, a body is neither parsed nor validated. This is a parse
+      // hook, not `onRequest`: that one is global, and stops Bun serving the page.
+      .onParse(async ({ request }) => {
+        const result = await authorized(request, null, () => Effect.void);
+        if (!result.ok) throw new Refused(result.code, result.body);
+      })
+      .onError(({ error, status }) =>
+        error instanceof Error && error.cause instanceof Refused
+          ? status(error.cause.code, error.cause.body)
+          : undefined,
+      )
+      .get("/me", async ({ request, status }) => {
+        const result = await authorized(request, null, (_, { name, scopes }) =>
+          Effect.succeed({ name, scopes }),
         );
         return result.ok ? result.value : status(result.code, result.body);
-      },
-      { body: createBody },
-    )
-    .get("/jobs", async ({ request, status }) => {
-      const result = await authorized(request, "jobs:read", (jobs) =>
-        jobs.list.pipe(Effect.map((all) => all.slice(0, LIMITS.listedJobs))),
-      );
-      return result.ok ? result.value : status(result.code, result.body);
-    })
-    .get("/jobs/:id", async ({ request, params, status }) => {
-      const result = await authorized(request, "jobs:read", (jobs) => jobs.get(params.id));
-      return result.ok ? result.value : status(result.code, result.body);
-    })
-    .post("/jobs/:id/pause", async ({ request, params, status }) => {
-      const result = await authorized(request, "jobs:add", (jobs) => jobs.pause(params.id));
-      return result.ok ? result.value : status(result.code, result.body);
-    })
-    .post("/jobs/:id/resume", async ({ request, params, status }) => {
-      const result = await authorized(request, "jobs:add", (jobs) => jobs.resume(params.id));
-      return result.ok ? result.value : status(result.code, result.body);
-    })
-    .post("/jobs/:id/cancel", async ({ request, params, status }) => {
-      const result = await authorized(request, "jobs:add", (jobs) => jobs.cancel(params.id));
-      return result.ok ? result.value : status(result.code, result.body);
-    })
-    .get("/jobs/:id/events", async ({ request, params, status }) => {
-      // Fail with a status before the stream starts, not inside it.
-      const result = await authorized(request, "jobs:read", (jobs, _, keys) =>
-        Effect.gen(function* () {
-          yield* jobs.get(params.id);
-          // Ends the stream when the client leaves or the key is revoked.
-          const over = Effect.race(disconnected(request.signal), revoked(keys, bearer(request)));
-          return jobs.watch(params.id).pipe(Stream.interruptWhen(over));
-        }),
-      );
-      return result.ok ? jobEvents(result.value) : status(result.code, result.body);
-    });
+      })
+      .post(
+        "/jobs",
+        async ({ request, body, status }) => {
+          const result = await authorized(request, "jobs:add", (jobs) =>
+            cookieBytes(body.cookies) > LIMITS.cookieBytes
+              ? Effect.fail(new UrlRefused({ reason: "The cookies for this URL are too large" }))
+              : jobs.create(body),
+          );
+          return result.ok ? result.value : status(result.code, result.body);
+        },
+        { body: createBody },
+      )
+      .get("/jobs", async ({ request, status }) => {
+        const result = await authorized(request, "jobs:read", (jobs) =>
+          jobs.list.pipe(Effect.map((all) => all.slice(0, LIMITS.listedJobs))),
+        );
+        return result.ok ? result.value : status(result.code, result.body);
+      })
+      .get("/jobs/:id", async ({ request, params, status }) => {
+        const result = await authorized(request, "jobs:read", (jobs) => jobs.get(params.id));
+        return result.ok ? result.value : status(result.code, result.body);
+      })
+      .post("/jobs/:id/pause", async ({ request, params, status }) => {
+        const result = await authorized(request, "jobs:add", (jobs) => jobs.pause(params.id));
+        return result.ok ? result.value : status(result.code, result.body);
+      })
+      .post("/jobs/:id/resume", async ({ request, params, status }) => {
+        const result = await authorized(request, "jobs:add", (jobs) => jobs.resume(params.id));
+        return result.ok ? result.value : status(result.code, result.body);
+      })
+      .post("/jobs/:id/cancel", async ({ request, params, status }) => {
+        const result = await authorized(request, "jobs:add", (jobs) => jobs.cancel(params.id));
+        return result.ok ? result.value : status(result.code, result.body);
+      })
+      .get("/jobs/:id/events", async ({ request, params, status }) => {
+        // Fail with a status before the stream starts, not inside it.
+        const result = await authorized(request, "jobs:read", (jobs, _, keys) =>
+          Effect.gen(function* () {
+            yield* jobs.get(params.id);
+            // Ends the stream when the client leaves or the key is revoked.
+            const over = Effect.race(disconnected(request.signal), revoked(keys, bearer(request)));
+            return jobs.watch(params.id).pipe(Stream.interruptWhen(over));
+          }),
+        );
+        return result.ok ? jobEvents(result.value) : status(result.code, result.body);
+      })
+  );
 };

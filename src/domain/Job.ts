@@ -41,10 +41,7 @@ export const LIMITS = {
 export const cookieBytes = (
   cookies: ReadonlyArray<{ domain: string; path: string; name: string; value: string }>,
 ): number =>
-  cookies.reduce(
-    (total, c) => total + Buffer.byteLength(c.domain + c.path + c.name + c.value),
-    0,
-  );
+  cookies.reduce((total, c) => total + Buffer.byteLength(c.domain + c.path + c.name + c.value), 0);
 
 /** A job as clients see it. It never carries cookies. */
 export const Job = Schema.Struct({

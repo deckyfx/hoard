@@ -26,15 +26,9 @@ export const AppNoDeps = Html.component({
       AsyncResult.match(h.queries.health, {
         onInitial: () => h.p.class("mt-4 text-slate-500").children("Connecting…"),
         onFailure: () =>
-          h.p
-            .class("mt-4 text-red-600")
-            .attr("role", "alert")
-            .children("Can't reach the server."),
+          h.p.class("mt-4 text-red-600").attr("role", "alert").children("Can't reach the server."),
         onSuccess: () =>
-          h.p
-            .class("mt-4 text-emerald-600")
-            .attr("role", "status")
-            .children("Server is up."),
+          h.p.class("mt-4 text-emerald-600").attr("role", "status").children("Server is up."),
       }),
     ),
 });

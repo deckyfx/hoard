@@ -4,7 +4,7 @@ import { ApiError } from "../domain/ApiError.ts";
 
 /** The parts of an Eden Treaty response the adapter reads. */
 interface EdenResponse {
-  readonly data: {} | null;
+  readonly data: object | string | number | boolean | null;
   readonly error: object | null;
   readonly status: number;
   /** Absent when nothing answered; Eden then makes up `status` 503. */

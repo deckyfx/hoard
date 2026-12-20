@@ -7,9 +7,7 @@ import { ApiClient } from "../client/ApiClient.ts";
 import { App } from "./App.ts";
 
 /** Entry module: mounts the UI and provides platform Layers only. */
-const Main = Layer.suspend(() =>
-  BrowserHost.mount(App, {}, document.getElementById("root")!),
-).pipe(
+const Main = Layer.suspend(() => BrowserHost.mount(App, {}, document.getElementById("root")!)).pipe(
   Layer.provide(
     // Same origin as the page, so it works behind a reverse proxy.
     Layer.sync(ApiClient, () => treaty<ServerApp>(window.location.origin)),

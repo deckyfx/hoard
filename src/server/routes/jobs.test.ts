@@ -21,7 +21,12 @@ const job: Job = {
   createdAt: "2026-01-01T00:00:00.000Z",
 };
 
-const info: ApiKeyInfo = { name: "k", scopes: ["admin"], createdAt: job.createdAt, revokedAt: null };
+const info: ApiKeyInfo = {
+  name: "k",
+  scopes: ["admin"],
+  createdAt: job.createdAt,
+  revokedAt: null,
+};
 
 /** A job that never changes, watched with a revocable key. */
 const paused = () => {
@@ -29,7 +34,8 @@ const paused = () => {
   const runtime = ManagedRuntime.make(
     Layer.merge(
       Layer.succeed(ApiKeys, {
-        authenticate: () => (state.revoked ? Effect.fail(new Unauthorized()) : Effect.succeed(info)),
+        authenticate: () =>
+          state.revoked ? Effect.fail(new Unauthorized()) : Effect.succeed(info),
         create: () => Effect.die("unused"),
         list: Effect.succeed([]),
         revoke: () => Effect.succeed(false),
@@ -74,7 +80,10 @@ describe("request limits", () => {
       createApp(testRuntime()).handle(
         new Request("http://localhost/api/jobs", {
           method: "POST",
-          headers: { "content-type": "application/json", authorization: `Bearer ${TEST_ADMIN_KEY}` },
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${TEST_ADMIN_KEY}`,
+          },
           body: JSON.stringify({
             url: "https://example.com/a",
             tags: [],
@@ -111,10 +120,13 @@ describe("event stream", () => {
   const open = async (signal?: AbortSignal) => {
     const fixture = paused();
     fixture.app.listen({ hostname: "127.0.0.1", port: 0 });
-    const response = await fetch(`http://127.0.0.1:${fixture.app.server?.port}/api/jobs/j1/events`, {
-      headers: { authorization: "Bearer hk_any" },
-      ...(signal ? { signal } : {}),
-    });
+    const response = await fetch(
+      `http://127.0.0.1:${fixture.app.server?.port}/api/jobs/j1/events`,
+      {
+        headers: { authorization: "Bearer hk_any" },
+        ...(signal ? { signal } : {}),
+      },
+    );
     const reader = response.body!.getReader();
     await reader.read();
     return { ...fixture, reader };

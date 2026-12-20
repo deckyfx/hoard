@@ -3,3 +3,10 @@ plugins = ["bun-plugin-tailwind"]
 
 [test]
 root = "src"
+
+[lint.rules]
+# Control characters are refused on purpose, by regex.
+"no-control-regex" = "off"
+
+[fmt]
+printWidth = 100
