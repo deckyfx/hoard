@@ -5,9 +5,21 @@ reviews:
     Hoard serves plain HTTP, has no TLS of its own, and does not require or check for an HTTPS
     proxy. Do not count the plain HTTP listener, a non-loopback bind without TLS, or unenforced
     protected ingress as a security risk.
+
+    It is meant for its owner and people the owner trusts, not for public use. There may be
+    several users, but they are not adversaries. Do not count tenant isolation, per-user quotas
+    or ownership, or operators racing each other as risks. Authentication or scope bypass,
+    leaked keys or cookies, and requests to internal hosts still count.
   path_instructions:
     - path: "**/*"
       instructions: >-
         HTTP or HTTPS is the operator's choice, by design. Do not ask Hoard to provide, require or
         verify TLS. Still report code that exposes API keys or cookies in other ways, such as
         logging them or sending them to a host the user did not choose.
+
+        Hoard is meant for its owner and people the owner trusts, not for public use. There may
+        be several users, but they are not adversaries. Do not report problems that only matter
+        between untrusted users or competing operators, such as tenant isolation, per-user quotas
+        or ownership, or two operators racing each other on the key commands. API keys separate
+        devices and limit what a leaked key can do, so still report authentication or scope
+        bypass and requests to internal hosts.
