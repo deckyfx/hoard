@@ -1,0 +1,29 @@
+{
+  "name": "hoard",
+  "module": "src/server/index.ts",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "bun --hot src/server/index.ts",
+    "typecheck": "bun check",
+    "typecheck:effect": "tsc --noEmit",
+    "test": "bun test",
+    "build": "bun run typecheck && bun run build.ts",
+    "prepare": "effect-tsgo patch --typescript --no-oxlint"
+  },
+  "dependencies": {
+    "@elysiajs/eden": "^1.4.9",
+    "drizzle-orm": "^0.45.4",
+    "effect": "4.2.1",
+    "elysia": "^1.4.34"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "^0.79.0",
+    "@types/bun": "^1.5.0",
+    "@types/chrome": "^0.3.10",
+    "bun-plugin-tailwind": "^0.1.2",
+    "drizzle-kit": "^0.31.11",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2"
+  }
+}

@@ -1,0 +1,47 @@
+import { Context, type Effect, Schema, type Stream } from "effect";
+
+import type { Cookie } from "../../domain/Job.ts";
+
+/** What an engine needs to fetch one file. */
+export interface EngineRequest {
+  readonly jobId: string;
+  readonly url: string;
+  /** Absolute folder the file must stay inside. */
+  readonly directory: string;
+  /** Already sanitized; `null` lets the engine choose. */
+  readonly fileName: string | null;
+  readonly referer: string | null;
+  readonly userAgent: string | null;
+  /** A cookie must never reach a host outside its own domain. */
+  readonly cookies: ReadonlyArray<Cookie>;
+}
+
+/** A snapshot of a running download. */
+export interface EngineProgress {
+  readonly fileName: string | null;
+  readonly sizeBytes: number | null;
+  readonly doneBytes: number;
+  readonly speedBps: number;
+}
+
+/** The engine could not finish. `reason` must not contain cookies. */
+export class EngineError extends Schema.TaggedError<EngineError>()("EngineError", {
+  reason: Schema.String,
+}) {}
+
+/**
+ * A way of downloading. Pause, resume and cancel belong to the job service:
+ * it interrupts the stream, runs it again, or interrupts and discards.
+ */
+export class DownloadEngine extends Context.Service<
+  DownloadEngine,
+  {
+    /**
+     * Downloads, continuing any partial file. The stream ends when the file is
+     * complete. Interrupting it stops the transfer and keeps the partial file.
+     */
+    download(request: EngineRequest): Stream.Stream<EngineProgress, EngineError>;
+    /** Deletes the partial files of an unfinished download. */
+    discard(request: EngineRequest): Effect.Effect<void>;
+  }
+>()("hoard/DownloadEngine") {}
