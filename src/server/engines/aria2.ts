@@ -292,7 +292,7 @@ const make = (options: Aria2Options, proxy: GuardProxy): DownloadEngine["Service
       { bufferSize: 1, strategy: "sliding" },
     );
 
-  /** Moves the complete file into place; runs only after a successful transfer. */
+  /** Moves the complete file into place. */
   const publish = (request: EngineRequest) =>
     Effect.try({
       try: (): EngineProgress => {
@@ -305,11 +305,7 @@ const make = (options: Aria2Options, proxy: GuardProxy): DownloadEngine["Service
       catch: () => new EngineError({ reason: "Could not save the file to the download folder" }),
     });
 
-  return {
-    download: (request) =>
-      transfer(request).pipe(Stream.concat(Stream.fromEffect(publish(request)))),
-    discard,
-  };
+  return { download: transfer, publish, discard };
 };
 
 /** {@link DownloadEngine} over aria2, with its SSRF guarding proxy. */

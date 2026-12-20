@@ -100,7 +100,12 @@ export const publishStaged = (
   for (let n = 0; n < 10_000; n += 1) {
     const fileName = n === 0 ? name : numberedFileName(name, n);
     if (moveExclusive(source, join(directory, fileName))) {
-      removeStaging(staging);
+      // The file is published now; a folder left behind must not undo that.
+      try {
+        removeStaging(staging);
+      } catch {
+        console.warn(`Could not remove the staging folder ${staging}`);
+      }
       return { fileName, sizeBytes: stats.size };
     }
   }

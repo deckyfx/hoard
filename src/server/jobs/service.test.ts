@@ -23,6 +23,10 @@ const fakeEngine = () => {
   const running = new Map<string, Queue.Queue<EngineProgress, EngineError | Cause.Done>>();
   const started: EngineRequest[] = [];
   const discarded: string[] = [];
+  /** Bytes each job last reported, which a publish reports again. */
+  const done = new Map<string, number>();
+  /** Lets a test hold a publish open, or make `discard` fail. */
+  const control = { publishing: false, publishGate: Promise.resolve(), discardFails: false };
   const layer = Layer.succeed(DownloadEngine, {
     download: (job) =>
       Stream.callback<EngineProgress, EngineError>((queue) =>
@@ -34,7 +38,18 @@ const fakeEngine = () => {
           () => Effect.sync(() => void running.delete(job.jobId)),
         ),
       ),
-    discard: (job) => Effect.sync(() => void discarded.push(job.jobId)),
+    publish: (job) =>
+      Effect.promise(async () => {
+        control.publishing = true;
+        await control.publishGate;
+        const doneBytes = done.get(job.jobId) ?? 0;
+        return { fileName: null, sizeBytes: null, doneBytes, speedBps: 0 };
+      }),
+    discard: (job) =>
+      Effect.sync(() => {
+        if (control.discardFails) throw new Error("Permission denied");
+        discarded.push(job.jobId);
+      }),
   });
   const queueOf = (id: string) => {
     const queue = running.get(id);
@@ -46,7 +61,11 @@ const fakeEngine = () => {
     running,
     started,
     discarded,
-    progress: (id: string, progress: EngineProgress) => Queue.offerUnsafe(queueOf(id), progress),
+    control,
+    progress: (id: string, progress: EngineProgress) => {
+      done.set(id, progress.doneBytes);
+      return Queue.offerUnsafe(queueOf(id), progress);
+    },
     complete: (id: string) => Queue.endUnsafe(queueOf(id)),
     fail: (id: string, reason: string) =>
       Queue.failCauseUnsafe(queueOf(id), Cause.fail(new EngineError({ reason }))),
@@ -83,6 +102,7 @@ const setup = (options: { concurrency?: number; secret?: string } = {}) => {
         secret,
         concurrency: options.concurrency ?? 3,
         resolveRetryMillis: 5,
+        storageRetryMillis: 5,
       }).pipe(
         Layer.provide(engine.layer),
         Layer.provide(hostGuardLayer(["allowed.lan"], lookup)),
@@ -257,6 +277,8 @@ describe("running jobs", () => {
       ["downloading", 0],
       ["downloading", 4],
       ["downloading", 10],
+      // What `publish` reports, before the job is marked done.
+      ["downloading", 10],
       ["done", 10],
     ]);
     expect(seen.at(-1)).toMatchObject({ fileName: "a (1).bin", speedBps: 0, error: null });
@@ -380,6 +402,61 @@ describe("pause, resume, cancel", () => {
     await Bun.sleep(50);
     expect(repository.records.get(job.id)?.state).toBe("cancelled");
     expect(engine.running.size).toBe(0);
+  });
+});
+
+describe("failures around the engine", () => {
+  test("a pause that arrives while the file is published leaves the job done", async () => {
+    const { engine, start, create } = setup();
+    let release = () => {};
+    engine.control.publishGate = new Promise<void>((resolve) => (release = resolve));
+    const jobs = start();
+    const job = await create(jobs, "a.bin");
+    await eventually(() => engine.running.has(job.id));
+    engine.complete(job.id);
+    await eventually(() => engine.control.publishing);
+
+    const pause = jobs
+      .run((service) => service.pause(job.id))
+      .then(
+        () => "accepted",
+        (error: { readonly _tag: string }) => error._tag,
+      );
+    await Bun.sleep(20);
+    release();
+
+    expect(await pause).toBe("InvalidJobState");
+    expect((await jobs.run((service) => service.get(job.id))).state).toBe("done");
+  });
+
+  test("a cancel that cannot delete the files leaves the job paused", async () => {
+    const { engine, start, create } = setup();
+    const jobs = start();
+    const job = await create(jobs, "a.bin");
+    await eventually(() => engine.running.has(job.id));
+
+    engine.control.discardFails = true;
+    await expect(jobs.run((service) => service.cancel(job.id))).rejects.toThrow();
+    expect(await jobs.run((service) => service.get(job.id))).toMatchObject({
+      state: "paused",
+      speedBps: 0,
+    });
+
+    engine.control.discardFails = false;
+    expect((await jobs.run((service) => service.cancel(job.id))).state).toBe("cancelled");
+  });
+
+  test("a scheduling pass that hits a storage error is tried again", async () => {
+    const { repository, engine, start, create } = setup();
+    const first = start();
+    const job = await create(first, "a.bin");
+    await eventually(() => engine.running.has(job.id));
+    await first.dispose();
+
+    // The restart reads the jobs once; the scheduler's first read then fails.
+    Object.assign(repository.faults, { skip: 1, fail: 1 });
+    start();
+    await eventually(() => engine.running.has(job.id), 1000);
   });
 });
 

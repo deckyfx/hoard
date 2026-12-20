@@ -27,7 +27,12 @@ import {
   LIMITS,
   UrlRefused,
 } from "../../domain/Job.ts";
-import { DownloadEngine, EngineError, type EngineRequest } from "../ports/DownloadEngine.ts";
+import {
+  DownloadEngine,
+  EngineError,
+  type EngineProgress,
+  type EngineRequest,
+} from "../ports/DownloadEngine.ts";
 import {
   type JobPatch,
   type JobRecord,
@@ -46,6 +51,8 @@ export interface JobCoreOptions {
   readonly concurrency: number;
   /** First wait before a host that did not resolve is tried again. */
   readonly resolveRetryMillis?: number;
+  /** Wait before scheduling is tried again after a storage error. */
+  readonly storageRetryMillis?: number;
 }
 
 /** A host that did not resolve may resolve later, so starting retries it. */
@@ -183,6 +190,17 @@ export const jobCoreLayer = (
           }),
         );
 
+      const saveProgress = (
+        id: string,
+        { fileName, sizeBytes, doneBytes, speedBps }: EngineProgress,
+      ) =>
+        save(id, {
+          doneBytes,
+          speedBps,
+          ...(fileName === null ? {} : { fileName }),
+          ...(sizeBytes === null ? {} : { sizeBytes }),
+        });
+
       const transfer = (record: JobRecord) =>
         Effect.gen(function* () {
           yield* checkHost(record.url).pipe(
@@ -193,22 +211,20 @@ export const jobCoreLayer = (
             }),
           );
           const cookies = record.cookies ? yield* cipher.open(record.id, record.cookies) : [];
-          yield* engine.download(engineRequest(record, cookies)).pipe(
-            Stream.runForEach(({ fileName, sizeBytes, doneBytes, speedBps }) =>
-              save(record.id, {
-                doneBytes,
-                speedBps,
-                ...(fileName === null ? {} : { fileName }),
-                ...(sizeBytes === null ? {} : { sizeBytes }),
-              }),
-            ),
-          );
+          yield* engine
+            .download(engineRequest(record, cookies))
+            .pipe(Stream.runForEach((progress) => saveProgress(record.id, progress)));
         });
+
+      const publish = (record: JobRecord) =>
+        engine
+          .publish(engineRequest(record, []))
+          .pipe(Effect.flatMap((progress) => saveProgress(record.id, progress)));
 
       /** Records how a download ended. An interrupted one is not ours to record. */
       const settle = (
         record: JobRecord,
-        exit: Exit.Exit<void, EngineError | HostUnresolved | CookiesUnreadable>,
+        exit: Exit.Exit<unknown, EngineError | HostUnresolved | CookiesUnreadable>,
       ): Effect.Effect<void> =>
         Effect.gen(function* () {
           if (Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)) return;
@@ -247,10 +263,12 @@ export const jobCoreLayer = (
           ),
         );
 
-      // Uninterruptible around the download, so an outcome is never half recorded.
+      // Only the transfer can be interrupted. Publishing and recording the outcome
+      // cannot, so a pause or cancel never hides a file that is already in place.
       const run = (record: JobRecord) =>
         Effect.uninterruptibleMask((restore) =>
           restore(transfer(record)).pipe(
+            Effect.andThen(publish(record)),
             Effect.exit,
             Effect.flatMap((exit) => settle(record, exit)),
           ),
@@ -300,10 +318,15 @@ export const jobCoreLayer = (
           yield* save(record.id, { state: "queued", speedBps: 0 });
         }
       }
-      // A storage hiccup must not end scheduling for good.
+      // A storage hiccup must not end scheduling for good: wait, then try again.
       const scheduler = Queue.take(wake).pipe(
         Effect.andThen(fill),
-        Effect.catchDefect(() => Effect.logError("Could not start queued jobs")),
+        Effect.catchDefect(() =>
+          Effect.logError("Could not start queued jobs").pipe(
+            Effect.andThen(Effect.sleep(options.storageRetryMillis ?? 5000)),
+            Effect.andThen(schedule),
+          ),
+        ),
         Effect.forever,
       );
       yield* Effect.forkIn(scheduler, scope);
@@ -378,8 +401,11 @@ export const jobCoreLayer = (
               yield* findIn(id, cancellable);
               yield* stop(id);
               const record = yield* findIn(id, cancellable);
-              // Files first: a crash in between must not leave them orphaned.
-              yield* discard(record);
+              // Files first: a crash in between must not leave them orphaned. If
+              // they stay, the job is stopped all the same, and can be cancelled again.
+              yield* discard(record).pipe(
+                Effect.tapCause(() => save(id, { state: "paused", speedBps: 0 })),
+              );
               return toJob(yield* finish(id, "cancelled"));
             }),
           ),

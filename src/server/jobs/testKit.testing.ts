@@ -7,15 +7,22 @@ import { Jobs } from "../ports/Jobs.ts";
 /** A job repository in memory. `records` outlives a runtime, like a database. */
 export const memoryRepository = () => {
   const records = new Map<string, JobRecord>();
+  /** After `skip` good calls of `list`, the next `fail` ones die. */
+  const faults = { skip: 0, fail: 0 };
   const layer = Layer.succeed(JobRepository, {
     insert: (record) => Effect.sync(() => void records.set(record.id, record)),
     find: (id) => Effect.sync(() => Option.fromUndefinedOr(records.get(id))),
-    list: Effect.sync(() =>
-      [...records.values()].map(({ cookies, ...record }) => ({
+    list: Effect.sync(() => {
+      if (faults.skip > 0) faults.skip -= 1;
+      else if (faults.fail > 0) {
+        faults.fail -= 1;
+        throw new Error("Storage is unavailable");
+      }
+      return [...records.values()].map(({ cookies, ...record }) => ({
         ...record,
         hasCookies: cookies !== null,
-      })),
-    ),
+      }));
+    }),
     update: (id, patch) =>
       Effect.suspend(() => {
         const record = records.get(id);
@@ -25,7 +32,7 @@ export const memoryRepository = () => {
         return Effect.succeed(next);
       }),
   });
-  return { records, layer };
+  return { records, faults, layer };
 };
 
 /** A job core running for one test, with `await` helpers. */

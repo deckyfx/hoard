@@ -36,19 +36,27 @@ interface Session {
   readonly onRefused: () => void;
 }
 
-/** Connects to one address, or resolves to `null`. */
-const dial = (host: string, port: number): Promise<Socket | null> =>
+/**
+ * Connects to one address, or resolves to `null`. The socket joins `sockets` at
+ * once, so destroying those also ends an attempt still in progress.
+ */
+const dial = (host: string, port: number, sockets: Set<Socket>): Promise<Socket | null> =>
   new Promise((resolve) => {
     const socket = connect({ host, port });
+    sockets.add(socket);
     const fail = () => {
+      sockets.delete(socket);
       socket.destroy();
       resolve(null);
     };
     socket.setTimeout(CONNECT_TIMEOUT_MS, fail);
     socket.once("error", fail);
+    // Destroying a socket closes it without an error.
+    socket.once("close", fail);
     socket.once("connect", () => {
       socket.setTimeout(0);
       socket.off("error", fail);
+      socket.off("close", fail);
       resolve(socket);
     });
   });
@@ -96,23 +104,26 @@ export const startGuardProxy = async (guard: HostGuard["Service"]): Promise<Guar
       return session.onRefused();
     }
 
+    // The download may end while a host is being checked or dialled.
+    const over = () => client.destroyed || !sessions.has(password);
     let upstream: Socket | null = null;
     for (const address of verdict.addresses) {
-      upstream = await dial(address, Number(port));
+      if (over()) break;
+      upstream = await dial(address, Number(port), session.sockets);
       if (upstream) break;
+    }
+    if (over()) {
+      upstream?.destroy();
+      client.destroy();
+      return;
     }
     if (!upstream) {
       session.unreachable = `Could not connect to ${hostname}`;
       return reply(client, "503 Service Unavailable");
     }
-    if (client.destroyed || !sessions.has(password)) {
-      upstream.destroy();
-      client.destroy();
-      return;
-    }
 
     const server = upstream;
-    session.sockets.add(client).add(server);
+    session.sockets.add(client);
     server.on("error", () => client.destroy());
     client.on("close", () => {
       server.destroy();
