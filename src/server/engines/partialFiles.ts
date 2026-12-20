@@ -75,12 +75,16 @@ const writeRecord = (staging: string, text: string): void => {
   renameSync(`${path}.tmp`, path);
 };
 
+/** The `code` of a system error, such as `ENOENT`; empty for anything else. */
+const errorCode = (error: unknown): string =>
+  error instanceof Error && "code" in error ? String(error.code) : "";
+
 /** The note's text, `null` if there is none. A note that cannot be read throws. */
 const readRecord = (staging: string): string | null => {
   try {
     return readFileSync(recordPath(staging), "utf8");
   } catch (error) {
-    const code = error instanceof Error && "code" in error ? String(error.code) : "";
+    const code = errorCode(error);
     if (code === "ENOENT" || code === "ENOTDIR") return null;
     throw error;
   }
@@ -94,8 +98,19 @@ const recordedFile = (
   return fileName ? { fileName, sizeBytes: Number(size) } : null;
 };
 
-const stagedEntries = (staging: string): ReadonlyArray<string> =>
-  existsSync(staging) ? readdirSync(staging) : [];
+/**
+ * What is in the staging folder. Only a folder that is not there is empty: one
+ * that cannot be listed throws, as an unreadable folder may still hold the file.
+ */
+const stagedEntries = (staging: string): ReadonlyArray<string> => {
+  try {
+    return readdirSync(staging);
+  } catch (error) {
+    const code = errorCode(error);
+    if (code === "ENOENT" || code === "ENOTDIR") return [];
+    throw error;
+  }
+};
 
 /** Notes that every byte of the file has arrived. */
 export const markComplete = (staging: string): void => writeRecord(staging, "");
@@ -135,7 +150,7 @@ const moveExclusive = (source: string, target: string): boolean => {
     linkSync(source, target);
     linked = true;
   } catch (error) {
-    const code = error instanceof Error && "code" in error ? String(error.code) : "";
+    const code = errorCode(error);
     if (code === "EEXIST") return false;
     if (!NO_HARD_LINKS.has(code)) throw error;
   }

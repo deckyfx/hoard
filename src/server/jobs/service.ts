@@ -229,9 +229,17 @@ export const jobCoreLayer = (
             }),
           );
           const cookies = record.cookies ? yield* cipher.open(record.id, record.cookies) : [];
-          yield* engine
-            .download(engineRequest(record, cookies))
-            .pipe(Stream.runForEach((progress) => save(record.id, progressPatch(progress))));
+          yield* engine.download(engineRequest(record, cookies)).pipe(
+            Stream.runForEach((progress) =>
+              // A snapshot is only for display. If storage refuses it, the bytes
+              // are safe and the next snapshot replaces it, so the download goes on.
+              save(record.id, progressPatch(progress)).pipe(
+                Effect.catchDefect(() =>
+                  Effect.logWarning(`Job ${record.id}: a progress update was not stored`),
+                ),
+              ),
+            ),
+          );
         });
 
       /** Writes how a job ended, then drops what the engine kept for a done one. */
@@ -374,21 +382,23 @@ export const jobCoreLayer = (
       // A restart: whatever was running is queued again and continues its file.
       for (const record of yield* repository.list) {
         if (isFinished(record.state)) {
-          if (record.hasCookies) yield* save(record.id, { cookies: null });
+          // Held and written by the scheduler if storage refuses it now.
+          if (record.hasCookies) yield* recordOutcome(record.id, { cookies: null });
           // Left behind if deleting failed, or Hoard stopped before it did.
           yield* discard(record).pipe(
             Effect.catchCause(() => Effect.logError(`Job ${record.id}: could not tidy up`)),
           );
         } else if (INTERRUPTED.includes(record.state)) {
           // Stopped after the last byte: finish it before anything can change it.
-          // One job's unreadable files must not keep the server from starting.
+          // One job's unreadable files, or a refused write, must not keep the
+          // server from starting: the outcome is held and written later.
           yield* isComplete(record).pipe(
             Effect.flatMap((complete) =>
               complete
                 ? publish(record).pipe(
                     Effect.flatMap((published) => recordPublished(record.id, published)),
                   )
-                : save(record.id, { state: "queued", speedBps: 0 }),
+                : recordOutcome(record.id, { state: "queued", speedBps: 0 }),
             ),
             Effect.catch((failure) => recordUnpublished(record.id, failure)),
           );

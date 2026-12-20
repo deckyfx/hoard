@@ -308,6 +308,21 @@ describe("running jobs", () => {
     expect((await jobs.run((service) => Stream.runCollect(service.watch(job.id)))).length).toBe(1);
   });
 
+  test("a progress update that storage refuses does not fail the download", async () => {
+    const { repository, engine, start, create } = setup();
+    const jobs = start();
+    const job = await create(jobs, "a.bin");
+    await eventually(() => engine.running.has(job.id));
+
+    repository.faults.updates = 1;
+    engine.progress(job.id, { fileName: null, sizeBytes: 10, doneBytes: 10, speedBps: 1 });
+    await eventually(() => repository.faults.updates === 0);
+    engine.complete(job.id);
+
+    await jobs.until(job.id, (next) => next.state === "done");
+    expect(repository.records.get(job.id)).toMatchObject({ state: "done", error: null });
+  });
+
   test("a failed job loses its partial files and cookies", async () => {
     const { repository, engine, start, create } = setup();
     const jobs = start();
@@ -614,6 +629,22 @@ describe("restart", () => {
     });
     expect(engine.discarded).toEqual([]);
     expect(repository.records.get(job.id)?.state).toBe("paused");
+  });
+
+  test("the server starts although storage refuses to requeue a job", async () => {
+    const { repository, engine, start, create } = setup();
+    const first = start();
+    const job = await create(first, "a.bin");
+    await eventually(() => engine.running.has(job.id));
+    await first.dispose();
+
+    repository.faults.updates = 1;
+    const second = start();
+    expect((await second.run((service) => service.get(job.id))).id).toBe(job.id);
+
+    // The scheduler writes the held change, then starts the job again.
+    await eventually(() => engine.started.length === 2);
+    expect(repository.records.get(job.id)?.state).toBe("downloading");
   });
 
   test("what a finished job left behind is deleted after a restart", async () => {

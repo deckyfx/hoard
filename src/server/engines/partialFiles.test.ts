@@ -53,6 +53,22 @@ describe.skipIf(process.getuid?.() === 0)("publishing when cleanup fails", () =>
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
+  test("a staging folder that cannot be listed is not taken for a published file", () => {
+    const { directory, staging } = stagedDownload();
+    // The move fails after the note has named the file.
+    chmodSync(directory, 0o500);
+    expect(() => publishStaged(staging, directory)).toThrow();
+    chmodSync(directory, 0o700);
+
+    chmodSync(dirname(staging), 0o000);
+    expect(() => publishStaged(staging, directory)).toThrow();
+    chmodSync(dirname(staging), 0o700);
+
+    expect(existsSync(join(directory, "a.bin"))).toBe(false);
+    expect(publishStaged(staging, directory).fileName).toBe("a.bin");
+    expect(existsSync(join(directory, "a.bin"))).toBe(true);
+  });
+
   test("discard keeps the files when it cannot remove the note", () => {
     const { directory, staging } = stagedDownload();
     const notes = join(directory, ".hoard", "finished");

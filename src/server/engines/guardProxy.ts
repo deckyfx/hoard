@@ -192,6 +192,10 @@ export const startGuardProxy = async (guard: HostGuard["Service"]): Promise<Guar
     },
     close: () =>
       new Promise((resolve) => {
+        // Sockets still being dialled are only known to their session.
+        for (const session of sessions.values()) {
+          for (const socket of session.sockets) socket.destroy();
+        }
         sessions.clear();
         for (const client of clients) client.destroy();
         server.close(() => resolve());
