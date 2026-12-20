@@ -1,0 +1,36 @@
+import { describe, expect, test } from "bun:test";
+
+import { numberedFileName, sanitizeFileName } from "./fileName.ts";
+
+describe("sanitizeFileName", () => {
+  test.each([
+    ["movie.mkv", "movie.mkv"],
+    ["../../etc/passwd", "_.._etc_passwd"],
+    ["..\\..\\x", "_.._x"],
+    ["/abs", "_abs"],
+    [".bashrc", "bashrc"],
+    ["  . .hidden", "hidden"],
+    ["a\u0000b\nc", "a_b_c"],
+    ["gpj.\u202Eexe", "gpj._exe"],
+    ["trailing. . ", "trailing"],
+    ["アニメ 01.mkv", "アニメ 01.mkv"],
+  ])("%p becomes %p", (input, expected) => {
+    expect(sanitizeFileName(input)).toBe(expected);
+  });
+
+  test.each(["", ".", "..", "   ", "..."])("%p leaves nothing", (input) => {
+    expect(sanitizeFileName(input)).toBeNull();
+  });
+
+  test("keeps the extension of a long name, within 200 bytes", () => {
+    const name = sanitizeFileName(`${"😀".repeat(100)}.mkv`);
+    expect(name?.endsWith("😀.mkv")).toBe(true);
+    expect(Buffer.byteLength(name ?? "")).toBeLessThanOrEqual(200);
+    expect(name?.isWellFormed()).toBe(true);
+  });
+
+  test("numbers a taken name before its extension", () => {
+    expect(numberedFileName("a.tar.gz", 2)).toBe("a.tar (2).gz");
+    expect(numberedFileName("noext", 1)).toBe("noext (1)");
+  });
+});
