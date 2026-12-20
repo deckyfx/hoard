@@ -6,14 +6,15 @@ import {
   expect,
   setDefaultTimeout,
   test,
+  spyOn,
 } from "bun:test";
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -164,6 +165,30 @@ describe("aria2 downloads", () => {
     expect(job.state).toBe("done");
     expect(Bun.SHA256.hash(file("big.bin"), "hex")).toBe(Bun.SHA256.hash(content(size), "hex"));
     expect(fixture.seen.length).toBeGreaterThan(1);
+  });
+
+  test("keeps the file when its finished note cannot be written", async () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const { downloadDir, start, staging, file } = setup();
+    // A file where the folder of notes belongs, so no note can be written.
+    const notes = join(downloadDir, ".hoard", "finished");
+    mkdirSync(join(downloadDir, ".hoard"), { recursive: true });
+    writeFileSync(notes, "");
+    const jobs = start();
+    const created = await jobs.run((service) =>
+      service.create(request(url("/file/a.bin?size=1000"))),
+    );
+
+    await jobs.until(created.id, (next) => next.state === "paused");
+    expect(readdirSync(staging(created.id))).toEqual(["a.bin"]);
+    const requests = fixture.seen.length;
+
+    rmSync(notes);
+    await jobs.run((service) => service.resume(created.id));
+    await jobs.until(created.id, (next) => next.state === "done");
+    expect(file("a.bin").length).toBe(1000);
+    expect(fixture.seen.length).toBe(requests);
+    warn.mockRestore();
   });
 
   test("accepts a relative path to aria2c", async () => {

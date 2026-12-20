@@ -75,9 +75,15 @@ const writeRecord = (staging: string, text: string): void => {
   renameSync(`${path}.tmp`, path);
 };
 
+/** The note's text, `null` if there is none. A note that cannot be read throws. */
 const readRecord = (staging: string): string | null => {
-  const path = recordPath(staging);
-  return existsSync(path) ? readFileSync(path, "utf8") : null;
+  try {
+    return readFileSync(recordPath(staging), "utf8");
+  } catch (error) {
+    const code = error instanceof Error && "code" in error ? String(error.code) : "";
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    throw error;
+  }
 };
 
 /** The file a job was, or was about to be, published as. */
@@ -101,8 +107,9 @@ export const isComplete = (staging: string): boolean =>
 
 /** Deletes a job's partial files and its note, never a published file. */
 export const removeJobFiles = (staging: string): void => {
-  removeStaging(staging);
+  // The note goes first: without its files it would claim a finished download.
   rmSync(recordPath(staging), { force: true });
+  removeStaging(staging);
 };
 
 /** Whether two paths are links to one file. */

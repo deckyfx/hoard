@@ -271,26 +271,45 @@ const make = (options: Aria2Options, proxy: GuardProxy): DownloadEngine["Service
       (started) => Effect.promise(() => started.stop()),
     ).pipe(Effect.flatMap((running) => Effect.promise(() => running.done)));
 
+  /** Finished transfers whose note could not be written; forgotten on restart. */
+  const unnoted = new Set<string>();
+
+  /** A failed note must not fail the transfer, which would delete the bytes. */
+  const noteComplete = (request: EngineRequest) => {
+    try {
+      markComplete(stagingDirectory(request.directory, request.jobId));
+    } catch {
+      unnoted.add(request.jobId);
+      console.warn(`Could not note that job ${request.jobId} has downloaded`);
+    }
+  };
+
   const discard = (request: EngineRequest) =>
-    Effect.sync(() => removeJobFiles(stagingDirectory(request.directory, request.jobId)));
+    Effect.sync(() => {
+      removeJobFiles(stagingDirectory(request.directory, request.jobId));
+      unnoted.delete(request.jobId);
+    });
 
   const transfer = (request: EngineRequest) =>
     Stream.callback<EngineProgress, EngineError>(
       (queue) =>
         Effect.gen(function* () {
-          const run = attempt(request, (progress) => Queue.offerUnsafe(queue, progress));
+          // A pause cannot fall between the last byte and the note about it.
+          const run = Effect.uninterruptibleMask((restore) =>
+            restore(attempt(request, (progress) => Queue.offerUnsafe(queue, progress))).pipe(
+              Effect.tap((ended) =>
+                Effect.sync(() => {
+                  if (ended.failure === null) noteComplete(request);
+                }),
+              ),
+            ),
+          );
           let outcome = yield* run;
           if (outcome.cannotResume) {
             yield* discard(request);
             outcome = yield* run;
           }
-          if (outcome.failure === null) {
-            yield* Effect.try({
-              try: () => markComplete(stagingDirectory(request.directory, request.jobId)),
-              catch: () => new EngineError({ reason: "Could not note the finished download" }),
-            });
-            return yield* Queue.end(queue);
-          }
+          if (outcome.failure === null) return yield* Queue.end(queue);
           // The server may be shutting down too: let it interrupt first, which
           // keeps the partial file, before this counts as a failed download.
           if (outcome.signalled) yield* Effect.sleep("2 seconds");
@@ -312,7 +331,11 @@ const make = (options: Aria2Options, proxy: GuardProxy): DownloadEngine["Service
     });
 
   const completed = (request: EngineRequest) =>
-    Effect.sync(() => isComplete(stagingDirectory(request.directory, request.jobId)));
+    Effect.sync(
+      () =>
+        unnoted.has(request.jobId) ||
+        isComplete(stagingDirectory(request.directory, request.jobId)),
+    );
 
   return { download: transfer, completed, publish, discard };
 };

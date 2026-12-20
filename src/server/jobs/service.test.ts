@@ -31,6 +31,7 @@ const fakeEngine = () => {
   const control = {
     publishing: false,
     publishFails: false,
+    completedFails: false,
     publishGate: Promise.resolve(),
     discardFails: false,
     onDiscard: (_jobId: string): void => {},
@@ -46,7 +47,11 @@ const fakeEngine = () => {
           () => Effect.sync(() => void running.delete(job.jobId)),
         ),
       ),
-    completed: (job) => Effect.sync(() => complete.has(job.jobId)),
+    completed: (job) =>
+      Effect.sync(() => {
+        if (control.completedFails) throw new Error("Permission denied");
+        return complete.has(job.jobId);
+      }),
     publish: (job) =>
       Effect.gen(function* () {
         control.publishing = true;
@@ -592,6 +597,38 @@ describe("restart", () => {
     const second = start();
     expect((await second.run((service) => service.get(job.id))).state).toBe("done");
     expect(engine.started.length).toBe(1);
+  });
+
+  test("a job whose files cannot be read is paused, and the server still starts", async () => {
+    const { repository, engine, start, create } = setup();
+    const first = start();
+    const job = await create(first, "a.bin");
+    await eventually(() => engine.running.has(job.id));
+    await first.dispose();
+
+    engine.control.completedFails = true;
+    const second = start();
+    expect(await second.run((service) => service.get(job.id))).toMatchObject({
+      state: "paused",
+      error: "Could not save the file to the download folder",
+    });
+    expect(engine.discarded).toEqual([]);
+    expect(repository.records.get(job.id)?.state).toBe("paused");
+  });
+
+  test("what a finished job left behind is deleted after a restart", async () => {
+    const { engine, start, create } = setup();
+    const first = start();
+    const job = await create(first, "a.bin");
+    await eventually(() => engine.running.has(job.id));
+    engine.control.discardFails = true;
+    engine.fail(job.id, "boom");
+    await first.until(job.id, (next) => next.state === "failed");
+    await first.dispose();
+
+    engine.control.discardFails = false;
+    await start().run((service) => service.list);
+    expect(engine.discarded).toEqual([job.id]);
   });
 
   test("a changed secret fails the job instead of using the cookies", async () => {

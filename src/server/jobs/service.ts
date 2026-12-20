@@ -209,9 +209,18 @@ export const jobCoreLayer = (
         ...(sizeBytes === null ? {} : { sizeBytes }),
       });
 
+      /** A failure here must keep the files, like a refused publish. */
+      const unpublishable = () =>
+        Effect.fail(
+          new PublishFailed({ reason: "Could not save the file to the download folder" }),
+        );
+
+      const isComplete = (record: JobRecord | ListedJob) =>
+        engine.completed(engineRequest(record, [])).pipe(Effect.catchCause(unpublishable));
+
       const transfer = (record: JobRecord) =>
         Effect.gen(function* () {
-          if (yield* engine.completed(engineRequest(record, []))) return;
+          if (yield* isComplete(record)) return;
           yield* checkHost(record.url).pipe(
             Effect.retry({
               schedule: Schedule.exponential(options.resolveRetryMillis ?? 1000),
@@ -258,15 +267,7 @@ export const jobCoreLayer = (
 
       /** Puts a finished transfer into the download folder. */
       const publish = (record: JobRecord | ListedJob) =>
-        engine
-          .publish(engineRequest(record, []))
-          .pipe(
-            Effect.catchCause(() =>
-              Effect.fail(
-                new PublishFailed({ reason: "Could not save the file to the download folder" }),
-              ),
-            ),
-          );
+        engine.publish(engineRequest(record, [])).pipe(Effect.catchCause(unpublishable));
 
       const recordPublished = (id: string, published: EngineProgress) =>
         recordOutcome(id, ending("done", { ...progressPatch(published), error: null }));
@@ -374,18 +375,23 @@ export const jobCoreLayer = (
       for (const record of yield* repository.list) {
         if (isFinished(record.state)) {
           if (record.hasCookies) yield* save(record.id, { cookies: null });
+          // Left behind if deleting failed, or Hoard stopped before it did.
+          yield* discard(record).pipe(
+            Effect.catchCause(() => Effect.logError(`Job ${record.id}: could not tidy up`)),
+          );
         } else if (INTERRUPTED.includes(record.state)) {
           // Stopped after the last byte: finish it before anything can change it.
-          if (yield* engine.completed(engineRequest(record, []))) {
-            yield* publish(record).pipe(
-              Effect.matchEffect({
-                onFailure: (failure) => recordUnpublished(record.id, failure),
-                onSuccess: (published) => recordPublished(record.id, published),
-              }),
-            );
-          } else {
-            yield* save(record.id, { state: "queued", speedBps: 0 });
-          }
+          // One job's unreadable files must not keep the server from starting.
+          yield* isComplete(record).pipe(
+            Effect.flatMap((complete) =>
+              complete
+                ? publish(record).pipe(
+                    Effect.flatMap((published) => recordPublished(record.id, published)),
+                  )
+                : save(record.id, { state: "queued", speedBps: 0 }),
+            ),
+            Effect.catch((failure) => recordUnpublished(record.id, failure)),
+          );
         }
       }
       // A storage hiccup must not end scheduling for good: wait, then try again.

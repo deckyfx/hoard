@@ -52,6 +52,16 @@ describe.skipIf(process.getuid?.() === 0)("publishing when cleanup fails", () =>
     expect(existsSync(join(directory, "a.bin"))).toBe(true);
     expect(warn).toHaveBeenCalledTimes(1);
   });
+
+  test("discard keeps the files when it cannot remove the note", () => {
+    const { directory, staging } = stagedDownload();
+    const notes = join(directory, ".hoard", "finished");
+    chmodSync(notes, 0o500);
+
+    expect(() => removeJobFiles(staging)).toThrow();
+    expect(existsSync(join(staging, "a.bin"))).toBe(true);
+    chmodSync(notes, 0o700);
+  });
 });
 
 /** A download folder with one finished transfer staged for `job-1`. */
