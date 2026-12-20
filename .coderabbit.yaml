@@ -14,6 +14,13 @@ reviews:
     A jobs:add key getting the full job back from create, pause, resume and cancel is intended
     and is not a risk: a job id is a random UUID that only its creator or a jobs:read key
     learns. A way for a key without jobs:read to list or discover jobs still counts.
+
+    The owner accepts these limits, so do not report them: a finished file is downloaded again
+    if Hoard cannot write its note under .hoard/finished and restarts before the job resumes; on
+    a filesystem without hard links, a crash while saving can leave an empty file and save the
+    real one under a numbered name; a cancel cut short shows as a paused job until cancelled
+    again; deleted, encrypted cookies can stay in the SQLite write-ahead log while another
+    process reads it. Other ways to lose a downloaded file or expose cookies still count.
   path_instructions:
     - path: "**/*"
       instructions: >-
@@ -31,3 +38,11 @@ reviews:
         A jobs:add key getting the full job back from create, pause, resume and cancel is
         intended: a job id is a random UUID that only its creator or a jobs:read key learns.
         Do not report it. Still report a way for a key without jobs:read to list or discover jobs.
+
+        The owner accepts these limits, so do not report them: a finished file is downloaded
+        again if Hoard cannot write its note under .hoard/finished and restarts before the job
+        resumes; on a filesystem without hard links, a crash while saving can leave an empty file
+        and save the real one under a numbered name; a cancel cut short shows as a paused job
+        until cancelled again; deleted, encrypted cookies can stay in the SQLite write-ahead log
+        while another process reads it. Still report other ways to lose a downloaded file or
+        expose cookies.
