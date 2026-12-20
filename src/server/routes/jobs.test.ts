@@ -181,6 +181,20 @@ describe("event stream", () => {
     await Promise.all(readers.map((reader) => reader.cancel()));
   });
 
+  test("frees the slot of a client that left before its stream was set up", async () => {
+    const { app } = paused();
+    const gone = () =>
+      app.handle(
+        new Request("http://localhost/api/jobs/j1/events", {
+          headers: { authorization: `Bearer ${TEST_ADMIN_KEY}` },
+          signal: AbortSignal.abort(),
+        }),
+      );
+    // Nobody reads these responses, so only the route can free their slots.
+    for (let i = 0; i < LIMITS.streamsPerKey; i += 1) await gone();
+    expect((await gone()).status).toBe(200);
+  });
+
   test("ends when the key is revoked", async () => {
     const { state, app, reader } = await open();
     state.revoked = true;

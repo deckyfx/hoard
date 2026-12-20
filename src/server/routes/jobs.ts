@@ -259,6 +259,8 @@ export const jobRoutes = (runtime: ApiRuntime, { keyRecheckMillis = 5000 }: Rout
             if (!release) return yield* new TooManyStreams({ limit: LIMITS.streamsPerKey });
             // Also freed here, in case the response is never read.
             request.signal.addEventListener("abort", release, { once: true });
+            // An already aborted signal never fires again.
+            if (request.signal.aborted) release();
             // Ends the stream when the client leaves or the key is revoked.
             const over = Effect.race(disconnected(request.signal), revoked(keys, bearer(request)));
             return jobs
