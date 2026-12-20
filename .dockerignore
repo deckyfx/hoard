@@ -1,0 +1,12 @@
+.git
+.claude
+.tools
+.env
+data
+dist
+node_modules
+docs
+deploy
+src/spikes
+**/*.test.ts
+**/*.testing.ts

@@ -1,0 +1,16 @@
+# Settings come from .env beside this file.
+services:
+  hoard:
+    image: hoard:latest
+    build: ..
+    user: "1000:1000"
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "${HOARD_PORT:-3000}:3000"
+    volumes:
+      # Both folders must exist and belong to uid 1000 before the first start.
+      - "${HOARD_DOWNLOADS:-./downloads}:/downloads"
+      - "${HOARD_DATA:-./data}:/data"
+    # Time for running downloads to save their state.
+    stop_grace_period: 30s
