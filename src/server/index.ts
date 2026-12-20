@@ -12,7 +12,8 @@ const main = async (args: ReadonlyArray<string>): Promise<void> => {
   const storage = storageLayer(envConfig.DATABASE_PATH);
 
   if (args[0] === "key") {
-    await Effect.runPromise(runKeyCommand(args.slice(1)).pipe(Effect.provide(storage)));
+    const command = runKeyCommand(args.slice(1), envConfig.DATABASE_PATH);
+    await Effect.runPromise(command.pipe(Effect.provide(storage)));
     return;
   }
 
