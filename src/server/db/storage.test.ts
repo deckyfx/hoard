@@ -4,13 +4,15 @@ import { mkdtempSync, readdirSync, readlinkSync, rmSync, statSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { Effect, Option } from "effect";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import { Effect, Logger, Option } from "effect";
 
 import { ApiKeys } from "../ports/ApiKeys.ts";
 import { type JobRecord, JobRepository } from "../ports/JobRepository.ts";
 import { openDatabase } from "./database.ts";
 import { MANIFEST_PATH, renderManifest } from "./embed-migrations.ts";
 import { storageLayer } from "./index.ts";
+import { makeJobRepository } from "./job-repository.ts";
 
 let directory: string;
 let databasePath: string;
@@ -129,6 +131,27 @@ describe("JobRepository", () => {
         expect(yield* Effect.promise(() => onDisk("sealed-cookie-marker"))).toBe(false);
       }),
     );
+  });
+
+  test("warns when a reader keeps deleted cookies in the write-ahead log", async () => {
+    const sqlite = openDatabase(databasePath);
+    sqlite.run("PRAGMA busy_timeout = 50");
+    const jobs = makeJobRepository(drizzle(sqlite));
+    await Effect.runPromise(jobs.insert(record("one")));
+
+    const reader = new Database(databasePath);
+    reader.run("BEGIN");
+    reader.query("SELECT * FROM jobs").all();
+    const warnings: string[] = [];
+    const logger = Logger.make(({ message }) => void warnings.push(String(message)));
+    const updated = await Effect.runPromise(
+      jobs.update("one", { cookies: null }).pipe(Effect.provide(Logger.layer([logger]))),
+    );
+    reader.close();
+    sqlite.close(true);
+
+    expect(updated.cookies).toBeNull();
+    expect(warnings).toEqual([expect.stringContaining("write-ahead log")]);
   });
 
   test("closes the database with the Layer", async () => {

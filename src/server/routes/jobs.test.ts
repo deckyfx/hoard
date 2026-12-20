@@ -181,6 +181,28 @@ describe("event stream", () => {
     await Promise.all(readers.map((reader) => reader.cancel()));
   });
 
+  test("counts a replacement key's streams apart from the old key's", async () => {
+    const { app } = paused();
+    // Both secrets resolve to the same key name, as after a rotation.
+    const watch = (secret: string) =>
+      app.handle(
+        new Request("http://localhost/api/jobs/j1/events", {
+          headers: { authorization: `Bearer ${secret}` },
+        }),
+      );
+    const readers = [];
+    for (let i = 0; i < LIMITS.streamsPerKey; i += 1) {
+      const reader = (await watch("hk_old")).body!.getReader();
+      await reader.read();
+      readers.push(reader);
+    }
+    const replacement = await watch("hk_new");
+    expect(replacement.status).toBe(200);
+
+    await replacement.body!.cancel();
+    await Promise.all(readers.map((reader) => reader.cancel()));
+  });
+
   test("frees the slot of a client that left before its stream was set up", async () => {
     const { app } = paused();
     const gone = () =>

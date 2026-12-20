@@ -46,7 +46,7 @@ export const openDatabase = (databasePath: string): Database => {
       migrateDatabase(sqlite, dirname(databasePath));
       return sqlite;
     } catch (error) {
-      sqlite.close();
+      sqlite.close(true);
       throw error;
     }
   });
@@ -54,8 +54,11 @@ export const openDatabase = (databasePath: string): Database => {
 
 /** Moves the write-ahead log into the database file and closes it. */
 export const closeDatabase = (sqlite: Database): void => {
-  sqlite.run("PRAGMA wal_checkpoint(TRUNCATE)");
-  // `true` also finalizes Drizzle's prepared statements; without it the file
-  // stays open until they are garbage collected.
-  sqlite.close(true);
+  try {
+    sqlite.run("PRAGMA wal_checkpoint(TRUNCATE)");
+  } finally {
+    // `true` also finalizes Drizzle's prepared statements; without it the file
+    // stays open until they are garbage collected.
+    sqlite.close(true);
+  }
 };

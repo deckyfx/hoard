@@ -41,6 +41,19 @@ const toChanges = (
 export const makeJobRepository = (db: BunSQLiteDatabase): JobRepository["Service"] => {
   const select = (id: string) => db.select().from(jobs).where(eq(jobs.id, id)).all()[0];
 
+  /**
+   * Empties the write-ahead log, which still holds cookies just deleted. A
+   * process reading the database blocks that; SQLite reports it without throwing.
+   */
+  const emptyLog = Effect.suspend(() => {
+    const [result] = db.all<{ busy: number }>(sql`PRAGMA wal_checkpoint(TRUNCATE)`);
+    return result?.busy
+      ? Effect.logWarning(
+          "Deleted cookies may remain in the write-ahead log: another process is reading the database",
+        )
+      : Effect.void;
+  });
+
   return {
     insert: (record) =>
       Effect.sync(() => {
@@ -60,9 +73,10 @@ export const makeJobRepository = (db: BunSQLiteDatabase): JobRepository["Service
         const row = Object.values(changes).some((value) => value !== undefined)
           ? db.update(jobs).set(changes).where(eq(jobs.id, id)).returning().all()[0]
           : select(id);
-        // The write-ahead log still holds the old cookies until it is emptied.
-        if (row && changes.cookies === null) db.run(sql`PRAGMA wal_checkpoint(TRUNCATE)`);
-        return row ? Effect.succeed(toRecord(row)) : Effect.fail(new JobNotFound({ id }));
+        if (!row) return Effect.fail(new JobNotFound({ id }));
+        const updated = Effect.succeed(toRecord(row));
+        // The update is committed by now, so a busy log only warns.
+        return changes.cookies === null ? Effect.andThen(emptyLog, updated) : updated;
       }),
   };
 };
