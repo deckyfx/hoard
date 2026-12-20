@@ -145,20 +145,20 @@ export const jobRoutes = (runtime: ApiRuntime, { keyRecheckMillis = 5000 }: Rout
       Effect.ignore,
     );
 
-  /** Open progress streams, by key name. */
+  /** Open progress streams, by key secret: a replacement key starts with none. */
   const streams = new Map<string, number>();
   /** Takes one of the key's stream slots. The release it returns acts once. */
-  const claimStream = (name: string): (() => void) | null => {
-    const open = streams.get(name) ?? 0;
+  const claimStream = (secret: string): (() => void) | null => {
+    const open = streams.get(secret) ?? 0;
     if (open >= LIMITS.streamsPerKey) return null;
-    streams.set(name, open + 1);
+    streams.set(secret, open + 1);
     let held = true;
     return () => {
       if (!held) return;
       held = false;
-      const left = (streams.get(name) ?? 1) - 1;
-      if (left > 0) streams.set(name, left);
-      else streams.delete(name);
+      const left = (streams.get(secret) ?? 1) - 1;
+      if (left > 0) streams.set(secret, left);
+      else streams.delete(secret);
     };
   };
 
@@ -252,13 +252,15 @@ export const jobRoutes = (runtime: ApiRuntime, { keyRecheckMillis = 5000 }: Rout
       })
       .get("/jobs/:id/events", async ({ request, params, status }) => {
         // Fail with a status before the stream starts, not inside it.
-        const result = await authorized(request, "jobs:read", (jobs, key, keys) =>
+        const result = await authorized(request, "jobs:read", (jobs, _, keys) =>
           Effect.gen(function* () {
             yield* jobs.get(params.id);
-            const release = claimStream(key.name);
+            const release = claimStream(bearer(request));
             if (!release) return yield* new TooManyStreams({ limit: LIMITS.streamsPerKey });
             // Also freed here, in case the response is never read.
             request.signal.addEventListener("abort", release, { once: true });
+            // An already aborted signal never fires again.
+            if (request.signal.aborted) release();
             // Ends the stream when the client leaves or the key is revoked.
             const over = Effect.race(disconnected(request.signal), revoked(keys, bearer(request)));
             return jobs
