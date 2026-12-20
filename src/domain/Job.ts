@@ -1,0 +1,102 @@
+import { Schema } from "effect";
+
+/**
+ * Where a job is in its life.
+ * `queued → downloading → done | failed | paused | cancelled`.
+ * `resolving` and `post-processing` are reserved for yt-dlp.
+ */
+export const JobState = Schema.Literals([
+  "queued",
+  "resolving",
+  "downloading",
+  "post-processing",
+  "done",
+  "failed",
+  "paused",
+  "cancelled",
+]);
+
+/** Decoded form of {@link JobState}. */
+export type JobState = typeof JobState.Type;
+
+/** Whether a job can never run again. Its cookies must be deleted by then. */
+export const isFinished = (state: JobState): boolean =>
+  state === "done" || state === "failed" || state === "cancelled";
+
+/** Limits that keep one API key from exhausting the server. */
+export const LIMITS = {
+  /** Largest request body the server reads. */
+  requestBytes: 1024 * 1024,
+  /** All cookie fields of one job together. */
+  cookieBytes: 64 * 1024,
+  tagLength: 64,
+  fileNameLength: 255,
+  /** Jobs that are queued, running or paused. */
+  unfinishedJobs: 500,
+  /** Jobs returned by the list route, newest first. */
+  listedJobs: 200,
+} as const;
+
+/** A job as clients see it. It never carries cookies. */
+export const Job = Schema.Struct({
+  id: Schema.String,
+  url: Schema.String,
+  /** Name in the download folder; `null` until the engine picks one. */
+  fileName: Schema.NullOr(Schema.String),
+  state: JobState,
+  tags: Schema.Array(Schema.String),
+  sizeBytes: Schema.NullOr(Schema.Finite),
+  doneBytes: Schema.Finite,
+  speedBps: Schema.Finite,
+  error: Schema.NullOr(Schema.String),
+  /** ISO 8601. */
+  createdAt: Schema.String,
+});
+
+/** Decoded form of {@link Job}. */
+export type Job = typeof Job.Type;
+
+/** A browser cookie, with what is needed to keep it on its own domain. */
+export const Cookie = Schema.Struct({
+  domain: Schema.String,
+  path: Schema.String,
+  name: Schema.String,
+  value: Schema.String,
+  secure: Schema.Boolean,
+  httpOnly: Schema.Boolean,
+  hostOnly: Schema.Boolean,
+  /** Unix seconds; absent for session cookies. */
+  expirationDate: Schema.optionalKey(Schema.Finite),
+});
+
+/** Decoded form of {@link Cookie}. */
+export type Cookie = typeof Cookie.Type;
+
+/** What a client sends to add a download. */
+export const CreateJob = Schema.Struct({
+  url: Schema.String,
+  fileName: Schema.optionalKey(Schema.String),
+  tags: Schema.Array(Schema.String),
+  referer: Schema.optionalKey(Schema.String),
+  userAgent: Schema.optionalKey(Schema.String),
+  cookies: Schema.Array(Cookie),
+});
+
+/** Decoded form of {@link CreateJob}. */
+export type CreateJob = typeof CreateJob.Type;
+
+/** No job has this id. */
+export class JobNotFound extends Schema.TaggedError<JobNotFound>()("JobNotFound", {
+  id: Schema.String,
+}) {}
+
+/** The job's state doesn't allow the requested change. */
+export class InvalidJobState extends Schema.TaggedError<InvalidJobState>()("InvalidJobState", {
+  id: Schema.String,
+  state: JobState,
+}) {}
+
+/** The server will not download this URL. `reason` is safe to show. */
+export class UrlRefused extends Schema.TaggedError<UrlRefused>()("UrlRefused", {
+  reason: Schema.String,
+}) {}
