@@ -2,7 +2,14 @@ import { Effect, Exit, type ManagedRuntime, Option, Stream } from "effect";
 import { Elysia, sse, t } from "elysia";
 
 import { allows, type ApiKeyInfo, Forbidden, type Scope, type Unauthorized } from "../../domain/ApiKey.ts";
-import { type InvalidJobState, type Job, type JobNotFound, LIMITS, type UrlRefused } from "../../domain/Job.ts";
+import {
+  cookieBytes,
+  type InvalidJobState,
+  type Job,
+  type JobNotFound,
+  LIMITS,
+  UrlRefused,
+} from "../../domain/Job.ts";
 import { ApiKeys } from "../ports/ApiKeys.ts";
 import { Jobs } from "../ports/Jobs.ts";
 
@@ -91,11 +98,22 @@ const disconnected = (signal: AbortSignal): Effect.Effect<void> =>
   });
 
 /** Sends each job change to the client as a `job` event. */
-async function* jobEvents(changes: Stream.Stream<Job, JobNotFound>) {
-  for await (const job of Stream.toAsyncIterable(changes)) {
-    yield sse({ event: "job", data: job });
-  }
-}
+const jobEvents = (changes: Stream.Stream<Job, JobNotFound>) => {
+  const source = Stream.toAsyncIterable(changes)[Symbol.asyncIterator]();
+  const events = (async function* () {
+    for (let step = await source.next(); !step.done; step = await source.next()) {
+      yield sse({ event: "job", data: step.value });
+    }
+  })();
+  // A generator queues `return` behind a pending `next`, so a cancelled response
+  // would keep watching until the job changed. Ending the source frees both.
+  const close = events.return.bind(events);
+  events.return = async (value) => {
+    await source.return?.();
+    return close(value);
+  };
+  return events;
+};
 
 /** Settings of the routes. */
 export interface RouteOptions {
@@ -174,7 +192,11 @@ export const jobRoutes = (runtime: ApiRuntime, { keyRecheckMillis = 5000 }: Rout
     .post(
       "/jobs",
       async ({ request, body, status }) => {
-        const result = await authorized(request, "jobs:add", (jobs) => jobs.create(body));
+        const result = await authorized(request, "jobs:add", (jobs) =>
+          cookieBytes(body.cookies) > LIMITS.cookieBytes
+            ? Effect.fail(new UrlRefused({ reason: "The cookies for this URL are too large" }))
+            : jobs.create(body),
+        );
         return result.ok ? result.value : status(result.code, result.body);
       },
       { body: createBody },

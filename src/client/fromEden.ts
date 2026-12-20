@@ -7,6 +7,8 @@ interface EdenResponse {
   readonly data: {} | null;
   readonly error: object | null;
   readonly status: number;
+  /** Absent when nothing answered; Eden then makes up `status` 503. */
+  readonly response?: Response | undefined;
 }
 
 /**
@@ -14,7 +16,8 @@ interface EdenResponse {
  * the UI reads that shape.
  *
  * @param request - Starts the call. It runs once per Effect execution.
- * @returns The response data, or an {@link ApiError}.
+ * @returns The response data, or an {@link ApiError} whose status is 0 when no
+ *   response arrived.
  */
 export const fromEden = <R extends EdenResponse>(
   request: () => PromiseLike<R>,
@@ -23,14 +26,15 @@ export const fromEden = <R extends EdenResponse>(
     try: request,
     catch: (cause) => new ApiError({ status: 0, reason: String(cause) }),
   }).pipe(
-    Effect.flatMap((response) =>
-      response.error === null && response.data !== null
-        ? Effect.succeed(response.data)
-        : Effect.fail(
-            new ApiError({
-              status: response.status,
-              reason: `The server answered ${response.status}`,
+    Effect.flatMap((result) => {
+      if (result.error === null && result.data !== null) return Effect.succeed(result.data);
+      return Effect.fail(
+        result.error !== null && result.response === undefined
+          ? new ApiError({ status: 0, reason: "The server did not answer" })
+          : new ApiError({
+              status: result.status,
+              reason: `The server answered ${result.status}`,
             }),
-          ),
-    ),
+      );
+    }),
   );

@@ -12,7 +12,7 @@ Effect UI replaces React. Do not use Effect's `HttpApi`; the server API is Elysi
 
 Much existing Effect knowledge is v3. Read `node_modules/effect/AGENTS.md` before writing Effect code, and `node_modules/effect/ai-docs/src/90_ui/index.md` before writing UI code. Every `effect/ui` module is experimental.
 
-Where Effect and the Go-style error rule clash, use Effect. Call the server from the UI only through Eden, converted with `src/web/api/fromEden.ts`.
+Where Effect and the Go-style error rule clash, use Effect. Call the server from the UI only through Eden, converted with `src/client/fromEden.ts`.
 
 ## Layout
 

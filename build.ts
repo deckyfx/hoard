@@ -10,18 +10,25 @@ import { rm } from "node:fs/promises";
  */
 const base = "./dist/bun-stripped";
 await Bun.write(base, Bun.file(process.execPath), { mode: 0o755 });
-await Bun.$`strip ${base}`;
+/** Strips the copy and builds on it. The copy is removed even if either fails. */
+const build = async () => {
+  try {
+    await Bun.$`strip ${base}`;
 
-const result = await Bun.build({
-  entrypoints: ["./src/server/index.ts"],
-  compile: { outfile: "./dist/hoard", executablePath: base },
-  plugins: [tailwind],
-  bytecode: true,
-  minify: true,
-  target: "bun",
-  define: { "process.env.NODE_ENV": JSON.stringify("production") },
-});
-await rm(base);
+    return await Bun.build({
+      entrypoints: ["./src/server/index.ts"],
+      compile: { outfile: "./dist/hoard", executablePath: base },
+      plugins: [tailwind],
+      bytecode: true,
+      minify: true,
+      target: "bun",
+      define: { "process.env.NODE_ENV": JSON.stringify("production") },
+    });
+  } finally {
+    await rm(base, { force: true });
+  }
+};
+const result = await build();
 
 if (!result.success) {
   for (const log of result.logs) console.error(log.message);

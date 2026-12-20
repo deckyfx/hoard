@@ -69,6 +69,31 @@ describe("request limits", () => {
     expect(response.status).toBe(401);
   });
 
+  test("refuses more cookie data than the limit, counted over all cookies", async () => {
+    const post = (count: number) =>
+      createApp(testRuntime()).handle(
+        new Request("http://localhost/api/jobs", {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${TEST_ADMIN_KEY}` },
+          body: JSON.stringify({
+            url: "https://example.com/a",
+            tags: [],
+            cookies: Array.from({ length: count }, (_, i) => ({
+              domain: "example.com",
+              path: "/",
+              name: `c${i}`,
+              value: "x".repeat(8000),
+              secure: false,
+              httpOnly: false,
+              hostOnly: true,
+            })),
+          }),
+        }),
+      );
+    expect((await post(8)).status).toBe(200);
+    expect((await post(9)).status).toBe(400);
+  });
+
   test("refuses long tags", async () => {
     const response = await createApp(testRuntime()).handle(
       new Request("http://localhost/api/jobs", {
@@ -102,6 +127,22 @@ describe("event stream", () => {
     for (let i = 0; i < 100 && !state.released; i += 1) await Bun.sleep(10);
     expect(state.released).toBe(true);
     await app.stop(true);
+  });
+
+  test("lets go of the job when an in-memory caller cancels the body", async () => {
+    const { state, app } = paused();
+    const response = await app.handle(
+      new Request("http://localhost/api/jobs/j1/events", {
+        headers: { authorization: "Bearer hk_any" },
+      }),
+    );
+    const reader = response.body!.getReader();
+    await reader.read();
+    // A read is left pending, as an idle stream's reader would be.
+    void reader.read().catch(() => {});
+    await reader.cancel();
+    for (let i = 0; i < 100 && !state.released; i += 1) await Bun.sleep(10);
+    expect(state.released).toBe(true);
   });
 
   test("ends when the key is revoked", async () => {

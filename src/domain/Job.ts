@@ -27,7 +27,7 @@ export const isFinished = (state: JobState): boolean =>
 export const LIMITS = {
   /** Largest request body the server reads. */
   requestBytes: 1024 * 1024,
-  /** All cookie fields of one job together. */
+  /** All cookie fields of one job together, in UTF-8 bytes. */
   cookieBytes: 64 * 1024,
   tagLength: 64,
   fileNameLength: 255,
@@ -36,6 +36,15 @@ export const LIMITS = {
   /** Jobs returned by the list route, newest first. */
   listedJobs: 200,
 } as const;
+
+/** UTF-8 size of the text in a job's cookies, for {@link LIMITS}. */
+export const cookieBytes = (
+  cookies: ReadonlyArray<{ domain: string; path: string; name: string; value: string }>,
+): number =>
+  cookies.reduce(
+    (total, c) => total + Buffer.byteLength(c.domain + c.path + c.name + c.value),
+    0,
+  );
 
 /** A job as clients see it. It never carries cookies. */
 export const Job = Schema.Struct({

@@ -10,3 +10,6 @@ bun run dev      # http://127.0.0.1:3000
 bun test
 bun run build    # ./dist/hoard
 ```
+
+The server does not start yet: storage and the job core are stubs until pull
+requests 2 and 3.
