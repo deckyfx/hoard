@@ -1,0 +1,135 @@
+import { Context, Effect, Layer, Option, Redacted, Schema } from "effect";
+
+import type { Cookie } from "../../domain/Job.ts";
+import { selectCookies } from "./cookies.ts";
+import { pendingKey, SETTINGS_KEY } from "./keys.ts";
+import { PendingDownload, type Settings } from "./Settings.ts";
+
+/** A browser API call that failed. `reason` never contains cookies or keys. */
+export class BrowserError extends Schema.TaggedError<BrowserError>()("BrowserError", {
+  reason: Schema.String,
+}) {}
+
+/** Wraps a `chrome.*` promise. */
+const call = <A>(run: () => Promise<A>): Effect.Effect<A, BrowserError> =>
+  Effect.tryPromise({
+    try: run,
+    catch: (cause) =>
+      new BrowserError({ reason: cause instanceof Error ? cause.message : String(cause) }),
+  });
+
+/** Settings as written to storage, with the key in the clear. */
+const StoredSettings = Schema.Struct({ server: Schema.String, apiKey: Schema.String });
+
+/** The saved settings. */
+export class SettingsStore extends Context.Service<
+  SettingsStore,
+  {
+    /** `None` until the options page has saved. */
+    readonly load: Effect.Effect<Option.Option<Settings>, BrowserError>;
+    save(settings: Settings): Effect.Effect<void, BrowserError>;
+  }
+>()("extension/SettingsStore") {
+  /** Implementation over `chrome.storage.local`. */
+  static readonly layer = Layer.succeed(SettingsStore, {
+    load: call(() => chrome.storage.local.get(SETTINGS_KEY)).pipe(
+      Effect.map((items) =>
+        Option.map(
+          Schema.decodeUnknownOption(StoredSettings)(items[SETTINGS_KEY]),
+          ({ server, apiKey }) => ({ server, apiKey: Redacted.make(apiKey) }),
+        ),
+      ),
+    ),
+    save: ({ server, apiKey }) =>
+      call(() =>
+        chrome.storage.local.set({
+          [SETTINGS_KEY]: { server, apiKey: Redacted.value(apiKey) },
+        }),
+      ),
+  });
+}
+
+/** Host permissions the user has granted. */
+export class HostAccess extends Context.Service<
+  HostAccess,
+  {
+    has(origins: ReadonlyArray<string>): Effect.Effect<boolean, BrowserError>;
+    /**
+     * Asks the user. Chrome only allows this shortly after a click, so run it
+     * before anything slow.
+     */
+    request(origins: ReadonlyArray<string>): Effect.Effect<boolean, BrowserError>;
+    remove(origins: ReadonlyArray<string>): Effect.Effect<void, BrowserError>;
+  }
+>()("extension/HostAccess") {
+  /** Implementation over `chrome.permissions`. */
+  static readonly layer = Layer.succeed(HostAccess, {
+    has: (origins) => call(() => chrome.permissions.contains({ origins: [...origins] })),
+    request: (origins) => call(() => chrome.permissions.request({ origins: [...origins] })),
+    remove: (origins) =>
+      call(() => chrome.permissions.remove({ origins: [...origins] })).pipe(Effect.asVoid),
+  });
+}
+
+/** Downloads the context menu handed over, waiting for confirmation. */
+export class PendingDownloads extends Context.Service<
+  PendingDownloads,
+  {
+    get(id: string): Effect.Effect<Option.Option<PendingDownload>, BrowserError>;
+    remove(id: string): Effect.Effect<void, BrowserError>;
+  }
+>()("extension/PendingDownloads") {
+  /** Implementation over `chrome.storage.session`. */
+  static readonly layer = Layer.succeed(PendingDownloads, {
+    get: (id) =>
+      call(() => chrome.storage.session.get(pendingKey(id))).pipe(
+        Effect.map((items) => Schema.decodeUnknownOption(PendingDownload)(items[pendingKey(id)])),
+      ),
+    remove: (id) => call(() => chrome.storage.session.remove(pendingKey(id))),
+  });
+}
+
+/** The browser's cookies for an address. */
+export class CookieJar extends Context.Service<
+  CookieJar,
+  {
+    /** See {@link selectCookies} for which partitioned cookies are included. */
+    collect(
+      url: string,
+      storeId: string | null,
+      pageUrl: string,
+    ): Effect.Effect<ReadonlyArray<Cookie>, BrowserError>;
+  }
+>()("extension/CookieJar") {
+  /** Implementation over `chrome.cookies`. */
+  static readonly layer = Layer.succeed(CookieJar, {
+    collect: (url, storeId, pageUrl) =>
+      call(() =>
+        chrome.cookies.getAll({
+          url,
+          // An empty partition key asks for partitioned and unpartitioned.
+          partitionKey: {},
+          ...(storeId === null ? {} : { storeId }),
+        }),
+      ).pipe(Effect.map((cookies) => selectCookies(cookies, pageUrl))),
+  });
+}
+
+/** Things only the window itself can do. */
+export class ExtensionPage extends Context.Service<
+  ExtensionPage,
+  {
+    readonly userAgent: string;
+    readonly openSettings: Effect.Effect<void, BrowserError>;
+    /** Makes a reload of this window show the job. */
+    showsJob(jobId: string): Effect.Effect<void>;
+  }
+>()("extension/ExtensionPage") {
+  /** Implementation over the running page. */
+  static readonly layer = Layer.sync(ExtensionPage, () => ({
+    userAgent: navigator.userAgent,
+    openSettings: call(() => chrome.runtime.openOptionsPage()),
+    showsJob: (jobId) =>
+      Effect.sync(() => history.replaceState(null, "", `?job=${encodeURIComponent(jobId)}`)),
+  }));
+}

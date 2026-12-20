@@ -10,7 +10,8 @@
     "test": "bun test",
     "build": "bun run typecheck && bun run build.ts",
     "prepare": "effect-tsgo patch --typescript --no-oxlint",
-    "db:generate": "drizzle-kit generate && bun src/server/db/embed-migrations.ts"
+    "db:generate": "drizzle-kit generate && bun src/server/db/embed-migrations.ts",
+    "build:extension": "bun src/extension/build.ts"
   },
   "dependencies": {
     "@elysiajs/eden": "^1.4.9",
