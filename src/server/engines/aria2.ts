@@ -1,5 +1,5 @@
-import { closeSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { closeSync } from "node:fs";
+import { resolve } from "node:path";
 
 import { Effect, Layer, Queue, Stream } from "effect";
 
@@ -14,10 +14,12 @@ import {
 import { openCookieFile } from "./cookieFile.ts";
 import { type GuardProxy, startGuardProxy } from "./guardProxy.ts";
 import {
+  isComplete,
+  markComplete,
   partialFileName,
   prepareStaging,
   publishStaged,
-  removeStaging,
+  removeJobFiles,
   stagingDirectory,
 } from "./partialFiles.ts";
 
@@ -270,7 +272,7 @@ const make = (options: Aria2Options, proxy: GuardProxy): DownloadEngine["Service
     ).pipe(Effect.flatMap((running) => Effect.promise(() => running.done)));
 
   const discard = (request: EngineRequest) =>
-    Effect.sync(() => removeStaging(stagingDirectory(request.directory, request.jobId)));
+    Effect.sync(() => removeJobFiles(stagingDirectory(request.directory, request.jobId)));
 
   const transfer = (request: EngineRequest) =>
     Stream.callback<EngineProgress, EngineError>(
@@ -282,7 +284,13 @@ const make = (options: Aria2Options, proxy: GuardProxy): DownloadEngine["Service
             yield* discard(request);
             outcome = yield* run;
           }
-          if (outcome.failure === null) return yield* Queue.end(queue);
+          if (outcome.failure === null) {
+            yield* Effect.try({
+              try: () => markComplete(stagingDirectory(request.directory, request.jobId)),
+              catch: () => new EngineError({ reason: "Could not note the finished download" }),
+            });
+            return yield* Queue.end(queue);
+          }
           // The server may be shutting down too: let it interrupt first, which
           // keeps the partial file, before this counts as a failed download.
           if (outcome.signalled) yield* Effect.sleep("2 seconds");
@@ -298,14 +306,15 @@ const make = (options: Aria2Options, proxy: GuardProxy): DownloadEngine["Service
       try: (): EngineProgress => {
         const staging = stagingDirectory(request.directory, request.jobId);
         const { fileName, sizeBytes } = publishStaged(staging, request.directory);
-        // Confirm what landed before reporting it.
-        statSync(join(request.directory, fileName));
         return { fileName, sizeBytes, doneBytes: sizeBytes, speedBps: 0 };
       },
       catch: () => new EngineError({ reason: "Could not save the file to the download folder" }),
     });
 
-  return { download: transfer, publish, discard };
+  const completed = (request: EngineRequest) =>
+    Effect.sync(() => isComplete(stagingDirectory(request.directory, request.jobId)));
+
+  return { download: transfer, completed, publish, discard };
 };
 
 /** {@link DownloadEngine} over aria2, with its SSRF guarding proxy. */

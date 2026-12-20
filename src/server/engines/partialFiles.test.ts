@@ -1,9 +1,24 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  linkSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { prepareStaging, publishStaged, stagingDirectory } from "./partialFiles.ts";
+import {
+  isComplete,
+  markComplete,
+  prepareStaging,
+  publishStaged,
+  removeJobFiles,
+  stagingDirectory,
+} from "./partialFiles.ts";
 
 const warn = spyOn(console, "warn").mockImplementation(() => {});
 const folders: string[] = [];
@@ -36,5 +51,49 @@ describe.skipIf(process.getuid?.() === 0)("publishing when cleanup fails", () =>
     expect(publishStaged(staging, directory)).toEqual({ fileName: "a.bin", sizeBytes: 4 });
     expect(existsSync(join(directory, "a.bin"))).toBe(true);
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** A download folder with one finished transfer staged for `job-1`. */
+const stagedDownload = () => {
+  const directory = mkdtempSync(join(tmpdir(), "hoard-publish-"));
+  folders.push(directory);
+  const staging = stagingDirectory(directory, "job-1");
+  prepareStaging(staging);
+  writeFileSync(join(staging, "a.bin"), "data");
+  markComplete(staging);
+  return { directory, staging };
+};
+
+describe("publishing again", () => {
+  test("reports the same file instead of making a copy", () => {
+    const { directory, staging } = stagedDownload();
+    const first = publishStaged(staging, directory);
+
+    expect(isComplete(staging)).toBe(true);
+    expect(publishStaged(staging, directory)).toEqual(first);
+    expect(readdirSync(directory).sort()).toEqual([".hoard", "a.bin"]);
+
+    removeJobFiles(staging);
+    expect(isComplete(staging)).toBe(false);
+    expect(existsSync(join(directory, "a.bin"))).toBe(true);
+  });
+
+  test("recognises a move that stopped before the staged link was removed", () => {
+    const { directory, staging } = stagedDownload();
+    publishStaged(staging, directory);
+    prepareStaging(staging);
+    linkSync(join(directory, "a.bin"), join(staging, "a.bin"));
+
+    expect(publishStaged(staging, directory).fileName).toBe("a.bin");
+    expect(readdirSync(directory).sort()).toEqual([".hoard", "a.bin"]);
+  });
+
+  test("takes another name when the noted one belongs to a different file", () => {
+    const { directory, staging } = stagedDownload();
+    writeFileSync(join(directory, "a.bin"), "someone else's");
+
+    expect(publishStaged(staging, directory).fileName).toBe("a (1).bin");
+    expect(publishStaged(staging, directory).fileName).toBe("a (1).bin");
   });
 });

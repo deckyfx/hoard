@@ -1,15 +1,18 @@
 import {
   closeSync,
+  existsSync,
   linkSync,
   lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   unlinkSync,
+  writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import { numberedFileName, sanitizeFileName } from "../jobs/fileName.ts";
 
@@ -55,9 +58,68 @@ export const prepareStaging = (staging: string): string | null => {
   return null;
 };
 
-/** Deletes a job's partial files. */
-export const removeStaging = (staging: string): void =>
-  rmSync(staging, { recursive: true, force: true });
+const removeStaging = (staging: string): void => rmSync(staging, { recursive: true, force: true });
+
+/**
+ * The note that a job's transfer is complete. It is outside the staging folder
+ * so that it outlives it. Empty until a name is chosen, then `size\nname`.
+ */
+const recordPath = (staging: string): string =>
+  join(dirname(dirname(staging)), "finished", basename(staging));
+
+/** Replaces the note in one step, so it is never read half written. */
+const writeRecord = (staging: string, text: string): void => {
+  const path = recordPath(staging);
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  writeFileSync(`${path}.tmp`, text);
+  renameSync(`${path}.tmp`, path);
+};
+
+const readRecord = (staging: string): string | null => {
+  const path = recordPath(staging);
+  return existsSync(path) ? readFileSync(path, "utf8") : null;
+};
+
+/** The file a job was, or was about to be, published as. */
+const recordedFile = (
+  staging: string,
+): { readonly fileName: string; readonly sizeBytes: number } | null => {
+  const [size, fileName] = readRecord(staging)?.split("\n") ?? [];
+  return fileName ? { fileName, sizeBytes: Number(size) } : null;
+};
+
+const stagedEntries = (staging: string): ReadonlyArray<string> =>
+  existsSync(staging) ? readdirSync(staging) : [];
+
+/** Notes that every byte of the file has arrived. */
+export const markComplete = (staging: string): void => writeRecord(staging, "");
+
+/** Whether nothing is left to transfer: the file is staged whole, or published. */
+export const isComplete = (staging: string): boolean =>
+  readRecord(staging) !== null &&
+  (recordedFile(staging) !== null || stagedEntries(staging).length > 0);
+
+/** Deletes a job's partial files and its note, never a published file. */
+export const removeJobFiles = (staging: string): void => {
+  removeStaging(staging);
+  rmSync(recordPath(staging), { force: true });
+};
+
+/** Whether two paths are links to one file. */
+const sameFile = (first: string, second: string): boolean => {
+  if (!existsSync(first) || !existsSync(second)) return false;
+  const [a, b] = [lstatSync(first), lstatSync(second)];
+  return a.dev === b.dev && a.ino === b.ino;
+};
+
+/** The file is published; a folder left behind must not undo that. */
+const dropStaging = (staging: string): void => {
+  try {
+    removeStaging(staging);
+  } catch {
+    console.warn(`Could not remove the staging folder ${staging}`);
+  }
+};
 
 /** Moves `source` to `target` only if `target` does not exist. */
 const moveExclusive = (source: string, target: string): boolean => {
@@ -99,13 +161,22 @@ const moveExclusive = (source: string, target: string): boolean => {
 /**
  * Moves the finished file into the download folder under a free name and
  * removes the staging folder. Synchronous, so it cannot be interrupted halfway.
+ * Calling it again, even after a crash, reports the same file.
  */
 export const publishStaged = (
   staging: string,
   directory: string,
 ): { readonly fileName: string; readonly sizeBytes: number } => {
-  const entries = readdirSync(staging);
+  const entries = stagedEntries(staging);
   const [entry, ...others] = entries;
+  const earlier = recordedFile(staging);
+  if (
+    earlier &&
+    (entry === undefined || sameFile(join(staging, entry), join(directory, earlier.fileName)))
+  ) {
+    dropStaging(staging);
+    return earlier;
+  }
   if (entry === undefined || others.length > 0) throw new Error("The download left no single file");
   const source = join(staging, entry);
   const stats = lstatSync(source);
@@ -114,13 +185,10 @@ export const publishStaged = (
   const name = sanitizeFileName(entry) ?? "download";
   for (let n = 0; n < 10_000; n += 1) {
     const fileName = n === 0 ? name : numberedFileName(name, n);
+    // Noted before the move, so a crash right after it is still recognised.
+    writeRecord(staging, `${stats.size}\n${fileName}`);
     if (moveExclusive(source, join(directory, fileName))) {
-      // The file is published now; a folder left behind must not undo that.
-      try {
-        removeStaging(staging);
-      } catch {
-        console.warn(`Could not remove the staging folder ${staging}`);
-      }
+      dropStaging(staging);
       return { fileName, sizeBytes: stats.size };
     }
   }

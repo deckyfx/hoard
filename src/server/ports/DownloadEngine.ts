@@ -41,12 +41,15 @@ export class DownloadEngine extends Context.Service<
      * has arrived. Interrupting it stops the transfer and keeps the partial file.
      */
     download(request: EngineRequest): Stream.Stream<EngineProgress, EngineError>;
+    /** Whether a transfer has finished, so only publishing may be left. */
+    completed(request: EngineRequest): Effect.Effect<boolean>;
     /**
      * Moves a completed transfer into the download folder. The caller does not
-     * interrupt this, so a published file is always recorded.
+     * interrupt this. Until `discard`, calling it again reports the same file,
+     * also after a restart. A failure keeps the transferred bytes.
      */
     publish(request: EngineRequest): Effect.Effect<EngineProgress, EngineError>;
-    /** Deletes the partial files of an unfinished download. */
+    /** Deletes what is kept for a job, never a published file. */
     discard(request: EngineRequest): Effect.Effect<void>;
   }
 >()("hoard/DownloadEngine") {}

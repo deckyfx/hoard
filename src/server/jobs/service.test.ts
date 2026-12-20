@@ -25,9 +25,12 @@ const fakeEngine = () => {
   const discarded: string[] = [];
   /** Bytes each job last reported, which a publish reports again. */
   const done = new Map<string, number>();
-  /** Lets a test hold a publish open, or make `discard` fail. */
+  /** Jobs whose transfer finished and was not discarded since. */
+  const complete = new Set<string>();
+  /** Lets a test hold a publish open, or make it or `discard` fail. */
   const control = {
     publishing: false,
+    publishFails: false,
     publishGate: Promise.resolve(),
     discardFails: false,
     onDiscard: (_jobId: string): void => {},
@@ -43,10 +46,12 @@ const fakeEngine = () => {
           () => Effect.sync(() => void running.delete(job.jobId)),
         ),
       ),
+    completed: (job) => Effect.sync(() => complete.has(job.jobId)),
     publish: (job) =>
-      Effect.promise(async () => {
+      Effect.gen(function* () {
         control.publishing = true;
-        await control.publishGate;
+        yield* Effect.promise(() => control.publishGate);
+        if (control.publishFails) return yield* new EngineError({ reason: "Disk is read only" });
         const doneBytes = done.get(job.jobId) ?? 0;
         return { fileName: null, sizeBytes: null, doneBytes, speedBps: 0 };
       }),
@@ -55,6 +60,7 @@ const fakeEngine = () => {
         control.onDiscard(job.jobId);
         if (control.discardFails) throw new Error("Permission denied");
         discarded.push(job.jobId);
+        complete.delete(job.jobId);
       }),
   });
   const queueOf = (id: string) => {
@@ -72,7 +78,10 @@ const fakeEngine = () => {
       done.set(id, progress.doneBytes);
       return Queue.offerUnsafe(queueOf(id), progress);
     },
-    complete: (id: string) => Queue.endUnsafe(queueOf(id)),
+    complete: (id: string) => {
+      complete.add(id);
+      return Queue.endUnsafe(queueOf(id));
+    },
     fail: (id: string, reason: string) =>
       Queue.failCauseUnsafe(queueOf(id), Cause.fail(new EngineError({ reason }))),
   };
@@ -223,7 +232,7 @@ describe("creating a job", () => {
 
     expect(failed.error).toContain("private");
     expect(engine.started.map((job) => job.jobId)).toEqual([first.id]);
-    expect(engine.discarded).toEqual([second.id]);
+    expect(engine.discarded).toEqual([first.id, second.id]);
     expect(repository.records.get(second.id)?.cookies).toBeNull();
   });
 
@@ -287,7 +296,8 @@ describe("running jobs", () => {
     ]);
     expect(seen.at(-1)).toMatchObject({ fileName: "a (1).bin", speedBps: 0, error: null });
     expect(repository.records.get(job.id)?.cookies).toBeNull();
-    expect(engine.discarded).toEqual([]);
+    // What the engine kept is dropped once the outcome is stored.
+    await eventually(() => engine.discarded.includes(job.id));
 
     // A finished job is emitted once.
     expect((await jobs.run((service) => Stream.runCollect(service.watch(job.id)))).length).toBe(1);
@@ -452,6 +462,43 @@ describe("failures around the engine", () => {
     expect(repository.records.get(job.id)).toMatchObject({ state: "done", error: null });
   });
 
+  test("a refused publish keeps the bytes, and resuming publishes them", async () => {
+    const { repository, engine, start, create } = setup();
+    const jobs = start();
+    const job = await create(jobs, "a.bin", { cookies: [cookie("files.example", "a", "b")] });
+    await eventually(() => engine.running.has(job.id));
+    engine.control.publishFails = true;
+    engine.complete(job.id);
+
+    const paused = await jobs.until(job.id, (next) => next.state === "paused");
+    expect(paused.error).toBe("Could not save the file to the download folder");
+    expect(engine.discarded).toEqual([]);
+    expect(repository.records.get(job.id)?.cookies).not.toBeNull();
+
+    engine.control.publishFails = false;
+    await jobs.run((service) => service.resume(job.id));
+    await jobs.until(job.id, (next) => next.state === "done");
+    expect(engine.started.length).toBe(1);
+    expect(repository.records.get(job.id)).toMatchObject({ error: null, cookies: null });
+  });
+
+  test("an outcome storage keeps refusing is written once it accepts", async () => {
+    const { repository, engine, start, create } = setup();
+    const jobs = start();
+    const job = await create(jobs, "a.bin");
+    await eventually(() => engine.running.has(job.id));
+
+    repository.faults.updates = 1_000_000;
+    engine.complete(job.id);
+    await Bun.sleep(50);
+    // Nothing may cancel a job whose file is already published.
+    await expect(jobs.run((service) => service.cancel(job.id))).rejects.toThrow();
+    expect(engine.discarded).toEqual([]);
+
+    repository.faults.updates = 0;
+    await eventually(() => repository.records.get(job.id)?.state === "done");
+  });
+
   test("a cancel is recorded as stopped before any file is deleted", async () => {
     const { repository, engine, start, create } = setup();
     const jobs = start();
@@ -528,6 +575,23 @@ describe("restart", () => {
     engine.complete(running.id);
     await eventually(() => engine.running.has(queued.id));
     expect(engine.running.has(paused.id)).toBe(false);
+  });
+
+  test("a job that was published but not recorded is done after a restart", async () => {
+    const { repository, engine, start, create } = setup();
+    const first = start();
+    const job = await create(first, "a.bin");
+    await eventually(() => engine.running.has(job.id));
+    repository.faults.updates = 1_000_000;
+    engine.complete(job.id);
+    await Bun.sleep(50);
+    await first.dispose();
+    repository.faults.updates = 0;
+    expect(repository.records.get(job.id)?.state).toBe("downloading");
+
+    const second = start();
+    expect((await second.run((service) => service.get(job.id))).state).toBe("done");
+    expect(engine.started.length).toBe(1);
   });
 
   test("a changed secret fails the job instead of using the cookies", async () => {
