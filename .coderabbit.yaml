@@ -10,6 +10,10 @@ reviews:
     several users, but they are not adversaries. Do not count tenant isolation, per-user quotas
     or ownership, or operators racing each other as risks. Authentication or scope bypass,
     leaked keys or cookies, and requests to internal hosts still count.
+
+    A jobs:add key getting the full job back from create, pause, resume and cancel is intended
+    and is not a risk: a job id is a random UUID that only its creator or a jobs:read key
+    learns. A way for a key without jobs:read to list or discover jobs still counts.
   path_instructions:
     - path: "**/*"
       instructions: >-
@@ -23,3 +27,7 @@ reviews:
         or ownership, or two operators racing each other on the key commands. API keys separate
         devices and limit what a leaked key can do, so still report authentication or scope
         bypass and requests to internal hosts.
+
+        A jobs:add key getting the full job back from create, pause, resume and cancel is
+        intended: a job id is a random UUID that only its creator or a jobs:read key learns.
+        Do not report it. Still report a way for a key without jobs:read to list or discover jobs.
