@@ -13,6 +13,9 @@ sudo chown 1000:1000 data downloads     # the container runs as uid 1000
 docker compose up -d
 ```
 
+If `.env` sets `HOARD_DATA` or `HOARD_DOWNLOADS` to other folders, create those and
+`chown` them to uid 1000 instead of `data` and `downloads`.
+
 On another machine, copy `compose.yaml` and `.env` there, build or load the image
 on it, and set `HOARD_DATA` and `HOARD_DOWNLOADS` to folders owned by uid 1000.
 
