@@ -4,7 +4,8 @@ import { Component, Query } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { BrowserError, HostAccess, SettingsStore } from "../../shared/Browser.ts";
-import { ERROR } from "../../shared/styles.ts";
+import { pageHeading, waiting } from "../../shared/parts.ts";
+import { FAILURE } from "../../shared/styles.ts";
 import { ALL_SITES } from "../../shared/url.ts";
 import { OptionsFormNoDeps, SaveSettings, TestConnection } from "./OptionsForm.ts";
 
@@ -56,14 +57,20 @@ export const OptionsPageNoDeps = Html.component({
   init: () => ({}),
   update: ($) => $.model,
   view: (h) =>
-    h.main.class("w-full p-6").children(
-      h.h1.class("text-2xl font-bold").children("Hoard settings"),
-      AsyncResult.match(h.queries.saved, {
-        onInitial: () => h.p.class("mt-4").children("Loading…"),
-        onFailure: () =>
-          h.p.class(`mt-4 ${ERROR}`).attr("role", "alert").children("Can't read the settings."),
-        onSuccess: ({ value }) => OptionsForm(h, { props: value }),
-      }),
+    h.main.class("min-h-screen w-full").children(
+      h.header
+        .class(
+          "border-b border-slate-300 bg-white px-6 py-4 dark:border-slate-700 dark:bg-slate-900",
+        )
+        .children(pageHeading(h, "Hoard settings")),
+      h.div.class("w-full p-6").children(
+        AsyncResult.match(h.queries.saved, {
+          onInitial: () => waiting(h, "Loading…"),
+          onFailure: () =>
+            h.p.class(`${FAILURE} mt-2`).attr("role", "alert").children("Can't read the settings."),
+          onSuccess: ({ value }) => OptionsForm(h, { props: value }),
+        }),
+      ),
     ),
 });
 

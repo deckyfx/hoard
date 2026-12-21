@@ -4,7 +4,8 @@ import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { ExtensionPage } from "../../shared/Browser.ts";
-import { BUTTON, ERROR, HINT } from "../../shared/styles.ts";
+import { brandMark, STATE_BADGE, STATE_TONE, waiting } from "../../shared/parts.ts";
+import { BUTTON, FAILURE, HINT } from "../../shared/styles.ts";
 import { ListJobs } from "../queries/ListJobs.ts";
 import { JobsApi } from "../services/JobsApi.ts";
 import { OpenSettings } from "./ConfirmDownload.ts";
@@ -55,12 +56,24 @@ export const RecentJobsNoDeps = Html.component({
   },
   view: (h) =>
     h.section.children(
-      h.h1.class("text-xl font-bold").children("Recent downloads"),
+      h.div
+        .class("flex items-center gap-3")
+        .children(
+          brandMark(h),
+          h.h1
+            .class("min-w-0 flex-1 text-lg font-semibold tracking-tight")
+            .children("Recent downloads"),
+          h.button
+            .class(BUTTON)
+            .attr("type", "button")
+            .on("click", RecentMessage.ClickedOpenSettings())
+            .children("Settings"),
+        ),
       AsyncResult.match(h.queries.jobs, {
-        onInitial: () => h.p.class("mt-4").children("Loading…"),
+        onInitial: () => waiting(h, "Loading…"),
         onFailure: () =>
           h.p
-            .class(`mt-4 ${ERROR}`)
+            .class(`mt-5 ${FAILURE}`)
             .attr("role", "alert")
             .children(
               Option.match(AsyncResult.error(h.queries.jobs), {
@@ -70,34 +83,44 @@ export const RecentJobsNoDeps = Html.component({
             ),
         onSuccess: ({ value }) =>
           value.length === 0
-            ? h.p.class(`mt-4 ${HINT}`).children("No downloads yet.")
-            : h.ul.class("mt-4 divide-y divide-slate-300 dark:divide-slate-700").children(
-                value.slice(0, SHOWN).map((job) =>
-                  h.li
-                    .key(job.id)
-                    .class("flex items-center justify-between gap-3 py-2")
-                    .children(
-                      h.span
-                        .class("min-w-0")
-                        .children(
-                          h.span.class("block truncate font-medium").children(jobName(job)),
-                          h.span.class(`block ${HINT}`).children(STATE_LABEL[job.state]),
-                        ),
-                      h.button
-                        .class(BUTTON)
-                        .attr("type", "button")
-                        .attr("aria-label", `Show ${jobName(job)}`)
-                        .on("click", RecentMessage.ClickedJob({ id: job.id }))
-                        .children("Show"),
-                    ),
+            ? h.div
+                .class("mt-10 flex flex-col items-center gap-3 text-center")
+                .children(
+                  brandMark(h, "size-12 opacity-60 grayscale"),
+                  h.p.class("font-medium").children("No downloads yet."),
+                  h.p.class(HINT).children("Right-click a link and choose Download with Hoard."),
+                )
+            : h.ul
+                .class(
+                  "mt-5 divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-300 bg-white shadow-sm dark:divide-slate-700 dark:border-slate-700 dark:bg-slate-900",
+                )
+                .children(
+                  value.slice(0, SHOWN).map((job) =>
+                    h.li
+                      .key(job.id)
+                      .class("flex items-center justify-between gap-3 px-4 py-3")
+                      .children(
+                        h.span
+                          .class("min-w-0 space-y-1")
+                          .children(
+                            h.span
+                              .class("block truncate text-sm font-medium")
+                              .attr("title", jobName(job))
+                              .children(jobName(job)),
+                            h.span
+                              .class(`${STATE_BADGE} ${STATE_TONE[job.state]}`)
+                              .children(STATE_LABEL[job.state]),
+                          ),
+                        h.button
+                          .class(BUTTON)
+                          .attr("type", "button")
+                          .attr("aria-label", `Show ${jobName(job)}`)
+                          .on("click", RecentMessage.ClickedJob({ id: job.id }))
+                          .children("Show"),
+                      ),
+                  ),
                 ),
-              ),
       }),
-      h.button
-        .class(`mt-4 ${BUTTON}`)
-        .attr("type", "button")
-        .on("click", RecentMessage.ClickedOpenSettings())
-        .children("Settings"),
     ),
 });
 
