@@ -95,4 +95,10 @@ reviews:
         report these as security or design problems, and do not ask for production-grade
         hardening, retries or abstractions. Still report anything that could leave a process
         running, kill a process the script did not start, write outside its temporary folder,
-        or print an API key or secret.
+        or print an API key or secret. Already checked: aria2c processes are found and, if
+        they outlive Hoard, killed by a command line that names the run's own fresh
+        temporary folder, so no other process matches.
+    - path: "src/extension/download/components/JobProgress.ts"
+      instructions: >-
+        Already checked: isFinished is true only for done, failed and cancelled, so a paused
+        job keeps its Resume and Cancel buttons; only a finished job shows no controls.

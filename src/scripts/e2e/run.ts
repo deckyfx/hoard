@@ -25,17 +25,22 @@ import { join } from "node:path";
 import { chromium, type BrowserContext, type Page, type Worker } from "playwright-core";
 import { LoginSite } from "./fixture.ts";
 import {
+  aria2Running,
   containsText,
   E2eFailure,
   fail,
   findAria2,
   findChrome,
   freePort,
+  hideSecret,
   HoardProcess,
   note,
+  redact,
   requireBuilds,
   step,
+  stopAria2,
   type Builds,
+  waitForAria2Exit,
 } from "./harness.ts";
 
 const FILE_BYTES = 24 * 1024 * 1024;
@@ -144,6 +149,7 @@ const scenario = async (workdir: string, tools: Tools) => {
 
   const data = randomFile(FILE_BYTES);
   const site = new LoginSite(data);
+  hideSecret(site.cookieValue);
   const siteUrl = await site.start();
 
   const port = freePort();
@@ -258,12 +264,9 @@ const scenario = async (workdir: string, tools: Tools) => {
     }
     step("resume continues from the partial file");
 
-    const beforeRestart = site.seen.length;
     const exitCode = await hoard.stop();
     note(`server exit code: ${exitCode}`);
-    if (Bun.spawnSync(["pgrep", "-f", `aria2c.*${workdir}`]).exitCode === 0) {
-      fail("aria2c survived the server");
-    }
+    if (aria2Running(workdir)) fail("aria2c survived the server");
     note(
       `state while stopped: ${jobs()
         .map((row) => row.state)
@@ -274,6 +277,8 @@ const scenario = async (workdir: string, tools: Tools) => {
         fail(`plaintext cookie in ${file}`);
       }
     }
+    // Counted after the stop, so only the restarted server's requests are checked.
+    const beforeRestart = site.seen.length;
     await hoard.start();
     await popup.reload();
     await status(popup)
@@ -291,7 +296,9 @@ const scenario = async (workdir: string, tools: Tools) => {
     if (Bun.hash(saved) !== Bun.hash(data)) fail(`the file differs (${saved.length} bytes)`);
     step("finished file matches the source byte for byte");
     const [row] = jobs();
-    note(`stored cookies after done: ${row?.cookies} | state: ${row?.state}`);
+    note(
+      `stored cookies after done: ${row?.cookies === null ? "none" : "kept"} | state: ${row?.state}`,
+    );
     if (row?.cookies !== null) fail("cookies kept after the job was done");
     await popup.close();
 
@@ -325,27 +332,57 @@ const scenario = async (workdir: string, tools: Tools) => {
 
     const temp = hoard.key("create", "temp", "--scope", "jobs:add", "--scope", "jobs:read");
     const authorization = `Bearer ${temp}`;
-    const added: { id: string } = await (
-      await fetch(`${address}/api/jobs`, {
-        method: "POST",
-        headers: { authorization, "content-type": "application/json" },
-        body: JSON.stringify({ url: link, tags: [], cookies: [] }),
-      })
-    ).json();
+    // A job the site lets through, then paused: a failed or finished job would
+    // end its stream by itself and prove nothing about the revocation.
+    const session = {
+      domain: "127.0.0.1",
+      path: "/",
+      name: "session",
+      value: site.cookieValue,
+      secure: false,
+      httpOnly: true,
+      hostOnly: true,
+    };
+    const created = await fetch(`${address}/api/jobs`, {
+      method: "POST",
+      headers: { authorization, "content-type": "application/json" },
+      body: JSON.stringify({
+        url: link,
+        fileName: "revoke.bin",
+        tags: [],
+        referer: `${siteUrl}/`,
+        cookies: [session],
+      }),
+    });
+    if (!created.ok) fail(`adding a job with the temporary key answered ${created.status}`);
+    const added: { id: string } = await created.json();
     await Bun.sleep(1500);
-    await fetch(`${address}/api/jobs/${added.id}/pause`, {
+    const paused = await fetch(`${address}/api/jobs/${added.id}/pause`, {
       method: "POST",
       headers: { authorization },
     });
+    const pausedJob: { state: string } = await paused.json();
+    if (pausedJob.state !== "paused") fail(`the temporary job is ${pausedJob.state}, not paused`);
     const events = await fetch(`${address}/api/jobs/${added.id}/events`, {
       headers: { authorization },
     });
+    // An error answer also has a body that ends, so only a live stream counts.
+    const type = events.headers.get("content-type") ?? "";
+    if (events.status !== 200 || !type.startsWith("text/event-stream")) {
+      fail(`the event stream answered ${events.status} ${type}`);
+    }
     const stream = events.body?.getReader() ?? fail("the event stream has no body");
-    await stream.read();
+    if ((await stream.read()).done) fail("the event stream sent nothing");
+    let pending = stream.read();
+    const closedEarly = await Promise.race([
+      pending.then((result) => result.done),
+      Bun.sleep(1000).then(() => false),
+    ]);
+    if (closedEarly) fail("the event stream closed before the key was revoked");
     hoard.key("revoke", "temp");
     const ended = await Promise.race([
       (async () => {
-        while (!(await stream.read()).done);
+        while (!(await pending).done) pending = stream.read();
         return true;
       })(),
       Bun.sleep(12_000).then(() => false),
@@ -359,12 +396,15 @@ const scenario = async (workdir: string, tools: Tools) => {
     step("no cookie or key in the server log");
     note(`server log: ${hoard.output.trim()}`);
   } catch (error) {
-    note(`server log (tail): ${hoard.output.slice(-2000)}`);
+    // Redacted before it is cut, so no secret is left half shown.
+    note(`server log (tail): ${redact(hoard.output).slice(-2000)}`);
     note(`fixture saw: ${JSON.stringify(site.seen.slice(-8))}`);
     throw error;
   } finally {
     await context?.close().catch(() => undefined);
     hoard.kill();
+    // The folder is removed next, so wait for the aria2 that the killed Hoard leaves behind.
+    if (!(await waitForAria2Exit(workdir))) stopAria2(workdir);
     await site.close();
   }
 };
@@ -382,7 +422,9 @@ const main = async (): Promise<void> => {
     await scenario(workdir, tools);
     console.log("e2e passed");
   } catch (error) {
-    console.error(`not ok - ${error instanceof E2eFailure ? error.message : error}`);
+    console.error(
+      `not ok - ${redact(error instanceof E2eFailure ? error.message : String(error))}`,
+    );
     process.exitCode = 1;
   } finally {
     if (workdir && Bun.env["HOARD_E2E_KEEP"]) console.log(`kept ${workdir}`);
