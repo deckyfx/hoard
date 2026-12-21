@@ -3,9 +3,6 @@
 /** Longest header-like value the server accepts. */
 export const MAX_LINE = 8192;
 
-/** Referrers longer than this are cut to their origin, as browsers do. */
-const MAX_REFERRER = 4096;
-
 /** Path extensions that name a page or script, not the file it sends. */
 const PAGE_EXTENSIONS = new Set(["asp", "aspx", "cgi", "htm", "html", "jsp", "php"]);
 
@@ -53,7 +50,9 @@ export const originPattern = (url: string): string | null => {
 export const ALL_SITES: ReadonlyArray<string> = ["http://*/*", "https://*/*"];
 
 /**
- * The `Referer` a browser would send under `strict-origin-when-cross-origin`.
+ * The `Referer` to send: the origin of the document the link is in, which is
+ * all the server keeps. A path or query could hold a session token, so it
+ * never leaves the browser. Nothing is sent from https to plain http.
  *
  * @param page - Address of the document the link is in.
  * @param target - Address being downloaded.
@@ -65,13 +64,7 @@ export const referrerFor = (page: string, target: string): string | undefined =>
   if (from === null || to === null || !isDownloadable(page)) return undefined;
   const downgrade =
     from.protocol === "https:" && to.protocol !== "https:" && !isLoopback(to.hostname);
-  if (downgrade) return undefined;
-  const origin = `${from.origin}/`;
-  if (from.origin !== to.origin) return origin;
-  from.username = "";
-  from.password = "";
-  from.hash = "";
-  return from.href.length > MAX_REFERRER ? origin : from.href;
+  return downgrade ? undefined : `${from.origin}/`;
 };
 
 /** Removes control characters, which the server refuses in any field. */

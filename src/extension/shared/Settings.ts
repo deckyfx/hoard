@@ -13,6 +13,15 @@ export const Settings = Schema.Struct({
 export type Settings = typeof Settings.Type;
 
 /** A download waiting to be confirmed. It never holds cookies. */
+/** Chrome's identity of the cookie partition a frame is in. */
+export const PartitionKey = Schema.Struct({
+  topLevelSite: Schema.optionalKey(Schema.String),
+  hasCrossSiteAncestor: Schema.optionalKey(Schema.Boolean),
+});
+
+/** Decoded form of {@link PartitionKey}. */
+export type PartitionKey = typeof PartitionKey.Type;
+
 export const PendingDownload = Schema.Struct({
   url: Schema.String,
   /** The top-level page the click happened on. */
@@ -21,6 +30,12 @@ export const PendingDownload = Schema.Struct({
   frameUrl: Schema.NullOr(Schema.String),
   /** Cookie store of the tab, which differs in incognito windows. */
   storeId: Schema.NullOr(Schema.String),
+  /**
+   * The partition of the frame that was clicked, as Chrome reports it (Chrome
+   * 132 and newer). `null` when Chrome can't say, and then no partitioned
+   * cookie is sent.
+   */
+  partitionKey: Schema.NullOr(PartitionKey),
 });
 
 /** Decoded form of {@link PendingDownload}. */

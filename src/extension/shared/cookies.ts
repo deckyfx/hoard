@@ -1,4 +1,5 @@
 import type { Cookie } from "../../domain/Job.ts";
+import type { PartitionKey } from "./Settings.ts";
 import { MAX_LINE } from "./url.ts";
 
 /** Most cookies the server accepts on one job. */
@@ -14,33 +15,17 @@ export interface BrowserCookie {
   readonly httpOnly: boolean;
   readonly hostOnly: boolean;
   readonly expirationDate?: number | undefined;
-  readonly partitionKey?:
-    | {
-        readonly topLevelSite?: string | undefined;
-        /** Newer Chrome tells apart a frame embedded by another site. */
-        readonly hasCrossSiteAncestor?: boolean | undefined;
-      }
-    | undefined;
+  readonly partitionKey?: PartitionKey | undefined;
 }
 
-/**
- * Whether a page belongs to a cookie partition's top-level site
- * (`scheme://registrable-domain`).
- */
-export const isSameSite = (pageUrl: string, topLevelSite: string): boolean => {
-  const page = URL.parse(pageUrl);
-  const site = URL.parse(topLevelSite);
-  if (page === null || site === null || page.protocol !== site.protocol) return false;
-  return page.hostname === site.hostname || page.hostname.endsWith(`.${site.hostname}`);
-};
+/** Whether a cookie belongs to no partition. */
+const isUnpartitioned = (key: PartitionKey | undefined): boolean =>
+  key === undefined || (key.topLevelSite ?? "") === "";
 
-/** Whether the frame the link is in belongs to another site than the page. */
-const isCrossSiteFrame = (pageUrl: string, frameUrl: string | null): boolean => {
-  const page = URL.parse(pageUrl);
-  const frame = frameUrl === null ? null : URL.parse(frameUrl);
-  if (page === null || frame === null) return false;
-  return !isSameSite(frameUrl ?? "", page.origin) && !isSameSite(pageUrl, frame.origin);
-};
+/** Whether two keys name the same partition. */
+const samePartition = (first: PartitionKey, second: PartitionKey): boolean =>
+  first.topLevelSite === second.topLevelSite &&
+  (first.hasCrossSiteAncestor ?? false) === (second.hasCrossSiteAncestor ?? false);
 
 /** The server rejects a whole job over one bad value, so such cookies stay. */
 const isSendable = (text: string): boolean =>
@@ -49,27 +34,23 @@ const isSendable = (text: string): boolean =>
 
 /**
  * Turns browser cookies into the ones to send with a job: unpartitioned ones,
- * plus those partitioned for the site of the page the user clicked on, in the
- * same kind of frame (the page itself, or one embedded by another site, when
- * Chrome says which). Other partitioned cookies never leave the browser.
+ * plus those in the very partition Chrome reported for the clicked frame.
+ * Without that partition no partitioned cookie is sent, as nothing else tells
+ * contexts of one site apart, and neither the job nor aria2 can correct it.
  *
- * @param cookies - Every cookie the browser holds for the download's address.
- * @param pageUrl - Address of the top-level page.
- * @param frameUrl - The frame the link is in, `null` when it is the page itself.
+ * @param cookies - Cookies the browser holds for the download's address.
+ * @param partition - The partition of the clicked frame, `null` if unknown.
  */
 export const selectCookies = (
   cookies: ReadonlyArray<BrowserCookie>,
-  pageUrl: string,
-  frameUrl: string | null = null,
+  partition: PartitionKey | null,
 ): ReadonlyArray<Cookie> =>
   cookies
-    .filter((cookie) => {
-      const site = cookie.partitionKey?.topLevelSite;
-      if (site === undefined || site === "") return true;
-      if (!isSameSite(pageUrl, site)) return false;
-      const embedded = cookie.partitionKey?.hasCrossSiteAncestor;
-      return embedded === undefined || embedded === isCrossSiteFrame(pageUrl, frameUrl);
-    })
+    .filter(({ partitionKey }) =>
+      partitionKey === undefined || isUnpartitioned(partitionKey)
+        ? true
+        : partition !== null && samePartition(partitionKey, partition),
+    )
     .filter((cookie) => isSendable(cookie.name) && isSendable(cookie.value))
     .slice(0, MAX_COOKIES)
     .map(({ domain, path, name, value, secure, httpOnly, hostOnly, expirationDate }) => ({

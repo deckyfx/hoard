@@ -13,8 +13,8 @@ import {
 describe("referrerFor", () => {
   const page = "https://user:pw@site.example/a/b?c=1#d";
 
-  test("sends the full page to its own origin, without credentials or fragment", () => {
-    expect(referrerFor(page, "https://site.example/file.zip")).toBe("https://site.example/a/b?c=1");
+  test("sends only the origin, even to its own site", () => {
+    expect(referrerFor(page, "https://site.example/file.zip")).toBe("https://site.example/");
   });
 
   test("sends only the origin elsewhere", () => {
@@ -36,11 +36,6 @@ describe("referrerFor", () => {
     expect(referrerFor("file:///home/x.html", "https://a.example/f")).toBeUndefined();
     expect(referrerFor("about:blank", "https://a.example/f")).toBeUndefined();
     expect(referrerFor("", "https://a.example/f")).toBeUndefined();
-  });
-
-  test("cuts an oversized referrer to its origin", () => {
-    const long = `https://site.example/${"a".repeat(5000)}`;
-    expect(referrerFor(long, "https://site.example/f")).toBe("https://site.example/");
   });
 });
 

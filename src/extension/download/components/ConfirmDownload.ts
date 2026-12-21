@@ -45,11 +45,11 @@ export class AddDownload extends Command.Service<AddDownload>()("extension/AddDo
           if (Option.isNone(pending)) {
             return ConfirmMessage.FailedAddDownload({ reason: "This download was already sent" });
           }
-          const { url, pageUrl, frameUrl, storeId } = pending.value;
+          const { url, storeId, partitionKey } = pending.value;
           // "Send cookies" is the grant for all sites. Access to one host, such
           // as the server or a tested one, is not consent to send its cookies.
           const found = (yield* access.has(ALL_SITES))
-            ? yield* cookies.collect(url, storeId, pageUrl, frameUrl)
+            ? yield* cookies.collect(url, storeId, partitionKey)
             : [];
           const job = yield* api.create(
             buildJob(pending.value, { fileName, tags }, found, page.userAgent),

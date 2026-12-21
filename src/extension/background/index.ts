@@ -1,5 +1,6 @@
 /** Service worker: context menu, toolbar button and opening the window. */
 import { pendingKey } from "../shared/keys.ts";
+import type { PartitionKey } from "../shared/Settings.ts";
 import { handoffFrom } from "./handoff.ts";
 
 const MENU_ID = "download-with-hoard";
@@ -20,6 +21,23 @@ const storeOf = async (tabId: number | undefined): Promise<string | null> => {
   return stores.find((store) => store.tabIds.includes(tabId))?.id ?? null;
 };
 
+/**
+ * Chrome's own answer for which cookie partition the clicked frame is in, so
+ * nobody has to guess it from addresses. Chrome 132 and newer; `null` otherwise.
+ */
+const partitionOf = async (
+  tabId: number | undefined,
+  frameId: number | undefined,
+): Promise<PartitionKey | null> => {
+  if (tabId === undefined || typeof chrome.cookies.getPartitionKey !== "function") return null;
+  try {
+    const { partitionKey } = await chrome.cookies.getPartitionKey({ tabId, frameId });
+    return partitionKey;
+  } catch {
+    return null;
+  }
+};
+
 chrome.runtime.onInstalled.addListener(({ reason }) => {
   // Menu items outlive the worker, so they are made once per install or update.
   chrome.contextMenus.removeAll(() => {
@@ -34,7 +52,11 @@ chrome.runtime.onInstalled.addListener(({ reason }) => {
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== MENU_ID) return;
-  const pending = handoffFrom(info, await storeOf(tab?.id));
+  const pending = handoffFrom(
+    info,
+    await storeOf(tab?.id),
+    await partitionOf(tab?.id, info.frameId),
+  );
   if (pending === null) return;
   const id = crypto.randomUUID();
   await chrome.storage.session.set({ [pendingKey(id)]: pending });

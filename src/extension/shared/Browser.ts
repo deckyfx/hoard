@@ -3,7 +3,7 @@ import { Context, Effect, Layer, Option, Redacted, Schema } from "effect";
 import type { Cookie } from "../../domain/Job.ts";
 import { selectCookies } from "./cookies.ts";
 import { pendingKey, SETTINGS_KEY } from "./keys.ts";
-import { PendingDownload, type Settings } from "./Settings.ts";
+import { type PartitionKey, PendingDownload, type Settings } from "./Settings.ts";
 
 /** A browser API call that failed. `reason` never contains cookies or keys. */
 export class BrowserError extends Schema.TaggedError<BrowserError>()("BrowserError", {
@@ -97,22 +97,26 @@ export class CookieJar extends Context.Service<
     collect(
       url: string,
       storeId: string | null,
-      pageUrl: string,
-      frameUrl: string | null,
+      partitionKey: PartitionKey | null,
     ): Effect.Effect<ReadonlyArray<Cookie>, BrowserError>;
   }
 >()("extension/CookieJar") {
   /** Implementation over `chrome.cookies`. */
   static readonly layer = Layer.succeed(CookieJar, {
-    collect: (url, storeId, pageUrl, frameUrl) =>
-      call(() =>
-        chrome.cookies.getAll({
-          url,
-          // An empty partition key asks for partitioned and unpartitioned.
-          partitionKey: {},
-          ...(storeId === null ? {} : { storeId }),
-        }),
-      ).pipe(Effect.map((cookies) => selectCookies(cookies, pageUrl, frameUrl))),
+    collect: (url, storeId, partitionKey) => {
+      const base = { url, ...(storeId === null ? {} : { storeId }) };
+      // Without a partition key Chrome returns the unpartitioned cookies, and
+      // with one, those of that partition: both are asked for and merged.
+      const asked = [
+        call(() => chrome.cookies.getAll(base)),
+        ...(partitionKey === null
+          ? []
+          : [call(() => chrome.cookies.getAll({ ...base, partitionKey }))]),
+      ];
+      return Effect.all(asked).pipe(
+        Effect.map((found) => selectCookies(found.flat(), partitionKey)),
+      );
+    },
   });
 }
 

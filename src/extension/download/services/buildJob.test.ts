@@ -31,6 +31,6 @@ test("refers as the frame the link is in, unless the frame has no address", () =
   const framed = { ...PENDING, frameUrl: "https://files.example.com/embed?v=1" };
   const blank = { ...PENDING, frameUrl: "about:blank" };
 
-  expect(buildJob(framed, confirmed, [], "UA").referer).toBe("https://files.example.com/embed?v=1");
+  expect(buildJob(framed, confirmed, [], "UA").referer).toBe("https://files.example.com/");
   expect(buildJob(blank, confirmed, [], "UA").referer).toBe("https://example.com/");
 });

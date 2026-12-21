@@ -1,4 +1,4 @@
-import type { PendingDownload } from "../shared/Settings.ts";
+import type { PartitionKey, PendingDownload } from "../shared/Settings.ts";
 import { pickTarget } from "../shared/url.ts";
 
 /** The fields of a context menu click this module reads. */
@@ -14,7 +14,11 @@ export interface MenuClick {
  *
  * @returns `null` when there was nothing to download.
  */
-export const handoffFrom = (click: MenuClick, storeId: string | null): PendingDownload | null => {
+export const handoffFrom = (
+  click: MenuClick,
+  storeId: string | null,
+  partitionKey: PartitionKey | null,
+): PendingDownload | null => {
   const url = pickTarget(click.linkUrl, click.srcUrl);
   if (url === undefined) return null;
   return {
@@ -22,5 +26,6 @@ export const handoffFrom = (click: MenuClick, storeId: string | null): PendingDo
     pageUrl: click.pageUrl ?? "",
     frameUrl: click.frameUrl ?? null,
     storeId,
+    partitionKey,
   };
 };

@@ -30,6 +30,7 @@ export const PENDING: PendingDownload = {
   pageUrl: "https://example.com/library?sort=new",
   frameUrl: null,
   storeId: "0",
+  partitionKey: null,
 };
 
 /** A session cookie of the site in {@link PENDING}. */
