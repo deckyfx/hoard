@@ -3,6 +3,10 @@
 .tools
 .env
 data
+downloads
+**/*.db
+**/*.db-shm
+**/*.db-wal
 dist
 node_modules
 docs

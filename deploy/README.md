@@ -8,7 +8,8 @@ Hoard ships as a Docker image only: one compiled executable plus aria2.
 docker build -t hoard:latest .          # from the repository root
 cd deploy
 cp .env.example .env                    # set HOARD_SECRET
-mkdir -p data downloads                 # owned by uid 1000
+mkdir -p data downloads
+sudo chown 1000:1000 data downloads     # the container runs as uid 1000
 docker compose up -d
 ```
 
