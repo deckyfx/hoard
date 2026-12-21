@@ -19,7 +19,12 @@ const call = <A>(run: () => Promise<A>): Effect.Effect<A, BrowserError> =>
   });
 
 /** Settings as written to storage, with the key in the clear. */
-const StoredSettings = Schema.Struct({ server: Schema.String, apiKey: Schema.String });
+const StoredSettings = Schema.Struct({
+  server: Schema.String,
+  apiKey: Schema.String,
+  // Absent in settings saved before the choice was kept: cookies stay off.
+  cookies: Schema.optionalKey(Schema.Boolean),
+});
 
 /** The saved settings. */
 export class SettingsStore extends Context.Service<
@@ -36,14 +41,18 @@ export class SettingsStore extends Context.Service<
       Effect.map((items) =>
         Option.map(
           Schema.decodeUnknownOption(StoredSettings)(items[SETTINGS_KEY]),
-          ({ server, apiKey }) => ({ server, apiKey: Redacted.make(apiKey) }),
+          ({ server, apiKey, cookies }) => ({
+            server,
+            apiKey: Redacted.make(apiKey),
+            cookies: cookies ?? false,
+          }),
         ),
       ),
     ),
-    save: ({ server, apiKey }) =>
+    save: ({ server, apiKey, cookies }) =>
       call(() =>
         chrome.storage.local.set({
-          [SETTINGS_KEY]: { server, apiKey: Redacted.value(apiKey) },
+          [SETTINGS_KEY]: { server, apiKey: Redacted.value(apiKey), cookies },
         }),
       ),
   });

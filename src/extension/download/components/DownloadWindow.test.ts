@@ -5,7 +5,7 @@ import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
 import { Jobs } from "../../../server/ports/Jobs.ts";
-import { PENDING, testBrowser, type Setup } from "../../testing.ts";
+import { PENDING, SAVED, testBrowser, type Setup } from "../../testing.ts";
 import { DownloadWindow, windowProps } from "./DownloadWindow.ts";
 
 const role = HtmlLocator.role;
@@ -94,6 +94,16 @@ describe("DownloadWindow", () => {
         yield* window.click(download);
         yield* window.expect(status).toHaveText("Queued");
         // Access to this one host, such as the server's, is not consent.
+        expect(state.cookieReads).toBe(0);
+      }),
+    ));
+
+  test("reads no cookies when saved with cookies off, though Chrome still grants all sites", () =>
+    play({ settings: { ...SAVED, cookies: false } }, ({ state }) =>
+      Effect.gen(function* () {
+        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+        yield* window.click(download);
+        yield* window.expect(status).toHaveText("Queued");
         expect(state.cookieReads).toBe(0);
       }),
     ));

@@ -32,8 +32,8 @@ export class GetSaved extends Query.Service<GetSaved>()("extension/GetSaved", {
         Effect.gen(function* () {
           const saved = yield* store.load;
           return Option.isNone(saved)
-            ? { server: "", apiKey: Redacted.make(""), cookies: true }
-            : { ...saved.value, cookies: yield* access.has(ALL_SITES) };
+            ? { server: "", apiKey: Redacted.make(""), cookies: false }
+            : { ...saved.value, cookies: saved.value.cookies && (yield* access.has(ALL_SITES)) };
         });
     }),
   );

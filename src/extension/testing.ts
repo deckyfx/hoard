@@ -22,6 +22,7 @@ import { ALL_SITES } from "./shared/url.ts";
 export const SAVED: Settings = {
   server: "http://localhost",
   apiKey: Redacted.make(TEST_ADMIN_KEY),
+  cookies: true,
 };
 
 /** A click on a link to a file behind a login. */
@@ -54,6 +55,8 @@ export interface Setup {
   readonly grants?: boolean;
   /** Chrome refuses to take access back. */
   readonly keepsAccess?: boolean;
+  /** Chrome says it took access back, and has not. */
+  readonly lingers?: boolean;
   /**
    * Chrome's coverage rule: access to all sites covers every host, so a host
    * asked for meanwhile gets no grant of its own, and taking all sites back
@@ -71,6 +74,7 @@ export const testBrowser = ({
   granted = [...ALL_SITES, "https://files.example.com/*"],
   grants = true,
   keepsAccess = false,
+  lingers = false,
   coverage = false,
   runtime = testRuntime(),
 }: Setup = {}) => {
@@ -116,6 +120,7 @@ export const testBrowser = ({
           ? Effect.fail(new BrowserError({ reason: "Chrome could not remove the access" }))
           : Effect.sync(() => {
               state.permissionCalls.push("remove");
+              if (lingers) return;
               for (const origin of origins) state.granted.delete(origin);
               if (coverage && origins.some((origin) => ALL_SITES.includes(origin))) {
                 state.granted.clear();

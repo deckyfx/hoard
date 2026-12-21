@@ -80,7 +80,8 @@ export class SaveSettings extends Command.Service<SaveSettings>()("extension/Sav
               reason: "Not saved: Chrome was not allowed to access the server",
             });
           }
-          // The choice is kept as the permission itself, so it must really go.
+          // Turning cookies off also takes the grant back, so it does not linger.
+          let lingers = false;
           if (!cookies && (yield* access.has(ALL_SITES))) {
             yield* access.remove(ALL_SITES);
             // Chrome subtracts by coverage, so the server's access may have gone
@@ -90,14 +91,21 @@ export class SaveSettings extends Command.Service<SaveSettings>()("extension/Sav
                 reason: "Not saved: removing access to all sites also removed access to the server",
               });
             }
+            // Chrome may report success and keep the grant. Cookies stay off
+            // either way, because the saved choice is checked as well.
+            lingers = yield* access.has(ALL_SITES);
           }
           const previous = yield* store.load;
-          yield* store.save({ server: address, apiKey });
+          yield* store.save({ server: address, apiKey, cookies });
           const old = Option.getOrNull(
             Option.map(previous, (settings) => originPattern(settings.server)),
           );
           if (old !== null && old !== pattern) yield* Effect.ignore(access.remove([old]));
-          return OptionsMessage.SucceededAction({ text: "Settings saved." });
+          return OptionsMessage.SucceededAction({
+            text: lingers
+              ? "Settings saved. Chrome still lists access to all sites, but cookies will not be sent."
+              : "Settings saved.",
+          });
         }).pipe(
           Effect.catch((error) =>
             Effect.succeed(OptionsMessage.FailedAction({ reason: error.reason })),

@@ -39,10 +39,26 @@ const play = <E>(
 const firstUse: Setup = { settings: null, granted: [] };
 
 describe("OptionsPage", () => {
-  test("asks for the server and all sites, then saves", () =>
+  test("asks for the server only on first use, with cookies off", () =>
     play(firstUse, ({ state }) =>
       Effect.gen(function* () {
         const page = yield* HtmlPlay.make(OptionsPage, {});
+        yield* page.expect(cookies).toBeChecked(false);
+        yield* page.type(server, "https://hoard.example.com/ ");
+        yield* page.type(key, TEST_ADMIN_KEY);
+        yield* page.click(save);
+
+        yield* page.expect(status).toHaveText("Settings saved.");
+        expect(state.requested).toEqual([["https://hoard.example.com/*"]]);
+        expect(Option.getOrThrow(state.settings).cookies).toBe(false);
+      }),
+    ));
+
+  test("asks for the server and all sites when cookies are chosen, then saves", () =>
+    play(firstUse, ({ state }) =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, {});
+        yield* page.click(cookies);
         yield* page.type(server, "https://hoard.example.com/ ");
         yield* page.type(key, TEST_ADMIN_KEY);
         yield* page.click(save);
@@ -52,6 +68,19 @@ describe("OptionsPage", () => {
         const saved = Option.getOrThrow(state.settings);
         expect(saved.server).toBe("https://hoard.example.com");
         expect(Redacted.value(saved.apiKey)).toBe(TEST_ADMIN_KEY);
+        expect(saved.cookies).toBe(true);
+      }),
+    ));
+
+  test("keeps cookies off in what is saved when Chrome keeps the grant", () =>
+    play({ lingers: true }, ({ state }) =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, {});
+        yield* page.click(cookies);
+        yield* page.click(save);
+
+        yield* page.expect(status).toHaveText(/cookies will not be sent/);
+        expect(Option.getOrThrow(state.settings).cookies).toBe(false);
       }),
     ));
 

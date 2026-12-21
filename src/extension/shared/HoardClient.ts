@@ -19,7 +19,7 @@ export const clientConfig = (apiKey: Settings["apiKey"]) => ({
  */
 export class HoardClient extends Context.Service<
   HoardClient,
-  { connect(settings: Settings): ApiClient["Service"] }
+  { connect(settings: Pick<Settings, "server" | "apiKey">): ApiClient["Service"] }
 >()("extension/HoardClient") {
   /** Clients that talk over the network. */
   static readonly layer = Layer.succeed(HoardClient, {

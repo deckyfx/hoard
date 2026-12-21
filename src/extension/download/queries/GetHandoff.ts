@@ -36,12 +36,16 @@ export class GetHandoff extends Query.Service<GetHandoff>()("extension/GetHandof
       return ({ id }) =>
         Effect.gen(function* () {
           const pending = Option.getOrNull(yield* downloads.get(id));
-          const configured = Option.isSome(yield* settings.load);
+          const saved = yield* settings.load;
           return {
             pending,
             suggestedName: pending === null ? "" : suggestFileName(pending.url),
-            configured,
-            cookieAccess: pending !== null && (yield* access.has(ALL_SITES)),
+            configured: Option.isSome(saved),
+            // The saved choice and Chrome's grant must both allow it.
+            cookieAccess:
+              pending !== null &&
+              Option.exists(saved, (found) => found.cookies) &&
+              (yield* access.has(ALL_SITES)),
           };
         });
     }),

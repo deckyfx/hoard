@@ -1,18 +1,20 @@
 import { Schema } from "effect";
 
 /**
- * Where the server is and the key to use it. The key is redacted so it never
- * shows up in message logs, devtools or errors.
+ * Where the server is, the key to use it, and whether cookies go with a
+ * download. The key is redacted so it never shows up in message logs, devtools
+ * or errors. `cookies` is the owner's choice for this server; Chrome's grant
+ * for all sites is a second condition, and both must hold.
  */
 export const Settings = Schema.Struct({
   server: Schema.String,
   apiKey: Schema.Redacted(Schema.String),
+  cookies: Schema.Boolean,
 });
 
 /** Decoded form of {@link Settings}. */
 export type Settings = typeof Settings.Type;
 
-/** A download waiting to be confirmed. It never holds cookies. */
 /** Chrome's identity of the cookie partition a frame is in. */
 export const PartitionKey = Schema.Struct({
   topLevelSite: Schema.optionalKey(Schema.String),
@@ -22,6 +24,7 @@ export const PartitionKey = Schema.Struct({
 /** Decoded form of {@link PartitionKey}. */
 export type PartitionKey = typeof PartitionKey.Type;
 
+/** A download waiting to be confirmed. It never holds cookies. */
 export const PendingDownload = Schema.Struct({
   url: Schema.String,
   /** The top-level page the click happened on. */

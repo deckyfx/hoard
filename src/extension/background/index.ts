@@ -52,11 +52,13 @@ chrome.runtime.onInstalled.addListener(({ reason }) => {
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== MENU_ID) return;
-  const pending = handoffFrom(
-    info,
-    await storeOf(tab?.id),
-    await partitionOf(tab?.id, info.frameId),
-  );
+  // Both lookups start before anything is awaited, so the frame has had the
+  // least time to move to another site. `OnClickData` has no document id.
+  const [storeId, partitionKey] = await Promise.all([
+    storeOf(tab?.id),
+    partitionOf(tab?.id, info.frameId),
+  ]);
+  const pending = handoffFrom(info, storeId, partitionKey);
   if (pending === null) return;
   const id = crypto.randomUUID();
   await chrome.storage.session.set({ [pendingKey(id)]: pending });

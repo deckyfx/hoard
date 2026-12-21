@@ -3,7 +3,13 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
-import { CookieJar, ExtensionPage, HostAccess, PendingDownloads } from "../../shared/Browser.ts";
+import {
+  CookieJar,
+  ExtensionPage,
+  HostAccess,
+  PendingDownloads,
+  SettingsStore,
+} from "../../shared/Browser.ts";
 import { BUTTON, ERROR, HINT, INPUT, LABEL, PRIMARY_BUTTON, WARNING } from "../../shared/styles.ts";
 import { ALL_SITES, isDownloadable } from "../../shared/url.ts";
 import { GetHandoff, type Handoff } from "../queries/GetHandoff.ts";
@@ -37,6 +43,7 @@ export class AddDownload extends Command.Service<AddDownload>()("extension/AddDo
       const downloads = yield* PendingDownloads;
       const cookies = yield* CookieJar;
       const access = yield* HostAccess;
+      const settings = yield* SettingsStore;
       const page = yield* ExtensionPage;
       const api = yield* JobsApi;
       return ({ pendingId, fileName, tags }) =>
@@ -46,11 +53,14 @@ export class AddDownload extends Command.Service<AddDownload>()("extension/AddDo
             return ConfirmMessage.FailedAddDownload({ reason: "This download was already sent" });
           }
           const { url, storeId, partitionKey } = pending.value;
-          // "Send cookies" is the grant for all sites. Access to one host, such
-          // as the server or a tested one, is not consent to send its cookies.
-          const found = (yield* access.has(ALL_SITES))
-            ? yield* cookies.collect(url, storeId, partitionKey)
-            : [];
+          // "Send cookies" is a saved choice and the grant for all sites, and
+          // both must hold: access to one host, such as the server or a tested
+          // one, is not consent, and neither is a grant left behind.
+          const wanted = Option.exists(yield* settings.load, (saved) => saved.cookies);
+          const found =
+            wanted && (yield* access.has(ALL_SITES))
+              ? yield* cookies.collect(url, storeId, partitionKey)
+              : [];
           const job = yield* api.create(
             buildJob(pending.value, { fileName, tags }, found, page.userAgent),
           );
