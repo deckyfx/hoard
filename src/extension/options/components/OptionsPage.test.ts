@@ -85,6 +85,21 @@ describe("OptionsPage", () => {
       }),
     ));
 
+  test("asks again when taking back all sites also took the server", () =>
+    play({ granted: ALL_SITES, coverage: true }, ({ state }) =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, {});
+        yield* page.click(cookies);
+        yield* page.click(save);
+
+        yield* page.expect(status).toHaveText("Settings saved.");
+        // Once on the click, once more after the loss.
+        expect(state.requested).toHaveLength(2);
+        expect(ALL_SITES.some((site) => state.granted.has(site))).toBe(false);
+        expect(state.granted.size).toBe(1);
+      }),
+    ));
+
   test("saves nothing when access is refused", () =>
     play({ ...firstUse, grants: false }, ({ state }) =>
       Effect.gen(function* () {

@@ -81,7 +81,16 @@ export class SaveSettings extends Command.Service<SaveSettings>()("extension/Sav
             });
           }
           // The choice is kept as the permission itself, so it must really go.
-          if (!cookies && (yield* access.has(ALL_SITES))) yield* access.remove(ALL_SITES);
+          if (!cookies && (yield* access.has(ALL_SITES))) {
+            yield* access.remove(ALL_SITES);
+            // Chrome subtracts by coverage, so the server's access may have gone
+            // with it, if all sites had covered it. Ask again, still on the click.
+            if (!(yield* access.has([pattern])) && !(yield* access.request([pattern]))) {
+              return OptionsMessage.FailedAction({
+                reason: "Not saved: removing access to all sites also removed access to the server",
+              });
+            }
+          }
           const previous = yield* store.load;
           yield* store.save({ server: address, apiKey });
           const old = Option.getOrNull(

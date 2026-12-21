@@ -3,9 +3,9 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
-import { CookieJar, ExtensionPage, PendingDownloads } from "../../shared/Browser.ts";
+import { CookieJar, ExtensionPage, HostAccess, PendingDownloads } from "../../shared/Browser.ts";
 import { BUTTON, ERROR, HINT, INPUT, LABEL, PRIMARY_BUTTON, WARNING } from "../../shared/styles.ts";
-import { isDownloadable } from "../../shared/url.ts";
+import { ALL_SITES, isDownloadable } from "../../shared/url.ts";
 import { GetHandoff, type Handoff } from "../queries/GetHandoff.ts";
 import { buildJob } from "../services/buildJob.ts";
 import { JobsApi } from "../services/JobsApi.ts";
@@ -36,6 +36,7 @@ export class AddDownload extends Command.Service<AddDownload>()("extension/AddDo
     Effect.gen(function* () {
       const downloads = yield* PendingDownloads;
       const cookies = yield* CookieJar;
+      const access = yield* HostAccess;
       const page = yield* ExtensionPage;
       const api = yield* JobsApi;
       return ({ pendingId, fileName, tags }) =>
@@ -44,8 +45,12 @@ export class AddDownload extends Command.Service<AddDownload>()("extension/AddDo
           if (Option.isNone(pending)) {
             return ConfirmMessage.FailedAddDownload({ reason: "This download was already sent" });
           }
-          const { url, pageUrl, storeId } = pending.value;
-          const found = yield* cookies.collect(url, storeId, pageUrl);
+          const { url, pageUrl, frameUrl, storeId } = pending.value;
+          // "Send cookies" is the grant for all sites. Access to one host, such
+          // as the server or a tested one, is not consent to send its cookies.
+          const found = (yield* access.has(ALL_SITES))
+            ? yield* cookies.collect(url, storeId, pageUrl, frameUrl)
+            : [];
           const job = yield* api.create(
             buildJob(pending.value, { fileName, tags }, found, page.userAgent),
           );

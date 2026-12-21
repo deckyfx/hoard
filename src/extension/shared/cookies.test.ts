@@ -33,6 +33,20 @@ test("cookies partitioned for other sites stay in the browser", () => {
   expect(selected.map(({ name }) => name)).toEqual(["plain", "here"]);
 });
 
+test("a partition made for an embedded frame is told apart where Chrome says so", () => {
+  const partitioned = (name: string, hasCrossSiteAncestor?: boolean) =>
+    cookie(name, { partitionKey: { topLevelSite: "https://example.com", hasCrossSiteAncestor } });
+  const cookies = [partitioned("older"), partitioned("page", false), partitioned("embedded", true)];
+  const names = (frameUrl: string | null) =>
+    selectCookies(cookies, "https://example.com/page", frameUrl).map(({ name }) => name);
+
+  // The link is in the page itself, or in a frame of its own site.
+  expect(names(null)).toEqual(["older", "page"]);
+  expect(names("https://www.example.com/frame")).toEqual(["older", "page"]);
+  // The link is in a frame another site embedded.
+  expect(names("https://ads.test/frame")).toEqual(["older", "embedded"]);
+});
+
 test("keeps only the fields of the job, and drops values the server refuses", () => {
   const selected = selectCookies(
     [

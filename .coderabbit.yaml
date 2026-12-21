@@ -31,7 +31,11 @@ reviews:
     IPv4 documentation ranges are not blocked, as they are not routable; if saving the stopped
     state of a pause or cancel fails, the caller gets an error and repeating the request
     repairs the job; a transfer has no size limit and can fill a disk that the database
-    shares, which the operator manages.
+    shares, which the operator manages. In the extension, also accepted: if the reply to a
+    confirmed download is lost, the user sees an error and may confirm again, which adds a
+    second job (the server has no way to tell the two apart yet); the confirmation window can
+    show a settings warning that is out of date until it is reopened, while sending always reads
+    the current settings.
   path_instructions:
     - path: "**/*"
       instructions: >-
@@ -67,4 +71,8 @@ reviews:
         accepted: the IPv4 documentation ranges are not blocked, as they are not routable; if
         saving the stopped state of a pause or cancel fails, the caller gets an error and
         repeating the request repairs the job; a transfer has no size limit and can fill a
-        disk that the database shares, which the operator manages.
+        disk that the database shares, which the operator manages. In the extension, also
+        accepted: if the reply to a confirmed download is lost, the user sees an error and
+        may confirm again, which adds a second job (the server has no way to tell the two
+        apart yet); the confirmation window can show a settings warning that is out of date
+        until it is reopened, while sending always reads the current settings.

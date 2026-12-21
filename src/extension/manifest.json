@@ -9,7 +9,7 @@
     "48": "icons/icon-48.png",
     "128": "icons/icon-128.png"
   },
-  "minimum_chrome_version": "120",
+  "minimum_chrome_version": "126",
   "permissions": ["contextMenus", "cookies", "storage"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
   "background": {

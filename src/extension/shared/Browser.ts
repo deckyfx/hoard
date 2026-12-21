@@ -98,12 +98,13 @@ export class CookieJar extends Context.Service<
       url: string,
       storeId: string | null,
       pageUrl: string,
+      frameUrl: string | null,
     ): Effect.Effect<ReadonlyArray<Cookie>, BrowserError>;
   }
 >()("extension/CookieJar") {
   /** Implementation over `chrome.cookies`. */
   static readonly layer = Layer.succeed(CookieJar, {
-    collect: (url, storeId, pageUrl) =>
+    collect: (url, storeId, pageUrl, frameUrl) =>
       call(() =>
         chrome.cookies.getAll({
           url,
@@ -111,7 +112,7 @@ export class CookieJar extends Context.Service<
           partitionKey: {},
           ...(storeId === null ? {} : { storeId }),
         }),
-      ).pipe(Effect.map((cookies) => selectCookies(cookies, pageUrl))),
+      ).pipe(Effect.map((cookies) => selectCookies(cookies, pageUrl, frameUrl))),
   });
 }
 

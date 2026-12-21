@@ -3,7 +3,7 @@ import { Query } from "effect/ui";
 
 import { BrowserError, HostAccess, PendingDownloads, SettingsStore } from "../../shared/Browser.ts";
 import { PendingDownload } from "../../shared/Settings.ts";
-import { originPattern, suggestFileName } from "../../shared/url.ts";
+import { ALL_SITES, suggestFileName } from "../../shared/url.ts";
 
 /** What the confirm step needs to know before the user confirms. */
 export const Handoff = Schema.Struct({
@@ -12,7 +12,7 @@ export const Handoff = Schema.Struct({
   suggestedName: Schema.String,
   /** Whether a server and key are saved. */
   configured: Schema.Boolean,
-  /** Whether cookies for the address can be read. */
+  /** Whether "Send cookies" is on, which lets cookies of any site be read. */
   cookieAccess: Schema.Boolean,
 });
 
@@ -37,12 +37,11 @@ export class GetHandoff extends Query.Service<GetHandoff>()("extension/GetHandof
         Effect.gen(function* () {
           const pending = Option.getOrNull(yield* downloads.get(id));
           const configured = Option.isSome(yield* settings.load);
-          const pattern = pending === null ? null : originPattern(pending.url);
           return {
             pending,
             suggestedName: pending === null ? "" : suggestFileName(pending.url),
             configured,
-            cookieAccess: pattern === null ? false : yield* access.has([pattern]),
+            cookieAccess: pending !== null && (yield* access.has(ALL_SITES)),
           };
         });
     }),

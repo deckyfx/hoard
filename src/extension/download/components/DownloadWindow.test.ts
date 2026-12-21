@@ -87,6 +87,27 @@ describe("DownloadWindow", () => {
       }),
     ));
 
+  test('reads cookies only with the all-sites grant of "Send cookies"', () =>
+    play({ granted: ["https://files.example.com/*"] }, ({ state }) =>
+      Effect.gen(function* () {
+        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+        yield* window.click(download);
+        yield* window.expect(status).toHaveText("Queued");
+        // Access to this one host, such as the server's, is not consent.
+        expect(state.cookieReads).toBe(0);
+      }),
+    ));
+
+  test('reads cookies when "Send cookies" is on', () =>
+    play({}, ({ state }) =>
+      Effect.gen(function* () {
+        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+        yield* window.click(download);
+        yield* window.expect(status).toHaveText("Queued");
+        expect(state.cookieReads).toBe(1);
+      }),
+    ));
+
   test("warns when the site's cookies can't be read", () =>
     play({ granted: [] }, () =>
       Effect.gen(function* () {

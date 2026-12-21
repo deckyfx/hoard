@@ -53,6 +53,12 @@ export interface Setup {
   readonly grants?: boolean;
   /** Chrome refuses to take access back. */
   readonly keepsAccess?: boolean;
+  /**
+   * Chrome's coverage rule: access to all sites covers every host, so a host
+   * asked for meanwhile gets no grant of its own, and taking all sites back
+   * takes every host with it.
+   */
+  readonly coverage?: boolean;
   readonly runtime?: ApiRuntime;
 }
 
@@ -64,6 +70,7 @@ export const testBrowser = ({
   granted = [...ALL_SITES, "https://files.example.com/*"],
   grants = true,
   keepsAccess = false,
+  coverage = false,
   runtime = testRuntime(),
 }: Setup = {}) => {
   const state = {
@@ -76,7 +83,10 @@ export const testBrowser = ({
     permissionCalls: [] as Array<"request" | "remove">,
     shown: [] as Array<string>,
     settingsOpened: 0,
+    /** How often cookies were read. */
+    cookieReads: 0,
   };
+  const everySite = () => ALL_SITES.every((site) => state.granted.has(site));
   const app = createApp(runtime);
 
   const layer = Layer.mergeAll(
@@ -88,12 +98,16 @@ export const testBrowser = ({
         }),
     }),
     Layer.succeed(HostAccess, {
-      has: (origins) => Effect.sync(() => origins.every((origin) => state.granted.has(origin))),
+      has: (origins) =>
+        Effect.sync(
+          () => (coverage && everySite()) || origins.every((origin) => state.granted.has(origin)),
+        ),
       request: (origins) =>
         Effect.sync(() => {
           state.requested.push(origins);
           state.permissionCalls.push("request");
-          if (grants) for (const origin of origins) state.granted.add(origin);
+          const covered = coverage && everySite();
+          if (grants && !covered) for (const origin of origins) state.granted.add(origin);
           return grants;
         }),
       remove: (origins) =>
@@ -102,13 +116,22 @@ export const testBrowser = ({
           : Effect.sync(() => {
               state.permissionCalls.push("remove");
               for (const origin of origins) state.granted.delete(origin);
+              if (coverage && origins.some((origin) => ALL_SITES.includes(origin))) {
+                state.granted.clear();
+              }
             }),
     }),
     Layer.succeed(PendingDownloads, {
       get: (id) => Effect.sync(() => Option.fromNullishOr(state.pending.get(id))),
       remove: (id) => Effect.sync(() => void state.pending.delete(id)),
     }),
-    Layer.succeed(CookieJar, { collect: () => Effect.succeed(cookies) }),
+    Layer.succeed(CookieJar, {
+      collect: () =>
+        Effect.sync(() => {
+          state.cookieReads += 1;
+          return cookies;
+        }),
+    }),
     Layer.succeed(ExtensionPage, {
       userAgent: "TestBrowser/1.0",
       openSettings: Effect.sync(() => {
