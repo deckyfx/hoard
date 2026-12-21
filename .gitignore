@@ -6,3 +6,4 @@ dist/
 .tools/
 data/
 .claude/worktrees/
+deploy/downloads/

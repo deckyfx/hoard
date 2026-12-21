@@ -35,7 +35,10 @@ reviews:
     window can show an out-of-date settings warning until reopened; cookies held for the
     download's own host are sent whatever their SameSite value, as the owner chose to send
     cookies and confirmed this download; the clicked frame can move to another site in the
-    milliseconds before its cookie partition is read, as the click data has no document id.
+    milliseconds before its cookie partition is read, as the click data has no document id. A server change
+    saved during a confirm or while a job window is open can send that confirm's cookies, or the
+    window's Pause and Cancel, to the new server. Editing the address keeps the old key, and
+    Test connection sends it there; Chrome's prompt names that host.
   path_instructions:
     - path: "**/*"
       instructions: >-
@@ -80,4 +83,7 @@ reviews:
         value, because the owner chose to send cookies and confirmed this download, and they go
         only to the owner's Hoard server and that host; the clicked frame can move to another
         site within a few milliseconds of the click, before its cookie partition is read,
-        because Chrome's context menu data has no document id to bind the lookup to.
+        because Chrome's context menu data has no document id to bind the lookup to; a server
+        change saved during a confirm, or while a job window is open, can send that confirm's
+        cookies, or the window's Pause and Cancel, to the new server; editing the address keeps
+        the old key, and Test connection sends it there, with Chrome's prompt naming the host.

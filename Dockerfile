@@ -1,0 +1,30 @@
+# syntax=docker/dockerfile:1
+ARG BUN_VERSION=1.5.0
+
+# Compiles the server and web UI into one executable. Nothing from this stage
+# ships except that file, so the image holds no TypeScript.
+FROM oven/bun:${BUN_VERSION} AS build
+# binutils provides `strip`, used on the Bun runtime before compiling into it.
+RUN apt-get update && apt-get install -y --no-install-recommends binutils
+WORKDIR /app
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile
+COPY . .
+RUN bun run build
+
+FROM debian:trixie-slim
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends aria2 ca-certificates \
+  && rm -rf /var/lib/apt/lists/* \
+  && install -d -o 1000 -g 1000 /data /downloads
+COPY --from=build /app/dist/hoard /usr/local/bin/hoard
+ENV SERVER_HOST=0.0.0.0 \
+    SERVER_PORT=3000 \
+    DOWNLOAD_DIR=/downloads \
+    DATABASE_PATH=/data/hoard.db \
+    ARIA2C_PATH=/usr/bin/aria2c
+USER 1000:1000
+WORKDIR /data
+VOLUME ["/data", "/downloads"]
+EXPOSE 3000
+ENTRYPOINT ["hoard"]
