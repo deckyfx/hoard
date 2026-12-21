@@ -144,7 +144,7 @@ describe("DownloadWindow", () => {
     ));
 
   test("lists recent jobs from the toolbar and reopens one", () =>
-    play({}, ({ runtime }) =>
+    play({}, ({ runtime, state }) =>
       Effect.gen(function* () {
         yield* Effect.promise(() =>
           runtime.runPromise(
@@ -157,6 +157,8 @@ describe("DownloadWindow", () => {
         yield* window.click(role("button", { name: "Show old.zip" }));
         yield* window.expect(status).toHaveText("Queued");
         yield* window.expect(role("progressbar", { name: "Download progress" })).toExist();
+        // The address now names the job, so a refresh stays on it.
+        expect(state.shown).toHaveLength(1);
       }),
     ));
 });

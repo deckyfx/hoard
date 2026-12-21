@@ -1,8 +1,9 @@
-import { Layer, Option, Schema } from "effect";
+import { Effect, Layer, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Component, UiSchema } from "effect/ui";
+import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { ExtensionPage } from "../../shared/Browser.ts";
 import { BUTTON, ERROR, HINT } from "../../shared/styles.ts";
 import { ListJobs } from "../queries/ListJobs.ts";
 import { JobsApi } from "../services/JobsApi.ts";
@@ -15,8 +16,23 @@ const SHOWN = 10;
 /** Facts the list reacts to. */
 export const RecentMessage = UiSchema.TaggedEnum({
   ClickedJob: { id: Schema.String },
+  ShownJob: { id: Schema.String },
   ClickedOpenSettings: {},
 });
+
+/** Puts the job in the window's address, so a refresh stays on it. */
+export class ShowJob extends Command.Service<ShowJob>()("extension/ShowJob", {
+  args: { id: Schema.String },
+  success: RecentMessage,
+}) {
+  /** Runs over {@link ExtensionPage}. */
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const page = yield* ExtensionPage;
+      return ({ id }) => page.showsJob(id).pipe(Effect.as(RecentMessage.ShownJob({ id })));
+    }),
+  );
+}
 
 /** What the list tells its parent. */
 export const RecentEvents = UiSchema.TaggedEnum({ Picked: { id: Schema.String } });
@@ -33,7 +49,8 @@ export const RecentJobsNoDeps = Html.component({
 }).make({
   init: () => ({}),
   update: {
-    ClickedJob: ($, { id }) => $.emit(RecentEvents.Picked({ id })),
+    ClickedJob: ($, { id }) => $.run(ShowJob.make({ id })),
+    ShownJob: ($, { id }) => $.emit(RecentEvents.Picked({ id })),
     ClickedOpenSettings: ($) => $.run(OpenSettings.make()),
   },
   view: (h) =>
@@ -87,6 +104,10 @@ export const RecentJobsNoDeps = Html.component({
 /** The toolbar's view: reopen a recent job. */
 export const RecentJobs = RecentJobsNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(ListJobs.layer.pipe(Layer.provide(JobsApi.layer)), OpenSettings.layer),
+    Layer.mergeAll(
+      ListJobs.layer.pipe(Layer.provide(JobsApi.layer)),
+      OpenSettings.layer,
+      ShowJob.layer,
+    ),
   ),
 );
