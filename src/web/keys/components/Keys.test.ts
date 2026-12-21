@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, type Layer, type Scope } from "effect";
+import { Effect, type Layer, Redacted, type Scope } from "effect";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
 import { EVERY_STATE, eventually, type ServerSetup, testServer } from "../../testing.ts";
-import { Keys, unfinishedBy } from "./Keys.ts";
+import { KeysNoDeps, KeyValidation, Keys, restoreKeys, unfinishedBy } from "./Keys.ts";
 
 const role = HtmlLocator.role;
 const button = (name: string) => role("button", { name });
@@ -168,5 +168,35 @@ describe("unfinishedBy", () => {
     expect(unfinishedBy(key, EVERY_STATE)).toBe(2);
     expect(unfinishedBy({ ...key, id: 2, name: "desktop" }, EVERY_STATE)).toBe(1);
     expect(unfinishedBy({ ...key, id: 9 }, EVERY_STATE)).toBe(0);
+  });
+});
+
+describe("Keys: Back and forward", () => {
+  const busy = {
+    form: KeyValidation.change("name", "phone")(KeyValidation.init({ name: "" })),
+    creating: true,
+    created: { name: "phone", secret: Redacted.make("hk_secret") },
+    revoking: "laptop",
+    notice: { _tag: "Done", text: "Created key phone." } as const,
+    now: 5,
+  };
+
+  test("brings back the typed name, and nothing pending or open", () => {
+    const restored = restoreKeys(busy);
+    expect(restored).toMatchObject({
+      form: busy.form,
+      creating: false,
+      created: null,
+      revoking: null,
+      notice: { _tag: "Idle" },
+      now: 5,
+    });
+  });
+
+  test("is what the page restores with", () => {
+    const { restore } = KeysNoDeps.definition;
+    expect(typeof restore).toBe("function");
+    if (typeof restore !== "function") return;
+    expect(restore(busy, {})).toEqual(restoreKeys(busy));
   });
 });

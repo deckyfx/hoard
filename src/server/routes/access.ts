@@ -247,7 +247,15 @@ class Refused extends Error {
 export interface RouteOptions {
   /** How often an open event stream checks that its key or session still works. */
   readonly recheckMillis?: number;
+  /**
+   * How many rechecks of a stream in a row may fail to check at all (a storage
+   * defect) before the stream is closed. Defaults to {@link MAX_FAILED_RECHECKS}.
+   */
+  readonly maxFailedRechecks?: number;
 }
+
+/** Failed rechecks in a row that close a stream: about a minute at the default 5 s interval. */
+export const MAX_FAILED_RECHECKS = 12;
 
 /** Caller checks, progress-stream slots and the signals that end a caller's streams. */
 export type Access = ReturnType<typeof makeAccess>;
@@ -257,7 +265,10 @@ export type Access = ReturnType<typeof makeAccess>;
  *
  * @param runtime - Runs every route's effect.
  */
-export const makeAccess = (runtime: ApiRuntime, { recheckMillis = 5000 }: RouteOptions = {}) => {
+export const makeAccess = (
+  runtime: ApiRuntime,
+  { recheckMillis = 5000, maxFailedRechecks = MAX_FAILED_RECHECKS }: RouteOptions = {},
+) => {
   /** Runs `program` and turns its exit into a status and a body. */
   const run = async <A>(
     request: Request,
@@ -347,14 +358,20 @@ export const makeAccess = (runtime: ApiRuntime, { recheckMillis = 5000 }: RouteO
    * this process ended it, and within `recheckMillis` when another process
    * did (the command line) or the session expired.
    *
-   * Only an answer of "no" ends a stream: a key or session the store says is
+   * An answer of "no" ends a stream: a key or session the store says is
    * unknown, revoked or expired. Each round's cause is caught, so a thrown or
-   * defect storage error (`SQLITE_BUSY`, an I/O error) neither ends the stream
-   * nor stops the loop. "Could not check" counts as still valid and is tried
-   * again next round: a busy database must not cut every viewer off, and a
-   * revoke is only delayed by one more round. Such a round is logged once, by
-   * the error's kind only: a driver's message may quote the query's values,
-   * and those hold the secret.
+   * defect storage error (`SQLITE_BUSY`, an I/O error) does not stop the loop.
+   * "Could not check" counts as still valid and is tried again next round: a
+   * busy database must not cut every viewer off, and a revoke is only delayed
+   * by a round. But storage that stays broken cannot vouch for the caller, so
+   * after `maxFailedRechecks` such rounds in a row the stream ends (fail
+   * closed); a round that checks resets the count. The first failure of a run
+   * and the end are logged, by the error's kind only: a driver's message may
+   * quote the query's values, and those hold the secret.
+   *
+   * A session is checked with `check`, which never renews it: a renewal made
+   * here would reach no cookie, and the stored expiry and the browser's would
+   * drift apart.
    */
   const ended = (who: Who): Effect.Effect<Effect.Effect<void>, never, Services> =>
     Effect.map(Effect.all([Effect.service(ApiKeys), Effect.service(Admins)]), ([keys, admins]) => {
@@ -362,15 +379,28 @@ export const makeAccess = (runtime: ApiRuntime, { recheckMillis = 5000 }: RouteO
       const check = Effect.suspend(() =>
         who.kind === "key"
           ? Effect.asVoid(keys.authenticate(who.secret))
-          : Effect.asVoid(admins.authenticate(who.token)),
+          : Effect.asVoid(admins.check(who.token)),
       );
-      /** Completes when a round was answered "no"; a round that could not check ends nothing. */
+      /** Failed rounds in a row, of this stream. */
+      let failed = 0;
+      /** Completes when a round was answered "no", or storage failed too often in a row. */
       const round = Effect.exit(check).pipe(
         Effect.flatMap((exit): Effect.Effect<boolean> => {
-          if (Exit.isSuccess(exit)) return Effect.succeed(false);
+          if (Exit.isSuccess(exit)) {
+            failed = 0;
+            return Effect.succeed(false);
+          }
           if (Option.isSome(Exit.findErrorOption(exit))) return Effect.succeed(true);
+          failed += 1;
           return Effect.sync(() => {
-            console.error(`Stream recheck failed, retrying: ${defectKind(exit.cause)}`);
+            const kind = defectKind(exit.cause);
+            if (failed >= maxFailedRechecks) {
+              console.error(
+                `Stream recheck failed ${failed} times in a row, closing the stream: ${kind}`,
+              );
+              return true;
+            }
+            if (failed === 1) console.error(`Stream recheck failed, retrying: ${kind}`);
             return false;
           });
         }),
@@ -389,15 +419,19 @@ export const makeAccess = (runtime: ApiRuntime, { recheckMillis = 5000 }: RouteO
   };
 
   /**
-   * `/api` routes that need a caller. Without one, a body is neither parsed
-   * nor validated. This is a parse hook, not `onRequest`: that one is global,
-   * and stops Bun serving the page.
+   * `/api` routes that need a caller (or, with `need` of `"admin"`, the admin
+   * session). Without one, a body is neither parsed nor validated, so a key
+   * that may not use an admin-only route gets 401 whatever its body, never
+   * 422. This is a parse hook, not `onRequest`: that one is global, and stops
+   * Bun serving the page.
+   *
+   * @param need - What every route of this instance asks of the caller.
    */
-  const guarded = () =>
+  const guarded = (need: Need = "caller") =>
     new Elysia({ prefix: "/api" })
       .onParse(async ({ request, set }) => {
         // With `set`, so a session renewed here gets its cookie again.
-        const result = await authorize({ request, set }, "caller", () => Effect.void);
+        const result = await authorize({ request, set }, need, () => Effect.void);
         if (!result.ok) throw new Refused(result.code, result.body);
       })
       .onError(({ error, status }) =>

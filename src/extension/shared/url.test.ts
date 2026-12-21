@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import {
   isInsecureRemote,
+  keysPageUrl,
   normalizeServer,
   originPattern,
   parseTags,
@@ -58,6 +59,26 @@ describe("server addresses", () => {
 
   test("drops trailing slashes", () => {
     expect(normalizeServer("  https://hoard.example/// ")).toBe("https://hoard.example");
+  });
+
+  test("puts the keys page after the server's own path, and drops its query and fragment", () => {
+    expect(keysPageUrl("https://hoard.example.com")).toBe("https://hoard.example.com/keys");
+    expect(keysPageUrl("  https://hoard.example.com/// ")).toBe("https://hoard.example.com/keys");
+    expect(keysPageUrl("http://192.168.1.9:3000/")).toBe("http://192.168.1.9:3000/keys");
+    expect(keysPageUrl("https://hoard.example.com/?view=all")).toBe(
+      "https://hoard.example.com/keys",
+    );
+    expect(keysPageUrl("https://hoard.example.com/#downloads")).toBe(
+      "https://hoard.example.com/keys",
+    );
+    expect(keysPageUrl("https://hoard.example.com/?view=all#top")).toBe(
+      "https://hoard.example.com/keys",
+    );
+    expect(keysPageUrl("https://host.example/hoard/")).toBe("https://host.example/hoard/keys");
+    expect(keysPageUrl("https://host.example/hoard?x=1#y")).toBe("https://host.example/hoard/keys");
+    expect(keysPageUrl("https://host.example/a/b//?x=1")).toBe("https://host.example/a/b/keys");
+    expect(keysPageUrl("ftp://host.example")).toBeNull();
+    expect(keysPageUrl("not a url")).toBeNull();
   });
 });
 

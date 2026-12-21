@@ -156,6 +156,8 @@ export const SignInFormNoDeps = Html.component({
   }),
   message: SignInMessage,
   events: SignInEvents,
+  // A saved `signingIn` would wait for a request that is not running after Back.
+  restore: (model) => ({ ...model, signingIn: false }),
 }).make({
   init: () => ({ form: blank, showPassword: false, signingIn: false, error: null }),
   update: {

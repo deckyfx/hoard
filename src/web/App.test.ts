@@ -8,7 +8,8 @@ import { LoginLimiter } from "../server/auth/limits.ts";
 import { TEST_ADMIN } from "../server/testing.ts";
 import { App } from "./App.ts";
 import { AppRoute } from "./routes.ts";
-import { ADMIN_COMMAND } from "./session/components/SignIn.ts";
+import { Redacted } from "effect";
+import { ADMIN_COMMAND, SignInFormNoDeps, SignInValidation } from "./session/components/SignIn.ts";
 import { EVERY_STATE, eventually, type ServerSetup, testServer } from "./testing.ts";
 
 const role = HtmlLocator.role;
@@ -217,4 +218,15 @@ describe("App: sections", () => {
         );
       }),
     ));
+});
+
+describe("App: Back and forward on the sign-in form", () => {
+  test("restores the form without a sign-in in flight", () => {
+    const { restore } = SignInFormNoDeps.definition;
+    expect(typeof restore).toBe("function");
+    if (typeof restore !== "function") return;
+    const form = SignInValidation.init({ username: "owner", password: Redacted.make("pw") });
+    const model = { form, showPassword: false, signingIn: true, error: null };
+    expect(restore(model, { expired: false })).toEqual({ ...model, signingIn: false });
+  });
 });

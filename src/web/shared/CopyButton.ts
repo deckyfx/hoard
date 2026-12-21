@@ -41,13 +41,23 @@ export class Clipboard extends Context.Service<
   });
 }
 
-/** Copies through a hidden field; returns whether the browser says it worked. */
-const legacyCopy = (text: string): boolean => {
+/**
+ * Copies through a hidden field; returns whether the browser says it worked.
+ *
+ * While a modal dialog is open the rest of the page is inert, and an inert
+ * field cannot be focused or selected, so the copy silently misses (and
+ * `execCommand` may still answer `true`). The field therefore goes inside the
+ * topmost open modal dialog when there is one, else into the body. It is
+ * removed afterwards and focus goes back to where it was.
+ */
+export const legacyCopy = (text: string): boolean => {
   const previous = document.activeElement;
+  const modals = document.querySelectorAll("dialog[open]:modal");
+  const host = modals.item(modals.length - 1) ?? document.body;
   const field = Object.assign(document.createElement("textarea"), { value: text });
   field.setAttribute("readonly", "");
   field.style.cssText = "position:fixed;inset-block-start:0;opacity:0";
-  document.body.append(field);
+  host.append(field);
   field.select();
   try {
     return document.execCommand("copy");

@@ -209,7 +209,7 @@ describe("OptionsPage", () => {
         const page = yield* HtmlPlay.make(OptionsPage, {});
         const link = role("link", { name: "API keys (opens in a new tab)" });
         yield* page.expect(link).toBeAbsent();
-        yield* page.type(server, "https://hoard.example.com/ ");
+        yield* page.type(server, "https://hoard.example.com/?view=all#top ");
         yield* page.expect(link).toHaveAttributes({
           href: "https://hoard.example.com/keys",
           target: "_blank",

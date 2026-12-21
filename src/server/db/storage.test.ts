@@ -375,6 +375,47 @@ describe("Admins", () => {
     );
     expect(expired).toMatchObject({ _tag: "Unauthorized", reason: "session" });
   });
+
+  test("checks a session without renewing it or deleting it", async () => {
+    await run(Admins.use((admins) => admins.set("owner", PASSWORD)));
+    const day = 24 * 60 * 60 * 1000;
+    const start = Date.parse("2026-03-01T00:00:00.000Z");
+    const { token } = await run(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        return yield* login();
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+    const checkAt = (millis: number) =>
+      run(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(millis);
+          return yield* Admins.use((admins) => admins.check(token));
+        }).pipe(Effect.provide(TestClock.layer()), Effect.result),
+      );
+    const original = new Date(start + 30 * day).toISOString();
+
+    // Past the renewal point, where `authenticate` would move the expiry on.
+    expect(await checkAt(start + 2 * day)).toMatchObject({
+      _tag: "Success",
+      success: { username: "owner", expiresAt: original },
+    });
+    expect(await checkAt(start + 30 * day)).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "Unauthorized", reason: "session" },
+    });
+    // The failed check deleted nothing, and the expiry never moved.
+    const kept = await run(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start + 2 * day);
+        return yield* Admins.use((admins) => admins.authenticate(token));
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+    expect(kept.expiresAt).toBe(new Date(start + 32 * day).toISOString());
+    expect(kept.renewed).toBe(true);
+    const unknown = await run(Admins.use((admins) => admins.check("hs_nope")).pipe(Effect.flip));
+    expect(unknown).toMatchObject({ _tag: "Unauthorized", reason: "session" });
+  });
 });
 
 describe("migrations", () => {

@@ -155,6 +155,14 @@ export const makeAdmins = (db: BunSQLiteDatabase): Admins["Service"] => {
       return { ...session, expiresAt, renewed: true };
     }),
 
+    check: Effect.fnUntraced(function* (token) {
+      const session = token.startsWith(SESSION_PREFIX) ? findSession(hashSecret(token)) : undefined;
+      if (!session || !(Date.parse(session.expiresAt) > (yield* nowMillis))) {
+        return yield* new Unauthorized({ reason: "session" });
+      }
+      return session;
+    }),
+
     logout: (token) =>
       Effect.sync(() => {
         if (!token.startsWith(SESSION_PREFIX)) return Option.none();

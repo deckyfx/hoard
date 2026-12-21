@@ -45,9 +45,13 @@ Behind a proxy, forward the browser's own host with its port (nginx
 ### Upgrading from a version with key scopes
 
 Scopes are gone: every key may now use the whole jobs API, and only the admin
-manages keys. Back up `data/` first (with the server stopped). Keys that were
-read-only can now add and control jobs, so revoke the ones you do not trust.
-Keys that had `admin` lose key management: run `admin set <username>` and use
+manages keys. Back up the configured database (`DATABASE_PATH`, `data/hoard.db`
+by default) and the folder it lives in first, with the server stopped: that
+folder is not `data/` when `DATABASE_PATH` points elsewhere. Keys that were
+read-only can now add and control jobs. Before starting the new version, run
+`hoard key list` with the old release, which still shows scopes, and revoke any
+restricted key you do not want to gain full job access: the new release cannot
+tell them apart afterwards. Keys that had `admin` lose key management: run `admin set <username>` and use
 the dashboard instead. All other keys keep working, and the database migrates
 itself on the first start.
 

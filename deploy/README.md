@@ -74,11 +74,16 @@ original `Host`.
 ## Upgrading from a version with key scopes
 
 API-key scopes are gone: every key may now use the whole jobs API, and keys are
-managed only by the signed-in admin. Before you upgrade, back up `data/`
-(`HOARD_DATA`, `./data` by default) with the container stopped. Then:
+managed only by the signed-in admin. Before you upgrade, back up the `HOARD_DATA`
+folder (`./data` by default) with the container stopped: it is mounted as
+`/data`, where the image keeps the database (`DATABASE_PATH=/data/hoard.db`).
+Before starting the new version, run `hoard key list` with
+the old release, which still shows scopes, and revoke any restricted key you do
+not want to gain full job access: the new release cannot tell them apart
+afterwards. Then:
 
 - Keys that were read-only can now add, pause, resume and cancel downloads.
-  Review `hoard key list` and revoke any you do not trust.
+  Revoke the ones you do not trust, as above.
 - Keys that had `admin` lose key management. Make an admin with
   `hoard admin set <username>`, sign in to the dashboard, and manage keys there.
 - Every other key keeps working as it is. The database migrates itself on the

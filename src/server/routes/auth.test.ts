@@ -425,6 +425,27 @@ describe("keys", () => {
   });
 });
 
+describe("key routes check the caller before the body", () => {
+  test("a key gets 401 for a body that fails validation, the admin 422, and /api/me stays open", async () => {
+    const app = createApp(testRuntime());
+    const cookie = await signIn(app);
+    const admin = { cookie, origin: TEST_ORIGIN };
+    for (const body of [{}, { name: "a b" }, { name: 7 }]) {
+      const byKey = await call(app, "/api/keys", { method: "POST", key: TEST_KEY, body });
+      expect(byKey.status).toBe(401);
+      expect(await byKey.json()).toMatchObject({ error: "Unauthorized" });
+    }
+    // Nobody at all.
+    expect((await call(app, "/api/keys", { method: "POST", body: {} })).status).toBe(401);
+    // A cross-site cookie is refused before the body, too.
+    expect((await call(app, "/api/keys", { method: "POST", cookie, body: {} })).status).toBe(403);
+    expect((await call(app, "/api/keys", { method: "POST", body: {}, ...admin })).status).toBe(422);
+    const made = await call(app, "/api/keys", { method: "POST", body: { name: "ok" }, ...admin });
+    expect(made.status).toBe(200);
+    expect((await call(app, "/api/me", { key: TEST_KEY })).status).toBe(200);
+  });
+});
+
 describe("POST /api/logout", () => {
   test("ends the session and clears the cookie", async () => {
     const app = createApp(testRuntime());
@@ -445,6 +466,25 @@ describe("POST /api/logout", () => {
     expect((await call(app, "/api/logout", { method: "POST", key: TEST_KEY })).status).toBe(401);
     expect((await call(app, "/api/logout", { method: "POST", cookie })).status).toBe(403);
     expect((await call(app, "/api/me", { cookie })).status).toBe(200);
+  });
+
+  test("a cross-site request never clears the cookie, with a session or without", async () => {
+    const app = createApp(testRuntime());
+    const cookie = await signIn(app);
+    const other = { method: "POST", origin: "http://evil.localhost" };
+    for (const extra of [{ cookie }, {}]) {
+      const response = await call(app, "/api/logout", { ...other, ...extra });
+      expect(response.status).toBe(403);
+      expect(response.headers.get("set-cookie")).toBeNull();
+    }
+    const bare = await call(app, "/api/logout", { method: "POST" });
+    expect(bare.status).toBe(403);
+    expect(bare.headers.get("set-cookie")).toBeNull();
+    expect((await call(app, "/api/me", { cookie })).status).toBe(200);
+    // The same site, with nothing to sign out of, still succeeds and clears.
+    const same = await call(app, "/api/logout", { method: "POST", origin: TEST_ORIGIN });
+    expect(same.status).toBe(200);
+    expect(same.headers.get("set-cookie")).toContain("Max-Age=0");
   });
 });
 
@@ -467,7 +507,11 @@ describe("progress streams of a session", () => {
    * A job that never changes, over `storage`. The recheck is slow unless given,
    * so only the signal can end a stream fast.
    */
-  const fixtureOver = (storage: Layer.Layer<Storage>, recheckMillis = 60_000) => {
+  const fixtureOver = (
+    storage: Layer.Layer<Storage>,
+    recheckMillis = 60_000,
+    maxFailedRechecks?: number,
+  ) => {
     const runtime = ManagedRuntime.make(
       Layer.merge(
         storage,
@@ -483,7 +527,13 @@ describe("progress streams of a session", () => {
       ),
     );
     cleanups.push(() => runtime.dispose());
-    return { runtime, app: createApp(runtime, { recheckMillis }) };
+    return {
+      runtime,
+      app: createApp(runtime, {
+        recheckMillis,
+        ...(maxFailedRechecks === undefined ? {} : { maxFailedRechecks }),
+      }),
+    };
   };
   const fixture = () => fixtureOver(memoryStorage).app;
 
@@ -573,7 +623,7 @@ describe("progress streams of a session", () => {
     expect(JSON.stringify(logged)).not.toContain("SQLITE_BUSY");
   });
 
-  test("one failed recheck round does not stop the recheck", async () => {
+  test("a few failed recheck rounds do not stop the recheck", async () => {
     let mode: "ok" | "die" | "throw" = "ok";
     let broken = 0;
     const flaky = Layer.effectContext(
@@ -601,7 +651,8 @@ describe("progress streams of a session", () => {
         }),
       ),
     );
-    const { app, runtime } = fixtureOver(flaky, 20);
+    // Far above the few failed rounds in a row here: only the next test closes on them.
+    const { app, runtime } = fixtureOver(flaky, 20, 1000);
     const logged: unknown[][] = [];
     const error = spyOn(console, "error").mockImplementation((...args) => void logged.push(args));
     try {
@@ -630,6 +681,100 @@ describe("progress streams of a session", () => {
     expect(logged.length).toBeGreaterThan(0);
     expect(JSON.stringify(logged)).toContain("Stream recheck failed");
     expect(JSON.stringify(logged)).not.toContain(TEST_KEY);
+  });
+
+  test("storage that keeps failing closes the stream after the limit, and a good round resets it", async () => {
+    let mode: "ok" | "die" = "die";
+    let broken = 0;
+    const flaky = Layer.effectContext(
+      Effect.acquireRelease(Effect.sync(memoryDatabase), (sqlite) =>
+        Effect.sync(() => sqlite.close(true)),
+      ).pipe(
+        Effect.map((sqlite) => {
+          const context = storageContext(sqlite);
+          const keys = Context.get(context, ApiKeys);
+          return Context.add(context, ApiKeys, {
+            ...keys,
+            authenticate: (secret) =>
+              Effect.suspend(() => {
+                if (mode === "ok") return keys.authenticate(secret);
+                broken += 1;
+                return Effect.die(new Error(`SQLITE_BUSY while checking ${secret}`));
+              }),
+          });
+        }),
+      ),
+    );
+    const limit = 6;
+    const logged: unknown[][] = [];
+    const error = spyOn(console, "error").mockImplementation((...args) => void logged.push(args));
+    try {
+      // The request itself authenticates once, before any recheck.
+      mode = "ok";
+      const { app } = fixtureOver(flaky, 15, limit);
+      const reader = await watch(app, { key: TEST_KEY });
+      // Some failed rounds, below the limit, then a good one: the count starts again.
+      mode = "die";
+      while (broken < limit - 2) await Bun.sleep(1);
+      mode = "ok";
+      await Bun.sleep(60);
+      expect(await stillOpen(reader)).toBe(true);
+      // The count is reset: as many failures again still do not close it.
+      broken = 0;
+      mode = "die";
+      while (broken < limit - 2) await Bun.sleep(1);
+      mode = "ok";
+      await Bun.sleep(60);
+      expect(await stillOpen(reader)).toBe(true);
+      // Failing for good closes it.
+      mode = "die";
+      expect(await endsSoon(reader)).toBe(true);
+      expect(broken).toBeGreaterThanOrEqual(limit);
+    } finally {
+      error.mockRestore();
+    }
+    const text = JSON.stringify(logged);
+    expect(text).toContain(`closing the stream`);
+    expect(text.match(/closing the stream/g)).toHaveLength(1);
+    expect(text).not.toContain(TEST_KEY);
+    expect(text).not.toContain("SQLITE_BUSY");
+  });
+
+  test("a recheck never renews a session; a request after the renewal interval does", async () => {
+    let sqlite: ReturnType<typeof memoryDatabase> | undefined;
+    const capturing = Layer.effectContext(
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          sqlite = memoryDatabase();
+          return sqlite;
+        }),
+        (database) => Effect.sync(() => database.close(true)),
+      ).pipe(Effect.map(storageContext)),
+    );
+    const { app } = fixtureOver(capturing, 15);
+    const database = () => {
+      if (!sqlite) throw new Error("no database yet");
+      return sqlite;
+    };
+    const expiry = () =>
+      database().query<{ expires_at: string }, []>("SELECT expires_at FROM sessions").get()
+        ?.expires_at;
+    const cookie = await signIn(app);
+    const reader = await watch(app, { cookie });
+
+    // Less than 29 days left: any normal request would renew it now.
+    const old = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString();
+    database().run("UPDATE sessions SET expires_at = ?", [old]);
+    // Several recheck rounds go by.
+    await Bun.sleep(120);
+    expect(await stillOpen(reader)).toBe(true);
+    expect(expiry()).toBe(old);
+    await reader.cancel();
+
+    const renewing = await call(app, "/api/me", { cookie });
+    expect(renewing.status).toBe(200);
+    expect(renewing.headers.get("set-cookie")).toContain("hoard_session=");
+    expect(Date.parse(expiry() ?? "")).toBeGreaterThan(Date.parse(old) + 15 * 24 * 60 * 60 * 1000);
   });
 });
 

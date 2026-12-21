@@ -55,6 +55,12 @@ export class Admins extends Context.Service<
      * on at most once a day.
      */
     authenticate(token: string): Effect.Effect<CheckedSession, Unauthorized>;
+    /**
+     * Resolves a session token like {@link authenticate}, but only reads: the
+     * expiry is never moved on and nothing is deleted. For checks whose result
+     * never reaches the browser's cookie, such as an open stream's recheck.
+     */
+    check(token: string): Effect.Effect<AdminSession, Unauthorized>;
     /** Ends the session of this token; `None` when there was none. */
     logout(token: string): Effect.Effect<Option.Option<AdminSession>>;
   }

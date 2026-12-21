@@ -54,6 +54,14 @@ reviews:
         replacement. Still report authentication bypass, a key reaching key management or
         sign-out, and requests to internal hosts.
 
+        Hoard is pre-1.0 and the owner accepts breaking changes that cannot be rolled back.
+        Migrations are forward-only. Restoring a backup after a migration is a manual
+        recovery that may bring back revoked credentials and lose newer jobs, and the old
+        release refusing a newer migration journal is expected. The upgrade note tells
+        operators to inventory restricted keys with the old release first. Do not report
+        rollback, downgrade or backward-compatibility concerns, and do not ask for down
+        migrations or for code that supports the old and the new release at once.
+
         The owner accepts these limits, so do not report them: a finished file is downloaded
         again if Hoard cannot write its note under .hoard/finished and restarts before the job
         resumes; Hoard being killed, or the power failing, in the few milliseconds between aria2
@@ -124,7 +132,10 @@ reviews:
         revokes and resets from another process, and expiry, are caught by the 5 s recheck,
         and a round of that recheck that fails with a storage error (busy, I/O) counts as "could
         not check, still valid", is logged by error kind only and is retried next round, so
-        a stream is never cut by a busy database, nor left unchecked for good;
+        a busy database does not cut a stream off; after 12 such rounds in a row (about a
+        minute) the stream is closed, failing closed, and a round that checks resets the
+        count; the recheck of a session never renews it, so the stored expiry and the
+        browser's cookie stay in step;
         a revoked key's name reused, so old jobs look like the new key's: jobs store
         created_by_key_id (a plain integer, no foreign key) next to the name, and the UI shows
         "laptop (revoked)";

@@ -140,6 +140,20 @@ const KeyFormRef = Html.ref("KeyForm", "form");
 
 const blank = KeyValidation.init({ name: "" });
 
+/**
+ * What Back and forward bring back: the typed name, and nothing in flight or
+ * on screen for a moment. A saved `creating` would wait for a request that is
+ * not running, and a dialog must not reopen on its own, least of all the one
+ * with a secret that is gone with the page.
+ */
+export const restoreKeys = (model: typeof Model.Type): typeof Model.Type => ({
+  ...model,
+  creating: false,
+  created: null,
+  revoking: null,
+  notice: Notice.Idle(),
+});
+
 type H = Html.H<typeof KeysMessage.Type>;
 
 /** A relative time with the full date as its tooltip, or `Never`. */
@@ -401,6 +415,7 @@ export const KeysNoDeps = Html.component({
           : undefined,
     },
   },
+  restore: restoreKeys,
 }).make({
   init: () => ({
     form: blank,

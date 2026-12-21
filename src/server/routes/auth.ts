@@ -105,9 +105,11 @@ export const sessionRoutes = (access: Access, limiter = new LoginLimiter()) => {
           if (bearer(request) !== null) {
             return yield* new Unauthorized({ reason: "admin-only" });
           }
+          // Before the token is read and before the cookie is cleared: a cross-site
+          // request must not make the browser drop it, session or not.
+          if (!fromSameOrigin(request)) return yield* new CrossOrigin();
           const token = sessionToken(request);
           if (token !== null) {
-            if (!fromSameOrigin(request)) return yield* new CrossOrigin();
             const ended = yield* Admins.use((admins) => admins.logout(token));
             // Its open streams close now; its jobs carry on.
             if (Option.isSome(ended)) access.end(sessionCaller(ended.value.sessionId));
@@ -120,27 +122,10 @@ export const sessionRoutes = (access: Access, limiter = new LoginLimiter()) => {
     });
 };
 
-/**
- * Who is calling, and key management, under `/api`.
- *
- * - `GET /api/me`: any caller
- * - `GET /api/keys`, `POST /api/keys`, `DELETE /api/keys/:name`: the admin
- *   session only; a key gets 401, so a leaked key cannot make itself a
- *   replacement
- */
-export const accountRoutes = (access: Access) =>
+/** The key routes, behind the admin session. */
+const keyRoutes = (access: Access) =>
   access
-    .guarded()
-    .get("/me", async ({ request, set, status }) => {
-      const result = await access.authorize({ request, set }, "caller", (who) =>
-        Effect.succeed<Caller>(
-          who.kind === "key"
-            ? { kind: "key", name: who.key.name }
-            : { kind: "admin", username: who.session.username },
-        ),
-      );
-      return result.ok ? result.value : status(result.code, result.body);
-    })
+    .guarded("admin")
     .get("/keys", async ({ request, set, status }) => {
       const result = await access.authorize({ request, set }, "admin", () =>
         ApiKeys.use((keys) => keys.list),
@@ -175,3 +160,28 @@ export const accountRoutes = (access: Access) =>
       );
       return result.ok ? result.value : status(result.code, result.body);
     });
+
+/**
+ * Who is calling, and key management, under `/api`.
+ *
+ * - `GET /api/me`: any caller
+ * - `GET /api/keys`, `POST /api/keys`, `DELETE /api/keys/:name`: the admin
+ *   session only; a key gets 401, so a leaked key cannot make itself a
+ *   replacement
+ */
+export const accountRoutes = (access: Access) =>
+  new Elysia()
+    .use(
+      access.guarded().get("/me", async ({ request, set, status }) => {
+        const result = await access.authorize({ request, set }, "caller", (who) =>
+          Effect.succeed<Caller>(
+            who.kind === "key"
+              ? { kind: "key", name: who.key.name }
+              : { kind: "admin", username: who.session.username },
+          ),
+        );
+        return result.ok ? result.value : status(result.code, result.body);
+      }),
+    )
+    // The admin is asked for before the body is validated, so a key gets 401, not 422.
+    .use(keyRoutes(access));

@@ -22,6 +22,7 @@ import {
   ALL_SITES,
   isDownloadable,
   isInsecureRemote,
+  keysPageUrl,
   normalizeServer,
   originPattern,
 } from "../../shared/url.ts";
@@ -165,16 +166,17 @@ export class TestConnection extends Command.Service<TestConnection>()("extension
  * Where keys are made: the dashboard's API keys page on the server in the
  * form, opened in a new tab; plain words until the address is usable.
  */
-const keysHint = <M>(h: Html.H<M>, server: string) =>
-  h.p.class(HINT).children(
+const keysHint = <M>(h: Html.H<M>, server: string) => {
+  const keysPage = keysPageUrl(server);
+  return h.p.class(HINT).children(
     "No key yet? Make one in the Hoard dashboard, under ",
-    isDownloadable(server.trim())
+    keysPage !== null
       ? h.a
           .class(
             "font-medium text-emerald-700 underline hover:text-emerald-800 dark:text-emerald-400 dark:hover:text-emerald-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600",
           )
           .attrs({
-            href: `${normalizeServer(server)}/keys`,
+            href: keysPage,
             target: "_blank",
             rel: "noopener noreferrer",
           })
@@ -182,6 +184,7 @@ const keysHint = <M>(h: Html.H<M>, server: string) =>
       : "API keys",
     ".",
   );
+};
 
 /** Root of the form, to focus its first invalid field. */
 const SettingsForm = Html.ref("SettingsForm", "form");

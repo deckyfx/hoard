@@ -35,6 +35,23 @@ export const isInsecureRemote = (url: string): boolean => {
 export const normalizeServer = (address: string): string => address.trim().replace(/\/+$/, "");
 
 /**
+ * The address of the dashboard's API keys page on a server: the server's own
+ * path (a reverse proxy may serve Hoard under one) and then `/keys`. A query
+ * or fragment in the server address belongs to some other page, so it is left
+ * out.
+ *
+ * @returns The address, or `null` for anything but `http` and `https`.
+ */
+export const keysPageUrl = (server: string): string | null => {
+  const address = parse(server.trim());
+  if (address === null || !isDownloadable(address.href)) return null;
+  address.pathname = `${address.pathname.replace(/\/+$/, "")}/keys`;
+  address.search = "";
+  address.hash = "";
+  return address.href;
+};
+
+/**
  * The host permission pattern that covers an address. Match patterns take no
  * port, so none is kept.
  *
