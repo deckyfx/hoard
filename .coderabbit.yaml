@@ -87,3 +87,12 @@ reviews:
         change saved during a confirm, or while a job window is open, can send that confirm's
         cookies, or the window's Pause and Cancel, to the new server; editing the address keeps
         the old key, and Test connection sends it there, with Chrome's prompt naming the host.
+    - path: "src/scripts/e2e/**"
+      instructions: >-
+        This is an end-to-end test harness, not production code. It intentionally spawns the
+        compiled server, aria2 and a headless Chromium, binds loopback ports, and serves a
+        fixture site with node:http (Bun.serve drops Content-Length from a slow stream). Do not
+        report these as security or design problems, and do not ask for production-grade
+        hardening, retries or abstractions. Still report anything that could leave a process
+        running, kill a process the script did not start, write outside its temporary folder,
+        or print an API key or secret.
