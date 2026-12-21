@@ -373,12 +373,15 @@ const scenario = async (workdir: string, tools: Tools) => {
     }
     const stream = events.body?.getReader() ?? fail("the event stream has no body");
     if ((await stream.read()).done) fail("the event stream sent nothing");
+    // Keep reading for the whole second: a frame can arrive in several chunks, and
+    // the stream must not end before the key is revoked.
     let pending = stream.read();
-    const closedEarly = await Promise.race([
-      pending.then((result) => result.done),
-      Bun.sleep(1000).then(() => false),
-    ]);
-    if (closedEarly) fail("the event stream closed before the key was revoked");
+    for (const until = Date.now() + 1000; Date.now() < until;) {
+      const read = await Promise.race([pending, Bun.sleep(until - Date.now()).then(() => null)]);
+      if (read === null) break;
+      if (read.done) fail("the event stream closed before the key was revoked");
+      pending = stream.read();
+    }
     hoard.key("revoke", "temp");
     const ended = await Promise.race([
       (async () => {

@@ -9,7 +9,7 @@ import type { AddressInfo } from "node:net";
 /** One request the fixture file route received. */
 export interface SeenRequest {
   readonly path: string;
-  /** Whether it carried the session cookie and a referer of the library page. */
+  /** Whether it carried the session cookie and this site's own origin as referer. */
   readonly authorised: boolean;
   /** The `Range` header as sent, for example `bytes=1000-`, or `null` for a full request. */
   readonly range: string | null;
@@ -24,7 +24,7 @@ const SLICE_BYTES = 48 * 1024;
  * A site with a file behind a login.
  *
  * `/library` sets the session cookie and links to the file. `/files/report.bin`
- * answers 403 unless the request carries that cookie and a loopback referer,
+ * answers 403 unless the request carries that cookie and this site's origin as referer,
  * and serves `data` slowly with `Range` support.
  *
  * It is `node:http` on purpose: `Bun.serve` drops `Content-Length` from a
@@ -36,6 +36,8 @@ export class LoginSite {
   /** Every request to `/files/`, in order. */
   readonly seen: SeenRequest[] = [];
   private readonly server: Server;
+  /** This site's own origin, known once it listens. Empty until then, which matches no referer. */
+  private origin = "";
 
   constructor(
     /** What `/files/report.bin` serves. */
@@ -58,7 +60,8 @@ export class LoginSite {
   /** Listens on a free loopback port and returns the site's base address. */
   async start(): Promise<string> {
     await new Promise<void>((resolve) => this.server.listen(0, "127.0.0.1", resolve));
-    return `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
+    this.origin = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
+    return this.origin;
   }
 
   /** Stops listening and drops open connections. */
@@ -67,15 +70,21 @@ export class LoginSite {
     await new Promise<void>((resolve) => this.server.close(() => resolve()));
   }
 
+  /** Whether the `Cookie` header holds the session cookie with exactly the expected value. */
+  private hasSession(cookieHeader: string | undefined): boolean {
+    return (cookieHeader ?? "")
+      .split(";")
+      .some((pair) => pair.trim() === `session=${this.cookieValue}`);
+  }
+
   /** Serves the file with the login check and optional range. */
   private async serveFile(
     headers: IncomingHttpHeaders,
     path: string,
     response: ServerResponse,
   ): Promise<void> {
-    const authorised =
-      (headers.cookie ?? "").includes(this.cookieValue) &&
-      /^http:\/\/127\.0\.0\.1:\d+\/$/.test(headers.referer ?? "");
+    // The extension sends the origin of the page only (no path), with a trailing slash.
+    const authorised = this.hasSession(headers.cookie) && headers.referer === `${this.origin}/`;
     const range = /bytes=(\d+)-(\d*)/.exec(headers.range ?? "");
     this.seen.push({ path, authorised, range: range?.[0] ?? null });
     if (!authorised) {

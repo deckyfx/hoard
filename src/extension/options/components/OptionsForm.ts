@@ -374,12 +374,13 @@ export const OptionsFormNoDeps = Html.component({
             .disabled(busy)
             .on("click", OptionsMessage.ClickedTest())
             .children(h.isRunning(TestConnection) ? "Testing…" : "Test connection"),
-          // Always in the page, so screen readers hear what appears in it.
+          // Always in the accessibility tree (`sr-only`, not `hidden`), so screen readers
+          // hear what appears in it.
           h.p
             .attr("role", "status")
             .class(
               Notice.match(model.notice, {
-                Idle: () => "hidden",
+                Idle: () => "sr-only",
                 Succeeded: () => `${SUCCESS} w-full max-w-2xl`,
                 Failed: () => `${FAILURE} w-full max-w-2xl`,
               }),
