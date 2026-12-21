@@ -7,6 +7,7 @@ import { Route } from "effect/ui";
 export const AppRoute = Route.union({
   Downloads: Route.make("/"),
   Keys: Route.make("/keys"),
+  Setup: Route.make("/setup"),
   NotFound: Route.make("/*"),
 });
 

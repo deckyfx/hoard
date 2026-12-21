@@ -6,6 +6,7 @@
  */
 import type { Html } from "effect/ui/html";
 import {
+  ArrowRight,
   Ban,
   Check,
   Copy,
@@ -50,6 +51,7 @@ export const ICONS = {
   key: KeyRound,
   link: Link,
   loading: LoaderCircle,
+  next: ArrowRight,
   pause: Pause,
   refresh: RefreshCw,
   resume: Play,

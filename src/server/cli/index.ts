@@ -3,7 +3,7 @@ import { parseArgs } from "node:util";
 import { Console, Effect, Option } from "effect";
 
 import { type ApiKeyInfo, NAME_PATTERN } from "../../domain/ApiKey.ts";
-import { type AdminInfo, passwordProblem } from "../../domain/Auth.ts";
+import { type AdminInfo, passwordProblem, usernameProblem } from "../../domain/Auth.ts";
 import { Admins } from "../ports/Admins.ts";
 import { ApiKeys } from "../ports/ApiKeys.ts";
 import type { PasswordReader } from "./password.ts";
@@ -160,7 +160,9 @@ const runAdminCommand = Effect.fnUntraced(function* (
       }),
     );
   }
-  if (!NAME.test(name)) return yield* fail(`Invalid username: ${JSON.stringify(name)}\n\n${USAGE}`);
+  if (usernameProblem(name) !== null) {
+    return yield* fail(`Invalid username: ${JSON.stringify(name)}\n\n${USAGE}`);
+  }
   const password = yield* Effect.result(readPassword);
   if (password._tag === "Failure") return yield* fail(password.failure);
   const problem = passwordProblem(password.success);

@@ -1,0 +1,237 @@
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { PASSWORD, usernameProblem } from "../../domain/Auth.ts";
+import { createApp } from "../app.ts";
+import { LOGIN_LIMITS, LoginLimiter } from "../auth/limits.ts";
+import { SETUP_KEY_FILE, SetupKey } from "../auth/setup-key.ts";
+import { storageLayer } from "../db/index.ts";
+import { Admins } from "../ports/Admins.ts";
+import { type Call, call, TEST_ORIGIN, testRuntime } from "../testing.ts";
+import { SESSION_COOKIE } from "./access.ts";
+
+const cleanups: Array<() => void | Promise<void>> = [];
+/** Everything the server printed during a test. */
+let printed: string[] = [];
+beforeEach(() => {
+  printed = [];
+  for (const method of ["log", "warn", "error"] as const) {
+    const spy = spyOn(console, method).mockImplementation(
+      (...args) => void printed.push(args.join(" ")),
+    );
+    cleanups.push(() => spy.mockRestore());
+  }
+});
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+const ACCOUNT = { username: "owner", password: "correct horse battery" } as const;
+
+/** A server with no admin, its setup key issued into a folder of its own. */
+const fresh = (limiter?: LoginLimiter) => {
+  const folder = mkdtempSync(join(tmpdir(), "hoard-setup-"));
+  const runtime = testRuntime(storageLayer(join(folder, "hoard.db")));
+  const setup = new SetupKey(folder);
+  const key = setup.issue();
+  const app = createApp(runtime, {
+    setupKey: setup,
+    ...(limiter ? { loginLimiter: limiter } : {}),
+  });
+  cleanups.push(async () => {
+    await runtime.dispose();
+    rmSync(folder, { recursive: true, force: true });
+  });
+  /** `POST /api/setup`, from this server's own page unless told otherwise. */
+  const post = (body: object, extra: Call = {}) =>
+    call(app, "/api/setup", { method: "POST", origin: TEST_ORIGIN, body, ...extra });
+  const admins = () => runtime.runPromise(Admins.use((all) => all.list));
+  return { app, setup, key, folder, post, admins, runtime };
+};
+
+describe("POST /api/setup", () => {
+  test("the right key makes the first admin and signs them in", async () => {
+    const { app, post, key, setup, admins } = fresh();
+    expect(await (await call(app, "/api/auth")).json()).toEqual({ adminConfigured: false });
+
+    const response = await post({ setupKey: key, ...ACCOUNT });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ username: ACCOUNT.username });
+    const cookie = response.headers.get("set-cookie") ?? "";
+    expect(cookie).toMatch(/^hoard_session=hs_[A-Za-z0-9_-]{43};/);
+    expect(cookie).toContain("HttpOnly");
+    expect(cookie).toContain("SameSite=Strict");
+
+    const token = new Bun.CookieMap(cookie).get(SESSION_COOKIE);
+    const me = await call(app, "/api/me", { cookie: `${SESSION_COOKIE}=${token}` });
+    expect(await me.json()).toEqual({ kind: "admin", username: ACCOUNT.username });
+    expect(await (await call(app, "/api/auth")).json()).toEqual({ adminConfigured: true });
+    expect((await admins()).map((admin) => admin.username)).toEqual([ACCOUNT.username]);
+    // The password works for a normal sign-in too.
+    const login = await call(app, "/api/login", {
+      method: "POST",
+      origin: TEST_ORIGIN,
+      body: ACCOUNT,
+    });
+    expect(login.status).toBe(200);
+    // The key is retired: memory and file.
+    expect(setup.matches(key)).toBe(false);
+  });
+
+  test("a wrong key is refused with 403 and makes nothing", async () => {
+    const { app, post, key, admins } = fresh();
+    const wrong = await post({ setupKey: `${key}x`, ...ACCOUNT });
+    expect(wrong.status).toBe(403);
+    expect(wrong.headers.get("set-cookie")).toBeNull();
+    expect(JSON.stringify(await wrong.json())).not.toContain(key);
+    expect(printed.join("\n")).not.toContain(key);
+    expect(await admins()).toEqual([]);
+    expect(await (await call(app, "/api/auth")).json()).toEqual({ adminConfigured: false });
+    // The right key still works afterwards.
+    expect((await post({ setupKey: key, ...ACCOUNT })).status).toBe(200);
+  });
+
+  test("a missing or empty key is refused before anything else", async () => {
+    const { post, admins } = fresh();
+    expect((await post(ACCOUNT)).status).toBe(422);
+    expect((await post({ setupKey: "", ...ACCOUNT })).status).toBe(422);
+    expect(await admins()).toEqual([]);
+  });
+
+  test("with no key issued, nothing matches, not even an empty one", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "hoard-setup-"));
+    cleanups.push(() => rmSync(folder, { recursive: true, force: true }));
+    const runtime = testRuntime(storageLayer(join(folder, "hoard.db")));
+    cleanups.push(() => runtime.dispose());
+    const app = createApp(runtime);
+    const response = await call(app, "/api/setup", {
+      method: "POST",
+      origin: TEST_ORIGIN,
+      body: { setupKey: "x", ...ACCOUNT },
+    });
+    expect(response.status).toBe(403);
+  });
+
+  test("a second setup is refused with 409 before any password is hashed", async () => {
+    const { post, key, admins } = fresh();
+    expect((await post({ setupKey: key, ...ACCOUNT })).status).toBe(200);
+    const hash = spyOn(Bun.password, "hash");
+    try {
+      const again = await post({ setupKey: key, username: "second", password: ACCOUNT.password });
+      expect(again.status).toBe(409);
+      expect(hash).not.toHaveBeenCalled();
+      // Not even a wrong key or a cross-site request learns more than "done".
+      expect((await post({ setupKey: "nope", ...ACCOUNT })).status).toBe(409);
+      expect(hash).not.toHaveBeenCalled();
+    } finally {
+      hash.mockRestore();
+    }
+    expect((await admins()).map((admin) => admin.username)).toEqual([ACCOUNT.username]);
+  });
+
+  test("two racing setups: exactly one wins, the other gets 409", async () => {
+    const { post, key, admins } = fresh();
+    const answers = await Promise.all([
+      post({ setupKey: key, username: "first", password: ACCOUNT.password }),
+      post({ setupKey: key, username: "second", password: ACCOUNT.password }),
+    ]);
+    expect(answers.map((answer) => answer.status).sort()).toEqual([200, 409]);
+    expect(await admins()).toHaveLength(1);
+  });
+
+  test("the store itself refuses a second first admin, whoever asks", async () => {
+    const { runtime, post, key, admins } = fresh();
+    expect((await post({ setupKey: key, ...ACCOUNT })).status).toBe(200);
+    const exit = await runtime.runPromiseExit(
+      Admins.use((all) => all.insertFirstAdmin("intruder", ACCOUNT.password)),
+    );
+    expect(exit._tag).toBe("Failure");
+    expect(await admins()).toHaveLength(1);
+  });
+
+  test("a request from another site is refused, and the key stays good", async () => {
+    const { post, key, admins } = fresh();
+    const body = { setupKey: key, ...ACCOUNT };
+    expect((await post(body, { origin: "http://evil.example" })).status).toBe(403);
+    expect((await post(body, { origin: "" })).status).toBe(403);
+    expect(await admins()).toEqual([]);
+    expect((await post(body)).status).toBe(200);
+  });
+
+  test("a username or password that breaks the rules is refused with 422", async () => {
+    const { post, key, admins } = fresh();
+    const short = await post({ setupKey: key, username: "owner", password: "short" });
+    expect(short.status).toBe(422);
+    expect(JSON.stringify(await short.json())).toContain(String(PASSWORD.minLength));
+    expect(
+      (await post({ setupKey: key, username: "has space", password: ACCOUNT.password })).status,
+    ).toBe(422);
+    const long = await post({
+      setupKey: key,
+      username: "owner",
+      password: "\u{1F600}".repeat(300),
+    });
+    expect(long.status).toBe(422);
+    expect(await admins()).toEqual([]);
+    // The key survives a refused attempt.
+    expect((await post({ setupKey: key, ...ACCOUNT })).status).toBe(200);
+  });
+
+  test("wrong keys back off like wrong passwords, under a name no username can have", async () => {
+    const counted: string[] = [];
+    class Recording extends LoginLimiter {
+      override failed(name: string): void {
+        counted.push(name);
+        super.failed(name);
+      }
+    }
+    const { post, key } = fresh(new Recording());
+    for (let attempt = 0; attempt < LOGIN_LIMITS.freeFailures; attempt += 1) {
+      expect((await post({ setupKey: "zzz-not-it", ...ACCOUNT })).status).toBe(403);
+    }
+    const throttled = await post({ setupKey: key, ...ACCOUNT });
+    expect(throttled.status).toBe(429);
+    expect(Number(throttled.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(counted).toHaveLength(LOGIN_LIMITS.freeFailures);
+    // Every username the admin command takes is valid; this name is not, so it never collides.
+    for (const name of counted) expect(usernameProblem(name)).not.toBeNull();
+  });
+
+  test("a setup is turned away when the password checks are all busy", async () => {
+    class Busy extends LoginLimiter {
+      override begin(): boolean {
+        return false;
+      }
+    }
+    const { post, key, admins } = fresh(new Busy());
+    expect((await post({ setupKey: key, ...ACCOUNT })).status).toBe(429);
+    expect(await admins()).toEqual([]);
+  });
+
+  test("the key is in the file with mode 0600, and the file goes with the setup", async () => {
+    const { post, key, folder, setup } = fresh();
+    const path = join(folder, SETUP_KEY_FILE);
+    expect(setup.path).toBe(path);
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(await Bun.file(path).text()).toBe(`${key}\n`);
+    expect((await post({ setupKey: key, ...ACCOUNT })).status).toBe(200);
+    expect(existsSync(path)).toBe(false);
+  });
+
+  test("a setup writes no key or password to the log", async () => {
+    const { post, key } = fresh();
+    await post({ setupKey: "zzz-not-it", ...ACCOUNT });
+    await post({ setupKey: key, ...ACCOUNT });
+    const logged = printed.join("\n");
+    for (const secret of [key, "zzz-not-it", ACCOUNT.password])
+      expect(logged).not.toContain(secret);
+  });
+
+  test("the setup route is not behind the caller check, as the guarded routes are", async () => {
+    const { app, post, key } = fresh();
+    expect((await call(app, "/api/keys")).status).toBe(401);
+    expect((await post({ setupKey: key, ...ACCOUNT })).status).toBe(200);
+  });
+});

@@ -17,12 +17,14 @@ import {
 } from "../domain/Job.ts";
 import { type App, createApp } from "../server/app.ts";
 import type { LoginLimiter } from "../server/auth/limits.ts";
+import { SetupKey } from "../server/auth/setup-key.ts";
 import { type Storage, storageContext } from "../server/db/index.ts";
 import { migrateDatabase } from "../server/db/migrate.ts";
 import { Jobs } from "../server/ports/Jobs.ts";
 import { SESSION_COOKIE } from "../server/routes/access.ts";
 import { memoryStorage, TEST_ADMIN, TEST_ORIGIN } from "../server/testing.ts";
 import { AppRoute } from "./routes.ts";
+import { ServerAddress } from "./setup/services/SetupApi.ts";
 import { Clipboard } from "./shared/CopyButton.ts";
 
 /** Ids of the keys every test database holds, in the order they were made. */
@@ -145,8 +147,8 @@ export interface ServerSetup {
   /** A fresh install: no admin and no keys. */
   readonly fresh?: boolean;
   readonly loginLimiter?: LoginLimiter;
-  /** Where the dashboard starts. */
-  readonly url?: string;
+  /** Where the dashboard starts; given the setup key of a fresh install, a link that holds it. */
+  readonly url?: string | ((setupKey: string) => string);
 }
 
 /**
@@ -164,7 +166,10 @@ export const testServer = ({
   const runtime = ManagedRuntime.make(
     Layer.merge(seededJobs(jobs), fresh ? emptyStorage : memoryStorage),
   );
-  const app = createApp(runtime, loginLimiter ? { loginLimiter } : {});
+  // A fresh install has a setup key, kept in memory here: tests read it from `setupKey`.
+  const setup = new SetupKey(null);
+  const setupKey = fresh ? setup.issue() : "";
+  const app = createApp(runtime, { setupKey: setup, ...(loginLimiter ? { loginLimiter } : {}) });
   const state = {
     cookie: null as string | null,
     /** Every request, as `METHOD /path`. */
@@ -193,10 +198,11 @@ export const testServer = ({
 
   const layer = Layer.mergeAll(
     Layer.succeed(ApiClient, client),
+    Layer.succeed(ServerAddress, TEST_ORIGIN),
     Layer.succeed(Clipboard, {
       write: (text) => Effect.sync(() => void state.copied.push(text)),
     }),
-    Router.memory({ routes: AppRoute, url }),
+    Router.memory({ routes: AppRoute, url: typeof url === "function" ? url(setupKey) : url }),
   ).pipe(Layer.provideMerge(TestHost.layer()));
 
   /** Signs in as the test admin before the dashboard mounts. */
@@ -222,7 +228,17 @@ export const testServer = ({
     state.cookie = cookie;
   };
 
-  return { app, runtime, state, layer, signIn, revoke, expireSession, requests: state.requests };
+  return {
+    app,
+    runtime,
+    state,
+    layer,
+    signIn,
+    revoke,
+    expireSession,
+    setupKey,
+    requests: state.requests,
+  };
 };
 
 /**

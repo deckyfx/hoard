@@ -1,16 +1,25 @@
-# Settings come from .env beside this file.
+# Nothing to prepare: the data and the downloads live in Docker volumes.
+# An optional .env beside this file changes settings; see .env.example.
 services:
   hoard:
-    image: hoard:latest
+    image: ${HOARD_IMAGE:-hoard:latest}
     build: ..
     user: "1000:1000"
     restart: unless-stopped
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
     ports:
       - "${HOARD_PORT:-3000}:3000"
     volumes:
-      # Both folders must exist and belong to uid 1000 before the first start.
-      - "${HOARD_DOWNLOADS:-./downloads}:/downloads"
-      - "${HOARD_DATA:-./data}:/data"
+      # A name is a Docker volume, owned by uid 1000 from the start. A path
+      # (HOARD_DOWNLOADS=/srv/hoard/downloads) is a host folder, which you create
+      # and give to uid 1000 yourself.
+      - "${HOARD_DOWNLOADS:-hoard-downloads}:/downloads"
+      - "${HOARD_DATA:-hoard-data}:/data"
     # Time for running downloads to save their state.
     stop_grace_period: 30s
+
+volumes:
+  hoard-data:
+  hoard-downloads:

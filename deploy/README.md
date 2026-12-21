@@ -7,21 +7,66 @@ Hoard ships as a Docker image only: one compiled executable plus aria2.
 ```sh
 docker build -t hoard:latest .          # from the repository root
 cd deploy
-cp .env.example .env                    # set HOARD_SECRET
-mkdir -p data downloads
-sudo chown 1000:1000 data downloads     # the container runs as uid 1000
+docker compose up -d
+docker compose logs hoard               # prints the setup key
+```
+
+Open `http://<host>:3000/setup`, paste the setup key, choose a username and a
+password, and optionally make the first API key for the browser extension. That
+is all: no `.env`, no folders to create, no `chown`, no `docker exec`. The data
+and the downloads live in Docker volumes (`hoard-data`, `hoard-downloads`) that
+the image makes writable for the container's user.
+
+The key is made at every start while no admin exists, and removed once one does.
+The log may have rotated by the time you need it: the same key is in
+`/data/setup-key` (`docker compose exec hoard cat /data/setup-key`), readable by
+its owner only. A key from an earlier start never works. Until setup is
+finished, anyone who can reach the server and has the key can make the admin, so
+do it before you expose the port.
+
+An optional `.env` beside `compose.yaml` changes the port (`HOARD_PORT`), the
+hosts that may be private (`ALLOWED_HOSTS`) and the concurrency
+(`MAX_CONCURRENT`); copy `.env.example` and uncomment what you need. Hoard
+starts without it.
+
+On another machine, copy `compose.yaml` there, build or load the image on it
+(`HOARD_IMAGE` names another image or tag), and run the same commands.
+
+### The secret
+
+The secret that encrypts the cookies of unfinished downloads needs no setup
+either: on its first start Hoard makes `secret.key` (32 random bytes as hex,
+readable by its owner only) in the data folder and keeps using it. Back it up
+with the database; without it those cookies cannot be read. To bring your own,
+set `HOARD_SECRET` to at least 32 characters; it then wins and no file is made.
+
+### Use a folder on the host for downloads
+
+To find finished files in a folder of your choice instead of a volume, create it,
+give it to uid 1000 (the container's user), and point `HOARD_DOWNLOADS` at it in
+`.env`:
+
+```sh
+sudo mkdir -p /srv/hoard/downloads
+sudo chown 1000:1000 /srv/hoard/downloads
+echo 'HOARD_DOWNLOADS=/srv/hoard/downloads' >> .env
 docker compose up -d
 ```
 
-If `.env` sets `HOARD_DATA` or `HOARD_DOWNLOADS` to other folders, create those and
-`chown` them to uid 1000 instead of `data` and `downloads`.
+`HOARD_DATA` does the same for the database, `secret.key` and `setup-key`.
 
-On another machine, copy `compose.yaml` and `.env` there, build or load the image
-on it, and set `HOARD_DATA` and `HOARD_DOWNLOADS` to folders owned by uid 1000.
+### Existing installs
 
-## Make an admin, then keys
+A deployment that already uses bind mounts and a `HOARD_SECRET` in `.env` keeps
+working unchanged: it names its folders and its secret, and Hoard uses them. If
+your `.env` has no `HOARD_DATA` and `HOARD_DOWNLOADS` lines and you relied on the
+old defaults (`./data` and `./downloads`), add `HOARD_DATA=./data` and
+`HOARD_DOWNLOADS=./downloads` before you upgrade, or Hoard will start on new, empty
+volumes. A server that already has an admin never shows the setup page.
 
-After the first start, make the admin who signs in to the dashboard:
+## Forgot your password
+
+On the server, set a new one; it also ends that admin's sessions:
 
 ```sh
 docker compose exec hoard hoard admin set owner
@@ -29,13 +74,15 @@ docker compose exec hoard hoard admin set owner
 
 It asks for the password twice without echoing it (at least 8 characters). In a
 script, pass it on stdin instead, never as an argument:
-`docker compose exec -T hoard hoard admin set owner < password-file`. Running
-`admin set` again resets the password and ends that admin's sessions; it is also
-the way back in after a forgotten password. `hoard admin list` and
-`hoard admin remove <username>` manage admins; the last one cannot be removed.
+`docker compose exec -T hoard hoard admin set owner < password-file`. The same
+command makes an admin on a server set up without the browser page.
+`hoard admin list` and `hoard admin remove <username>` manage admins; the last
+one cannot be removed.
 
-Then sign in to the dashboard and make a key for each device, such as the
-extension. Without the dashboard:
+## API keys
+
+Make a key for each device on the dashboard's API keys page (the setup page can
+make the first). Without the dashboard:
 
 ```sh
 docker compose exec hoard hoard key create laptop
@@ -53,7 +100,9 @@ network you trust.
 
 If a proxy sits in front, keep progress events flowing, and pass the address
 the browser used: the dashboard's changes are refused unless their `Origin`
-matches `X-Forwarded-Host`, or `Host` when that header is absent. The session
+matches `X-Forwarded-Host`, or `Host` when that header is absent. This holds for
+the setup page too, which signs the new admin in: without the header it is refused
+with 403. The session
 cookie is marked `Secure` when the request came over HTTPS, directly or with
 `X-Forwarded-Proto: https`. For nginx:
 

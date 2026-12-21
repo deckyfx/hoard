@@ -171,6 +171,8 @@ export const ShellNoDeps = Html.component({
               }),
             Keys: () =>
               Keys(h, { key: "keys", onEmit: { LostSession: () => ShellMessage.LostSession() } }),
+            // The app shows the wizard before it ever draws the shell for this route.
+            Setup: () => null,
             NotFound: () =>
               h.div
                 .class("space-y-3")

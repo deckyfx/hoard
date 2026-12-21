@@ -7,9 +7,9 @@ Hoard has no TLS of its own. Beyond this machine, put it behind an HTTPS proxy.
 
 ```sh
 bun install
-cp .env.example .env   # then set HOARD_SECRET
+cp .env.example .env   # optional: local paths; HOARD_SECRET may stay empty
 src/scripts/fetch-aria2.sh
-bun run dev      # http://127.0.0.1:3000
+bun run dev      # http://127.0.0.1:3000; the setup key is in its log and in data/setup-key
 bun check
 bun lint
 bun fmt
@@ -17,11 +17,18 @@ bun test
 bun run build    # ./dist/hoard
 ```
 
-## Admin and API keys
+## First start, admin and API keys
+
+On the first start Hoard prints a setup key (also in `data/setup-key`, readable by
+its owner only). Open `/setup` in a browser, paste the key, choose a username and a
+password, and optionally make the first API key for the extension. With Docker that
+is `docker compose up -d`, `docker compose logs hoard`, then `/setup`; see
+`deploy/README.md`. The secret that encrypts stored cookies is made on first start
+too, in `data/secret.key` (set `HOARD_SECRET` to bring your own, 32 characters or more).
 
 The dashboard signs in with a username and password; the extension and scripts
-use API keys. After the first start, make an admin from the command line, then
-sign in and make keys on the dashboard:
+use API keys, made on the dashboard. The command line stays for recovery and
+scripts:
 
 ```sh
 bun src/server/index.ts admin set owner   # asks for the password twice, without echo

@@ -13,6 +13,8 @@ COPY . .
 RUN bun run build
 
 FROM debian:trixie-slim
+# /data and /downloads belong to uid 1000: a new named volume copies that ownership on first use,
+# so the container can write to it with nothing prepared on the host.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends aria2 ca-certificates \
   && rm -rf /var/lib/apt/lists/* \

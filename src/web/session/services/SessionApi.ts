@@ -8,7 +8,7 @@ import { type Explain, request } from "../../shared/request.ts";
 
 /** Where the dashboard stands with the server. */
 export const SessionState = UiSchema.TaggedEnum({
-  /** Nobody can sign in yet: the owner must make an admin on the server. */
+  /** Nobody can sign in yet: the setup wizard makes the first admin. */
   NoAdmin: {},
   SignedOut: {},
   SignedIn: { username: Schema.String },

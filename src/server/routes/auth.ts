@@ -6,13 +6,18 @@ import {
   type AuthStatus,
   type Caller,
   CrossOrigin,
+  InvalidUsername,
   LoginBusy,
   LoginFailed,
   LoginThrottled,
   PASSWORD,
+  SetupDone,
+  SetupKeyWrong,
+  usernameProblem,
 } from "../../domain/Auth.ts";
 import { LoginLimiter } from "../auth/limits.ts";
 import { preparePasswordCheck } from "../auth/secret.ts";
+import { SetupKey } from "../auth/setup-key.ts";
 import { Admins } from "../ports/Admins.ts";
 import { ApiKeys } from "../ports/ApiKeys.ts";
 import {
@@ -31,6 +36,20 @@ const loginBody = t.Object({
   password: t.String({ minLength: 1, maxLength: PASSWORD.maxBytes }),
 });
 
+const setupBody = t.Object({
+  setupKey: t.String({ minLength: 1, maxLength: 200 }),
+  username: t.String({ minLength: 1, maxLength: 64 }),
+  // Characters here; the store refuses more than the byte limit before it hashes.
+  password: t.String({ minLength: 1, maxLength: PASSWORD.maxBytes }),
+});
+
+/**
+ * Where wrong setup keys are counted in the login limiter. Not a username a
+ * login could be refused for in a way that matters: while it is in use no
+ * admin exists, so no login can succeed.
+ */
+const SETUP_COUNTER = "\u0000setup-key";
+
 const keyBody = t.Object({ name: t.String({ pattern: NAME_PATTERN }) });
 
 /**
@@ -39,11 +58,18 @@ const keyBody = t.Object({ name: t.String({ pattern: NAME_PATTERN }) });
  *
  * - `GET /api/auth`: whether an admin exists, for the first screen
  * - `POST /api/login`: sets the session cookie
+ * - `POST /api/setup`: makes the first admin, given the setup key; sets the session cookie
  * - `POST /api/logout`: ends the session and clears the cookie
  *
- * @param limiter - Login backoff and concurrency; in memory, per app.
+ * @param limiter - Login backoff and concurrency; in memory, per app. Wrong
+ * setup keys are counted in it too, apart from the usernames.
+ * @param setup - The key that guards `POST /api/setup`.
  */
-export const sessionRoutes = (access: Access, limiter = new LoginLimiter()) => {
+export const sessionRoutes = (
+  access: Access,
+  limiter = new LoginLimiter(),
+  setup = new SetupKey(null),
+) => {
   // So the first login with an unknown username takes no longer than others.
   void preparePasswordCheck();
   return new Elysia({ prefix: "/api" })
@@ -95,6 +121,47 @@ export const sessionRoutes = (access: Access, limiter = new LoginLimiter()) => {
         return result.ok ? result.value : status(result.code, result.body);
       },
       { body: loginBody },
+    )
+    .post(
+      "/setup",
+      async ({ request, set, body, status }) => {
+        const result = await access.run(
+          request,
+          set,
+          Effect.gen(function* () {
+            const admins = yield* Admins;
+            // First, so a finished setup is no free way to spend argon2 time.
+            if (yield* admins.configured) return yield* new SetupDone();
+            // It sets the cookie, so it obeys the cookie's rule.
+            if (!fromSameOrigin(request)) return yield* new CrossOrigin();
+            const wait = limiter.waitSeconds(SETUP_COUNTER);
+            if (wait > 0) return yield* new LoginThrottled({ retryAfterSeconds: wait });
+            if (!setup.matches(body.setupKey)) {
+              limiter.failed(SETUP_COUNTER);
+              // Never the key sent: people paste passwords into the wrong box.
+              console.warn("Setup failed: wrong setup key");
+              return yield* new SetupKeyWrong();
+            }
+            const problem = usernameProblem(body.username);
+            if (problem !== null) return yield* new InvalidUsername({ reason: problem });
+            if (!limiter.begin()) return yield* new LoginBusy();
+            const session = yield* admins
+              .insertFirstAdmin(body.username, body.password)
+              .pipe(Effect.ensuring(Effect.sync(() => limiter.end())));
+            limiter.succeeded(SETUP_COUNTER);
+            if (!setup.retire()) {
+              console.warn(
+                `Could not remove ${setup.path ?? "the setup key file"}; delete it yourself.`,
+              );
+            }
+            console.log("First admin created");
+            set.headers["set-cookie"] = sessionCookie(request, session.token);
+            return { username: session.username };
+          }),
+        );
+        return result.ok ? result.value : status(result.code, result.body);
+      },
+      { body: setupBody },
     )
     .post("/logout", async ({ request, set, status }) => {
       const result = await access.run(

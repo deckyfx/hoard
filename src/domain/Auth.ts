@@ -1,5 +1,7 @@
 import { Schema } from "effect";
 
+import { NAME_PATTERN } from "./ApiKey.ts";
+
 /** Who made a request: `GET /api/me`. */
 export const Caller = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("key"), name: Schema.String }),
@@ -52,6 +54,15 @@ export const passwordProblem = (password: string): string | null => {
   return null;
 };
 
+/** The username's rules: the ones of key names. */
+const USERNAME = new RegExp(NAME_PATTERN);
+
+/** Why `username` cannot be used, or `null` when it can. */
+export const usernameProblem = (username: string): string | null =>
+  USERNAME.test(username)
+    ? null
+    : "The username may use letters, digits, dots, dashes and underscores, starts with a letter or digit, and has at most 64 characters";
+
 /** Wrong username or password; which one is never said. */
 export class LoginFailed extends Schema.TaggedError<LoginFailed>()("LoginFailed", {}) {}
 
@@ -83,3 +94,14 @@ export class LastAdmin extends Schema.TaggedError<LastAdmin>()("LastAdmin", {
 export class InvalidPassword extends Schema.TaggedError<InvalidPassword>()("InvalidPassword", {
   reason: Schema.String,
 }) {}
+
+/** The username breaks a rule of {@link usernameProblem}. */
+export class InvalidUsername extends Schema.TaggedError<InvalidUsername>()("InvalidUsername", {
+  reason: Schema.String,
+}) {}
+
+/** The first admin exists already, so setup is finished. */
+export class SetupDone extends Schema.TaggedError<SetupDone>()("SetupDone", {}) {}
+
+/** The setup key sent is not the one this server issued. */
+export class SetupKeyWrong extends Schema.TaggedError<SetupKeyWrong>()("SetupKeyWrong", {}) {}

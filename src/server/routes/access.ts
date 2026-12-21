@@ -10,10 +10,14 @@ import {
 } from "../../domain/ApiKey.ts";
 import {
   CrossOrigin,
+  type InvalidPassword,
+  type InvalidUsername,
   type LoginBusy,
   type LoginFailed,
   type LoginThrottled,
   SESSION_LIFETIME_MS,
+  type SetupDone,
+  type SetupKeyWrong,
 } from "../../domain/Auth.ts";
 import type { InvalidJobState, JobNotFound, UrlRefused } from "../../domain/Job.ts";
 import { Admins, type AdminSession } from "../ports/Admins.ts";
@@ -44,17 +48,25 @@ export type Failure =
   | TooManyStreams
   | LoginFailed
   | LoginThrottled
-  | LoginBusy;
+  | LoginBusy
+  | SetupDone
+  | SetupKeyWrong
+  | InvalidUsername
+  | InvalidPassword;
 
 const STATUS = {
   UrlRefused: 400,
   Unauthorized: 401,
   LoginFailed: 401,
   CrossOrigin: 403,
+  SetupKeyWrong: 403,
   JobNotFound: 404,
   ApiKeyNotFound: 404,
   InvalidJobState: 409,
   ApiKeyExists: 409,
+  SetupDone: 409,
+  InvalidUsername: 422,
+  InvalidPassword: 422,
   TooManyStreams: 429,
   LoginThrottled: 429,
   LoginBusy: 429,
@@ -81,6 +93,13 @@ const describe = (failure: Failure): string => {
       return "Wrong username or password";
     case "CrossOrigin":
       return "Refused a signed-in request from another site";
+    case "SetupDone":
+      return "This server already has an admin";
+    case "SetupKeyWrong":
+      return "That is not the setup key this server issued when it started";
+    case "InvalidUsername":
+    case "InvalidPassword":
+      return failure.reason;
     case "JobNotFound":
       return "No such job";
     case "ApiKeyNotFound":

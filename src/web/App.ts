@@ -1,12 +1,13 @@
 import { Layer, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Component, Head, Router, UiSchema, type View } from "effect/ui";
+import { Command, Component, Head, Router, UiSchema, type View } from "effect/ui";
 import { Html, HtmlHead } from "effect/ui/html";
 
 import { AppRoute } from "./routes.ts";
-import { FirstRun, SignInForm } from "./session/components/SignIn.ts";
+import { SignInForm } from "./session/components/SignIn.ts";
 import { GetSession, RecheckSession } from "./session/queries/GetSession.ts";
 import { SessionApi, SessionState } from "./session/services/SessionApi.ts";
+import { Setup } from "./setup/components/Setup.ts";
 import { Shell } from "./Shell.ts";
 import { brandMark, waiting } from "./shared/parts.ts";
 import { FAILURE } from "./shared/styles.ts";
@@ -18,7 +19,34 @@ export const AppMessage = UiSchema.TaggedEnum({
   LostSession: {},
   SignedIn: {},
   ClickedRetry: {},
+  /** The server answered where the dashboard stands. */
+  CheckedSession: {},
+  /** The setup wizard made the admin: it stays up, though the dashboard could now open. */
+  MadeAdmin: {},
+  /** The person left the setup wizard for the dashboard. */
+  FinishedSetup: {},
+  /** The server says an admin exists already. */
+  AlreadySetUp: {},
 });
+
+/** Replaces the current history entry with `route`, reporting nothing back. */
+const replaceWith = (route: AppRoute) => Router.replace(AppRoute, route).pipe(Command.asNoop);
+
+/**
+ * Where the address should be, or `null` when it is right. With no admin every
+ * path is the setup wizard; with one, `/setup` is only for the wizard still
+ * running, and sends everybody else to the dashboard.
+ */
+export const redirectFor = (
+  route: AppRoute,
+  session: SessionState,
+  settingUp: boolean,
+): AppRoute | null =>
+  SessionState.match(session, {
+    NoAdmin: () => (route._tag === "Setup" ? null : AppRoute.Setup()),
+    SignedOut: () => (route._tag === "Setup" ? AppRoute.Downloads() : null),
+    SignedIn: () => (route._tag === "Setup" && !settingUp ? AppRoute.Downloads() : null),
+  });
 
 /** A page with only the brand and one message, before anything else can show. */
 const bare = <M, R>(h: Html.H<M>, ...children: ReadonlyArray<View.Input<M, R>>) =>
@@ -30,7 +58,7 @@ const bare = <M, R>(h: Html.H<M>, ...children: ReadonlyArray<View.Input<M, R>>) 
 
 /**
  * The root without its Layers, for tests. It asks the server where the
- * dashboard stands, then shows the first-run panel, the sign-in form or the
+ * dashboard stands, then shows the setup wizard, the sign-in form or the
  * signed-in shell. A 401 anywhere in the shell asks again, which brings the
  * sign-in form back.
  */
@@ -41,18 +69,47 @@ export const AppNoDeps = Html.component({
     route: AppRoute,
     /** A sign-in ended under the user: the form says so. */
     expired: Schema.Boolean,
+    /** The setup wizard is running, signed in or not yet. */
+    settingUp: Schema.Boolean,
   }),
   message: AppMessage,
   queries: {
-    session: { query: GetSession, args: () => ({}) },
+    session: {
+      query: GetSession,
+      args: () => ({}),
+      onChange: (result) =>
+        AsyncResult.isSuccess(result) ? AppMessage.CheckedSession() : undefined,
+    },
   },
 }).make({
-  init: ($) => ({ route: $.props.route, expired: false }),
+  init: ($) => ({ route: $.props.route, expired: false, settingUp: false }),
   update: {
-    ChangedRoute: ($, { route }) => $.evolve({ route }),
+    ChangedRoute: ($, { route }) => {
+      const session = $.queries.session;
+      const target = AsyncResult.isSuccess(session)
+        ? redirectFor(route, session.value, $.model.settingUp)
+        : null;
+      return target === null ? $.evolve({ route }) : $.evolve({ route }).run(replaceWith(target));
+    },
+    CheckedSession: ($) => {
+      const session = $.queries.session;
+      const target = AsyncResult.isSuccess(session)
+        ? redirectFor($.model.route, session.value, $.model.settingUp)
+        : null;
+      return target === null ? $.model : $.run(replaceWith(target));
+    },
     LostSession: ($) => $.evolve({ expired: true }).run(RecheckSession.make()),
     SignedIn: ($) => $.evolve({ expired: false }),
     ClickedRetry: ($) => $.run(RecheckSession.make()),
+    // Nothing refetches the session between making the account and finishing the wizard
+    // (only FinishSetup invalidates it), and the wizard emits this in the same update that
+    // moves it to its next step, so the wizard is never replaced by the dashboard early.
+    MadeAdmin: ($) => $.evolve({ settingUp: true }),
+    FinishedSetup: ($) =>
+      $.evolve({ settingUp: false, route: AppRoute.Downloads() }).run(
+        replaceWith(AppRoute.Downloads()),
+      ),
+    AlreadySetUp: ($) => $.evolve({ settingUp: false }).run(RecheckSession.make()),
   },
   subscriptions: ({ model }) => [
     Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
@@ -85,9 +142,21 @@ export const AppNoDeps = Html.component({
             }),
           ),
         ),
-      onSuccess: ({ value }) =>
-        SessionState.match(value, {
-          NoAdmin: () => FirstRun(h, { key: "first-run" }),
+      // The wizard is one keyed child whatever the session says: it signs the admin
+      // in before its last step, and must not be rebuilt when that changes.
+      onSuccess: ({ value }) => {
+        const wizard = () =>
+          Setup(h, {
+            key: "setup",
+            onEmit: {
+              AccountMade: () => AppMessage.MadeAdmin(),
+              Finished: () => AppMessage.FinishedSetup(),
+              AlreadySetUp: () => AppMessage.AlreadySetUp(),
+              LostSession: () => AppMessage.LostSession(),
+            },
+          });
+        return SessionState.match(value, {
+          NoAdmin: wizard,
           SignedOut: () =>
             SignInForm(h, {
               key: "sign-in",
@@ -95,13 +164,20 @@ export const AppNoDeps = Html.component({
               onEmit: { SignedIn: () => AppMessage.SignedIn() },
             }),
           SignedIn: ({ username }) =>
-            Shell(h, {
-              // A new user starts a fresh shell.
-              key: `shell:${username}`,
-              props: { username, route: model.route },
-              onEmit: { LostSession: () => AppMessage.LostSession() },
-            }),
-        }),
+            model.settingUp
+              ? wizard()
+              : Shell(h, {
+                  // A new user starts a fresh shell.
+                  key: `shell:${username}`,
+                  // `/setup` with an admin is on its way out: the dashboard shows meanwhile.
+                  props: {
+                    username,
+                    route: model.route._tag === "Setup" ? AppRoute.Downloads() : model.route,
+                  },
+                  onEmit: { LostSession: () => AppMessage.LostSession() },
+                }),
+        });
+      },
     }),
 });
 
