@@ -11,6 +11,8 @@ export class GetHealth extends Query.Service<GetHealth>()("health/GetHealth", {
   success: Health,
   error: ApiError,
   staleTime: "10 seconds",
+  // The header's dot follows the server while the page is open.
+  refetchInterval: "30 seconds",
 }) {
   /** Runs the query through {@link HealthApi}. */
   static readonly layer = this.toLayer(
