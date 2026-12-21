@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Hoard</title>
+  <rect width="128" height="128" rx="28" fill="#059669" />
+  <!-- An H whose legs end in downward arrowheads: a download. -->
+  <path
+    fill="#fff"
+    stroke="#fff"
+    stroke-width="4"
+    stroke-linejoin="round"
+    d="M30 22H48V46H80V22H98V78H105L89 106L73 78H80V62H48V78H55L39 106L23 78H30Z"
+  />
+</svg>

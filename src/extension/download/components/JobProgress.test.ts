@@ -1,0 +1,108 @@
+import { describe, test } from "bun:test";
+import { Effect, type Scope } from "effect";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+
+import type { Job } from "../../../domain/Job.ts";
+import { ControlJob, JobProgressNoDeps, ProgressMessage } from "./JobProgress.ts";
+
+const downloading: Job = {
+  id: "j1",
+  url: "https://a.example/big.iso",
+  fileName: "big.iso",
+  state: "downloading",
+  tags: [],
+  sizeBytes: 4 * 1024 * 1024,
+  doneBytes: 1024 * 1024,
+  speedBps: 1024 * 1024,
+  error: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+};
+
+const role = HtmlLocator.role;
+const bar = role("progressbar", { name: "Download progress" });
+const button = (name: string) => role("button", { name });
+
+/** The view of a watched job, with no server. */
+const scene = Effect.fn("scene")(function* (job: Job, polling: string | null = null) {
+  const s = yield* HtmlScene.make(JobProgressNoDeps, { id: job.id });
+  s.loaded("watch", { job, polling });
+  return s;
+});
+
+const run = <E>(program: Effect.Effect<void, E, Scope.Scope>) =>
+  Effect.runPromise(Effect.scoped(program));
+
+describe("JobProgress", () => {
+  test("shows progress, size, speed and time left", () =>
+    run(
+      Effect.gen(function* () {
+        const s = yield* scene(downloading);
+        s.expect(role("status"))
+          .toHaveText("Downloading")
+          .expect(bar)
+          .toHaveAttributes({ value: "25", max: "100" })
+          .expect(Locator.text("1.0 MiB of 4.0 MiB"))
+          .toExist()
+          .expect(Locator.text("1.0 MiB/s, 3 s left"))
+          .toExist()
+          .expect(button("Pause"))
+          .toExist()
+          .expect(button("Cancel"))
+          .toExist()
+          .expect(button("Resume"))
+          .toBeAbsent()
+          .expect(Locator.text("every second"))
+          .toBeAbsent();
+      }),
+    ));
+
+  test("leaves the bar indeterminate while the size is unknown", () =>
+    run(
+      Effect.gen(function* () {
+        const s = yield* scene({ ...downloading, sizeBytes: null });
+        s.expect(bar).toHaveAttributes({ value: false });
+      }),
+    ));
+
+  test("says why it polls", () =>
+    run(
+      Effect.gen(function* () {
+        const s = yield* scene(downloading, "No live events arrived");
+        s.expect(Locator.text("Updating every second. No live events arrived.")).toExist();
+      }),
+    ));
+
+  test("offers resume for a paused job and nothing for a finished one", () =>
+    run(
+      Effect.gen(function* () {
+        const paused = yield* scene({ ...downloading, state: "paused" });
+        paused.expect(button("Resume")).toExist().expect(button("Pause")).toBeAbsent();
+
+        const failed = yield* scene({
+          ...downloading,
+          state: "failed",
+          error: "404 from the site",
+        });
+        failed
+          .expect(role("alert"))
+          .toHaveText("404 from the site")
+          .expect(button("Cancel"))
+          .toBeAbsent();
+      }),
+    ));
+
+  test("sends a change once and shows why it was refused", () =>
+    run(
+      Effect.gen(function* () {
+        const s = yield* scene(downloading);
+        s.click(button("Pause"))
+          .expectExact(ControlJob)
+          .expect(button("Cancel"))
+          .toBeDisabled()
+          .resolve(ControlJob, ProgressMessage.FailedControlJob({ reason: "Not possible" }))
+          .expect(role("alert"))
+          .toHaveText("Not possible");
+      }),
+    ));
+});

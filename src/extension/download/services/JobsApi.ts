@@ -1,0 +1,120 @@
+import { Context, Effect, Layer, Option, Predicate, Stream } from "effect";
+
+import type { ApiClient } from "../../../client/ApiClient.ts";
+import { ApiError } from "../../../domain/ApiError.ts";
+import type { CreateJob, Job } from "../../../domain/Job.ts";
+import { SettingsStore } from "../../shared/Browser.ts";
+import { HoardClient, request } from "../../shared/HoardClient.ts";
+
+/** How long the live stream may take to send the job before it counts as broken. */
+export const FIRST_EVENT_TIMEOUT = "5 seconds";
+
+/** A change of state the user can ask for. */
+export type JobAction = "pause" | "resume" | "cancel";
+
+/** The server's job routes, using the saved address and key. */
+export class JobsApi extends Context.Service<
+  JobsApi,
+  {
+    /** Newest first. */
+    readonly list: Effect.Effect<ReadonlyArray<Job>, ApiError>;
+    get(id: string): Effect.Effect<Job, ApiError>;
+    create(input: CreateJob): Effect.Effect<Job, ApiError>;
+    control(id: string, action: JobAction): Effect.Effect<Job, ApiError>;
+    /** The job now, then every change, as server-sent events. */
+    events(id: string): Stream.Stream<Job, ApiError>;
+  }
+>()("extension/JobsApi") {
+  /** Implementation over Eden. Settings are read for every call. */
+  static readonly layer = Layer.effect(
+    JobsApi,
+    Effect.gen(function* () {
+      const settings = yield* SettingsStore;
+      const clients = yield* HoardClient;
+
+      const connect: Effect.Effect<ApiClient["Service"], ApiError> = settings.load.pipe(
+        Effect.mapError(({ reason }) => new ApiError({ status: 0, reason })),
+        Effect.flatMap(
+          Option.match({
+            onNone: () =>
+              Effect.fail(
+                new ApiError({
+                  status: 401,
+                  reason: "Set the server address and API key in the settings first",
+                }),
+              ),
+            onSome: (saved) => Effect.succeed(clients.connect(saved)),
+          }),
+        ),
+      );
+
+      const events = (id: string) =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const client = yield* connect;
+            // Aborting the request is the only way to stop a read in flight.
+            const controller = yield* Effect.acquireRelease(
+              Effect.sync(() => new AbortController()),
+              (controller) => Effect.sync(() => controller.abort()),
+            );
+            const open = Effect.gen(function* () {
+              const data = yield* request(() =>
+                client.api.jobs({ id }).events.get({ fetch: { signal: controller.signal } }),
+              );
+              // A stream that ends before its first event arrives as an empty body.
+              if (!Predicate.hasProperty(data, Symbol.asyncIterator)) {
+                return yield* new ApiError({ status: 0, reason: "The live connection closed" });
+              }
+              const iterator = data[Symbol.asyncIterator]();
+              const read = Effect.tryPromise({
+                try: (signal) => {
+                  signal.addEventListener("abort", () => controller.abort(), { once: true });
+                  return iterator.next();
+                },
+                catch: () => new ApiError({ status: 0, reason: "The live connection broke" }),
+              });
+              return { read, first: yield* read };
+            });
+            const { read, first } = yield* open.pipe(
+              Effect.timeoutOrElse({
+                duration: FIRST_EVENT_TIMEOUT,
+                orElse: () =>
+                  Effect.fail(
+                    new ApiError({
+                      status: 0,
+                      reason: "No live events arrived; a proxy may be buffering them",
+                    }),
+                  ),
+              }),
+            );
+            return Stream.succeed(first).pipe(
+              Stream.concat(Stream.fromEffectRepeat(read)),
+              Stream.takeWhile((result) => result.done !== true),
+              Stream.map((result) => result.value.data),
+            );
+          }),
+        );
+
+      return {
+        list: Effect.flatMap(connect, (client) => request(() => client.api.jobs.get())),
+        get: (id) =>
+          Effect.flatMap(connect, (client) => request(() => client.api.jobs({ id }).get())),
+        create: (input) =>
+          Effect.flatMap(connect, (client) =>
+            request(() =>
+              client.api.jobs.post({
+                ...input,
+                tags: [...input.tags],
+                cookies: [...input.cookies],
+              }),
+            ),
+          ),
+        control: (id, action) =>
+          Effect.flatMap(connect, (client) =>
+            request(() => client.api.jobs({ id })[action].post()),
+          ),
+        events,
+      };
+    }),
+  );
+}

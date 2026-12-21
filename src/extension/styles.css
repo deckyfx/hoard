@@ -1,0 +1,15 @@
+/* Scan only the extension, so its stylesheet holds only what it uses. */
+@import "tailwindcss" source(none);
+@source "./";
+
+:root {
+  color-scheme: light dark;
+}
+
+/*
+ * Chrome shrinks text in extension pages to 75%. Its rule is not in a cascade
+ * layer, so a Tailwind utility can't beat it.
+ */
+body {
+  font-size: 100%;
+}

@@ -24,14 +24,18 @@ reviews:
     again; deleted, encrypted cookies can stay in the SQLite write-ahead log while another
     process reads it. Other ways to lose a downloaded file or expose cookies still count.
 
-    Already checked, so do not ask again: the download folder is made absolute before it is
-    used; aria2 runs with --proxy-method=tunnel behind a proxy that connects only to the
-    address its host guard checked, so redirects and DNS changes cannot reach internal hosts;
-    bracketed IPv6 hosts such as [::1] and [::ffff:127.0.0.1] are refused. Also accepted: the
-    IPv4 documentation ranges are not blocked, as they are not routable; if saving the stopped
-    state of a pause or cancel fails, the caller gets an error and repeating the request
-    repairs the job; a transfer has no size limit and can fill a disk that the database
-    shares, which the operator manages.
+    Already checked, so do not ask again: the download folder is made absolute; aria2 runs with
+    --proxy-method=tunnel behind a proxy that connects only to the address its host guard
+    checked, so redirects and DNS changes cannot reach internal hosts; bracketed IPv6 hosts such
+    as [::1] are refused. Also accepted: the IPv4 documentation ranges are not blocked; if
+    saving the stopped state of a pause or cancel fails, the caller gets an error and repeating
+    the request repairs the job; a transfer has no size limit and can fill a disk that the
+    database shares, which the operator manages. In the extension, also accepted: a lost reply
+    to a confirmed download lets the user confirm again and add a second job; the confirmation
+    window can show an out-of-date settings warning until reopened; cookies held for the
+    download's own host are sent whatever their SameSite value, as the owner chose to send
+    cookies and confirmed this download; the clicked frame can move to another site in the
+    milliseconds before its cookie partition is read, as the click data has no document id.
   path_instructions:
     - path: "**/*"
       instructions: >-
@@ -67,4 +71,13 @@ reviews:
         accepted: the IPv4 documentation ranges are not blocked, as they are not routable; if
         saving the stopped state of a pause or cancel fails, the caller gets an error and
         repeating the request repairs the job; a transfer has no size limit and can fill a
-        disk that the database shares, which the operator manages.
+        disk that the database shares, which the operator manages. In the extension, also
+        accepted: if the reply to a confirmed download is lost, the user sees an error and
+        may confirm again, which adds a second job (the server has no way to tell the two
+        apart yet); the confirmation window can show a settings warning that is out of date
+        until it is reopened, while sending always reads the current settings; cookies that
+        the owner's browser holds for the download's own host are sent whatever their SameSite
+        value, because the owner chose to send cookies and confirmed this download, and they go
+        only to the owner's Hoard server and that host; the clicked frame can move to another
+        site within a few milliseconds of the click, before its cookie partition is read,
+        because Chrome's context menu data has no document id to bind the lookup to.
