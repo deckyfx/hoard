@@ -16,7 +16,9 @@ reviews:
     learns. A way for a key without jobs:read to list or discover jobs still counts.
 
     The owner accepts these limits, so do not report them: a finished file is downloaded again
-    if Hoard cannot write its note under .hoard/finished and restarts before the job resumes; on
+    if Hoard cannot write its note under .hoard/finished and restarts before the job resumes;
+    Hoard being killed, or the power failing, in the few milliseconds between aria2 finishing
+    a file and Hoard noting it, which downloads that file again; on
     a filesystem without hard links, a crash while saving can leave an empty file and save the
     real one under a numbered name; a cancel cut short shows as a paused job until cancelled
     again; deleted, encrypted cookies can stay in the SQLite write-ahead log while another
@@ -50,7 +52,9 @@ reviews:
 
         The owner accepts these limits, so do not report them: a finished file is downloaded
         again if Hoard cannot write its note under .hoard/finished and restarts before the job
-        resumes; on a filesystem without hard links, a crash while saving can leave an empty file
+        resumes; Hoard being killed, or the power failing, in the few milliseconds between aria2
+        finishing a file and Hoard noting it, which downloads that file again; on a filesystem
+        without hard links, a crash while saving can leave an empty file
         and save the real one under a numbered name; a cancel cut short shows as a paused job
         until cancelled again; deleted, encrypted cookies can stay in the SQLite write-ahead log
         while another process reads it. Still report other ways to lose a downloaded file or
