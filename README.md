@@ -16,6 +16,3 @@ bun fmt
 bun test
 bun run build    # ./dist/hoard
 ```
-
-The server does not start yet: storage and the job core are stubs until pull
-requests 2 and 3.

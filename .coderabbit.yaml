@@ -5,9 +5,66 @@ reviews:
     Hoard serves plain HTTP, has no TLS of its own, and does not require or check for an HTTPS
     proxy. Do not count the plain HTTP listener, a non-loopback bind without TLS, or unenforced
     protected ingress as a security risk.
+
+    It is meant for its owner and people the owner trusts, not for public use. There may be
+    several users, but they are not adversaries. Do not count tenant isolation, per-user quotas
+    or ownership, or operators racing each other as risks. Authentication or scope bypass,
+    leaked keys or cookies, and requests to internal hosts still count.
+
+    A jobs:add key getting the full job back from create, pause, resume and cancel is intended
+    and is not a risk: a job id is a random UUID that only its creator or a jobs:read key
+    learns. A way for a key without jobs:read to list or discover jobs still counts.
+
+    The owner accepts these limits, so do not report them: a finished file is downloaded again
+    if Hoard cannot write its note under .hoard/finished and restarts before the job resumes;
+    Hoard being killed, or the power failing, in the few milliseconds between aria2 finishing
+    a file and Hoard noting it, which downloads that file again; on
+    a filesystem without hard links, a crash while saving can leave an empty file and save the
+    real one under a numbered name; a cancel cut short shows as a paused job until cancelled
+    again; deleted, encrypted cookies can stay in the SQLite write-ahead log while another
+    process reads it. Other ways to lose a downloaded file or expose cookies still count.
+
+    Already checked, so do not ask again: the download folder is made absolute before it is
+    used; aria2 runs with --proxy-method=tunnel behind a proxy that connects only to the
+    address its host guard checked, so redirects and DNS changes cannot reach internal hosts;
+    bracketed IPv6 hosts such as [::1] and [::ffff:127.0.0.1] are refused. Also accepted: the
+    IPv4 documentation ranges are not blocked, as they are not routable; if saving the stopped
+    state of a pause or cancel fails, the caller gets an error and repeating the request
+    repairs the job; a transfer has no size limit and can fill a disk that the database
+    shares, which the operator manages.
   path_instructions:
     - path: "**/*"
       instructions: >-
         HTTP or HTTPS is the operator's choice, by design. Do not ask Hoard to provide, require or
         verify TLS. Still report code that exposes API keys or cookies in other ways, such as
         logging them or sending them to a host the user did not choose.
+
+        Hoard is meant for its owner and people the owner trusts, not for public use. There may
+        be several users, but they are not adversaries. Do not report problems that only matter
+        between untrusted users or competing operators, such as tenant isolation, per-user quotas
+        or ownership, or two operators racing each other on the key commands. API keys separate
+        devices and limit what a leaked key can do, so still report authentication or scope
+        bypass and requests to internal hosts.
+
+        A jobs:add key getting the full job back from create, pause, resume and cancel is
+        intended: a job id is a random UUID that only its creator or a jobs:read key learns.
+        Do not report it. Still report a way for a key without jobs:read to list or discover jobs.
+
+        The owner accepts these limits, so do not report them: a finished file is downloaded
+        again if Hoard cannot write its note under .hoard/finished and restarts before the job
+        resumes; Hoard being killed, or the power failing, in the few milliseconds between aria2
+        finishing a file and Hoard noting it, which downloads that file again; on a filesystem
+        without hard links, a crash while saving can leave an empty file
+        and save the real one under a numbered name; a cancel cut short shows as a paused job
+        until cancelled again; deleted, encrypted cookies can stay in the SQLite write-ahead log
+        while another process reads it. Still report other ways to lose a downloaded file or
+        expose cookies.
+
+        Already checked, so do not ask again: the download folder is made absolute before it
+        is used; aria2 runs with --proxy-method=tunnel behind a proxy that connects only to
+        the address its host guard checked, so redirects and DNS changes cannot reach internal
+        hosts; bracketed IPv6 hosts such as [::1] and [::ffff:127.0.0.1] are refused. Also
+        accepted: the IPv4 documentation ranges are not blocked, as they are not routable; if
+        saving the stopped state of a pause or cancel fails, the caller gets an error and
+        repeating the request repairs the job; a transfer has no size limit and can fill a
+        disk that the database shares, which the operator manages.

@@ -102,14 +102,18 @@ const formatKeys = (keys: ReadonlyArray<ApiKeyInfo>): string => {
  * it can be captured by a script. A failure sets `process.exitCode` to 1.
  *
  * @param args - Arguments after `key`.
+ * @param databasePath - Printed to stderr: a command run from another folder
+ * can reach another database than the server's.
  */
 export const runKeyCommand = Effect.fnUntraced(function* (
   args: ReadonlyArray<string>,
+  databasePath: string,
 ): Effect.fn.Return<void, never, ApiKeys> {
   const command = parseKeyCommand(args);
   if (command.kind === "invalid") return yield* fail(`${command.reason}\n\n${USAGE}`);
 
   const keys = yield* ApiKeys;
+  yield* Console.error(`Database: ${databasePath}`);
 
   switch (command.kind) {
     case "create":

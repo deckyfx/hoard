@@ -27,15 +27,20 @@ afterEach(() => {
   rmSync(directory, { recursive: true, force: true });
 });
 
+/** This test's database file. */
+const databasePath = () => join(directory, "hoard.db");
+
 /** Storage on this test's database. */
-const storage = () => storageLayer(join(directory, "hoard.db"));
+const storage = () => storageLayer(databasePath());
 
 /** Runs one command and returns what it printed. */
 const key = async (...args: ReadonlyArray<string>) => {
   stdout.mockClear();
   stderr.mockClear();
   process.exitCode = 0;
-  await Effect.runPromise(runKeyCommand(args).pipe(Effect.provide(storage(), { local: true })));
+  await Effect.runPromise(
+    runKeyCommand(args, databasePath()).pipe(Effect.provide(storage(), { local: true })),
+  );
   return {
     out: stdout.mock.calls.join("\n"),
     err: stderr.mock.calls.join("\n"),
@@ -60,6 +65,14 @@ describe("hoard key", () => {
     const listed = await key("list");
     expect(listed.out).toContain("chrome");
     expect(listed.out).not.toContain("hk_");
+  });
+
+  test("every command names the database it used, off stdout", async () => {
+    for (const args of [["create", "chrome", "--scope", "admin"], ["list"], ["revoke", "chrome"]]) {
+      const result = await key(...args);
+      expect(result.err).toContain(`Database: ${databasePath()}`);
+      expect(result.out).not.toContain(databasePath());
+    }
   });
 
   test("revoke ends a key and reports a missing one", async () => {

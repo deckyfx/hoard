@@ -1,0 +1,47 @@
+/** Longest name kept, in UTF-8 bytes. Leaves room for ` (9999)` and `.aria2`. */
+const MAX_BYTES = 200;
+
+/** Path separators, control characters and marks that reorder displayed text. */
+const FORBIDDEN = /[/\\\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+
+const encoder = new TextEncoder();
+
+/** Splits `name.ext`; an extension is at most 16 characters. */
+const splitExtension = (name: string): readonly [stem: string, extension: string] => {
+  const extension = /(?<=.)\.[^.]{1,16}$/.exec(name)?.[0] ?? "";
+  return [name.slice(0, name.length - extension.length), extension];
+};
+
+/** Cuts the stem, on a character boundary, until the name fits. */
+const truncate = (name: string): string => {
+  if (encoder.encode(name).length <= MAX_BYTES) return name;
+  const [stem, extension] = splitExtension(name);
+  let room = MAX_BYTES - encoder.encode(extension).length;
+  let kept = "";
+  for (const character of stem) {
+    room -= encoder.encode(character).length;
+    if (room < 0) break;
+    kept += character;
+  }
+  return kept + extension;
+};
+
+/**
+ * Turns any string into a plain, visible file name that stays in its folder,
+ * or `null` when nothing is left of it.
+ */
+export const sanitizeFileName = (raw: string): string | null => {
+  const clean = raw
+    .toWellFormed()
+    .replace(FORBIDDEN, "_")
+    // No leading dot: no `..`, no hidden files, nothing named like our own folder.
+    .replace(/^[.\s]+/, "");
+  const name = truncate(clean).replace(/[.\s]+$/, "");
+  return name === "" ? null : name;
+};
+
+/** `name (n).ext`, for a name that is already taken. */
+export const numberedFileName = (name: string, n: number): string => {
+  const [stem, extension] = splitExtension(name);
+  return `${stem} (${n})${extension}`;
+};
