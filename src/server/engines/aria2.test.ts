@@ -191,6 +191,29 @@ describe("aria2 downloads", () => {
     warn.mockRestore();
   });
 
+  test("a pause while aria2 is exiting keeps the finished file", async () => {
+    // An aria2 that ignores the stop signal, finishes, and exits cleanly.
+    const fake = join(root, "fake-aria2c");
+    writeFileSync(
+      fake,
+      '#!/bin/sh\n[ "$1" = "--version" ] && exit 0\ntrap \'\' TERM\nprintf data > done.bin\nsleep 1\nexit 0\n',
+    );
+    chmodSync(fake, 0o755);
+    const { downloadDir, start, staging, file } = setup({ aria2cPath: fake });
+    const jobs = start();
+    const created = await jobs.run((service) =>
+      service.create(request(url("/file/a.bin?size=1000"))),
+    );
+    while (!existsSync(join(staging(created.id), "done.bin"))) await Bun.sleep(10);
+
+    await jobs.run((service) => service.pause(created.id));
+    expect(existsSync(join(downloadDir, ".hoard", "finished", created.id))).toBe(true);
+
+    await jobs.run((service) => service.resume(created.id));
+    await jobs.until(created.id, (next) => next.state === "done");
+    expect(file("done.bin")).toEqual(new TextEncoder().encode("data"));
+  });
+
   test("accepts a relative path to aria2c", async () => {
     const { start } = setup({ aria2cPath: relative(process.cwd(), ARIA2C) });
     expect((await download(start(), url("/file/a.bin"))).state).toBe("done");

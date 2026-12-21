@@ -117,8 +117,11 @@ interface Outcome {
 /** A running aria2 process. */
 interface Transfer {
   readonly done: Promise<Outcome>;
-  /** Lets aria2 save its state and waits until it has exited. */
-  stop(): Promise<void>;
+  /**
+   * Lets aria2 save its state and waits until it has exited. Reports how it
+   * ended, `null` if that could not be read.
+   */
+  stop(): Promise<Outcome | null>;
 }
 
 /**
@@ -245,8 +248,9 @@ const launch = (
         clearTimeout(forced);
       }
       // The output is only reporting; a failure here must not fail the stop.
-      await done.catch(() => {});
+      const ended = await done.catch(() => null);
       session.close();
+      return ended;
     },
   };
 };
@@ -261,16 +265,6 @@ const checkProgram = async (path: string): Promise<void> => {
 };
 
 const make = (options: Aria2Options, proxy: GuardProxy): DownloadEngine["Service"] => {
-  /** Runs one aria2 process to its end; interrupting stops it. */
-  const attempt = (request: EngineRequest, onProgress: (progress: EngineProgress) => void) =>
-    Effect.acquireRelease(
-      Effect.try({
-        try: () => launch(options, proxy, request, onProgress),
-        catch: () => new EngineError({ reason: "Could not start the download" }),
-      }),
-      (started) => Effect.promise(() => started.stop()),
-    ).pipe(Effect.flatMap((running) => Effect.promise(() => running.done)));
-
   /** Finished transfers whose note could not be written; forgotten on restart. */
   const unnoted = new Set<string>();
 
@@ -282,6 +276,31 @@ const make = (options: Aria2Options, proxy: GuardProxy): DownloadEngine["Service
       unnoted.add(request.jobId);
       console.warn(`Could not note that job ${request.jobId} has downloaded`);
     }
+  };
+
+  /**
+   * Runs one aria2 process to its end; interrupting stops it. Once aria2 has
+   * exited cleanly the transfer is noted as complete, even if a pause arrived
+   * while its exit was awaited: aria2 has removed its control file by then, so
+   * without the note a resume would delete the only copy.
+   */
+  const attempt = (request: EngineRequest, onProgress: (progress: EngineProgress) => void) => {
+    let noted = false;
+    const note = (ended: { readonly failure: string | null } | null) => {
+      if (ended?.failure !== null || noted) return;
+      noted = true;
+      noteComplete(request);
+    };
+    return Effect.acquireRelease(
+      Effect.try({
+        try: () => launch(options, proxy, request, onProgress),
+        catch: () => new EngineError({ reason: "Could not start the download" }),
+      }),
+      (started) => Effect.promise(async () => note(await started.stop())),
+    ).pipe(
+      Effect.flatMap((running) => Effect.promise(() => running.done)),
+      Effect.tap((ended) => Effect.sync(() => note(ended))),
+    );
   };
 
   const discard = (request: EngineRequest) =>
@@ -296,13 +315,7 @@ const make = (options: Aria2Options, proxy: GuardProxy): DownloadEngine["Service
         Effect.gen(function* () {
           // A pause cannot fall between the last byte and the note about it.
           const run = Effect.uninterruptibleMask((restore) =>
-            restore(attempt(request, (progress) => Queue.offerUnsafe(queue, progress))).pipe(
-              Effect.tap((ended) =>
-                Effect.sync(() => {
-                  if (ended.failure === null) noteComplete(request);
-                }),
-              ),
-            ),
+            restore(attempt(request, (progress) => Queue.offerUnsafe(queue, progress))),
           );
           let outcome = yield* run;
           if (outcome.cannotResume) {
