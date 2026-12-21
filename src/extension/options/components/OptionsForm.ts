@@ -3,7 +3,7 @@ import { Command, UiSchema, Validation, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { FormFocusInvalid } from "effect/ui/kit";
 
-import type { Scope } from "../../../domain/ApiKey.ts";
+import type { Caller } from "../../../domain/Auth.ts";
 import { HostAccess, SettingsStore } from "../../shared/Browser.ts";
 import { HoardClient, request } from "../../shared/HoardClient.ts";
 import {
@@ -126,16 +126,9 @@ export class SaveSettings extends Command.Service<SaveSettings>()("extension/Sav
   );
 }
 
-/** What a successful connection test says, including what the key can't do. */
-export const describeKey = (name: string, scopes: ReadonlyArray<Scope>): string => {
-  const missing = (["jobs:add", "jobs:read"] as const).filter(
-    (scope) => !scopes.includes("admin") && !scopes.includes(scope),
-  );
-  const connected = `Connected as key "${name}" (${scopes.join(", ")}).`;
-  return missing.length === 0
-    ? connected
-    : `${connected} It lacks ${missing.join(" and ")}, which the extension needs.`;
-};
+/** What a successful connection test says. Every key may use the jobs API. */
+export const describeKey = (me: Caller): string =>
+  me.kind === "key" ? `Connected as key "${me.name}".` : `Connected as admin "${me.username}".`;
 
 /** Calls `GET /api/me` with the values in the form, saved or not. */
 export class TestConnection extends Command.Service<TestConnection>()("extension/TestConnection", {
@@ -158,7 +151,7 @@ export class TestConnection extends Command.Service<TestConnection>()("extension
           }
           const client = clients.connect({ server: address, apiKey });
           const me = yield* request(() => client.api.me.get());
-          return OptionsMessage.SucceededAction({ text: describeKey(me.name, me.scopes) });
+          return OptionsMessage.SucceededAction({ text: describeKey(me) });
         }).pipe(
           Effect.catch((error) =>
             Effect.succeed(OptionsMessage.FailedAction({ reason: error.reason })),
@@ -167,6 +160,28 @@ export class TestConnection extends Command.Service<TestConnection>()("extension
     }),
   );
 }
+
+/**
+ * Where keys are made: the dashboard's API keys page on the server in the
+ * form, opened in a new tab; plain words until the address is usable.
+ */
+const keysHint = <M>(h: Html.H<M>, server: string) =>
+  h.p.class(HINT).children(
+    "No key yet? Make one in the Hoard dashboard, under ",
+    isDownloadable(server.trim())
+      ? h.a
+          .class(
+            "font-medium text-emerald-700 underline hover:text-emerald-800 dark:text-emerald-400 dark:hover:text-emerald-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600",
+          )
+          .attrs({
+            href: `${normalizeServer(server)}/keys`,
+            target: "_blank",
+            rel: "noopener noreferrer",
+          })
+          .children("API keys", h.span.class("sr-only").children(" (opens in a new tab)"))
+      : "API keys",
+    ".",
+  );
 
 /** Root of the form, to focus its first invalid field. */
 const SettingsForm = Html.ref("SettingsForm", "form");
@@ -337,6 +352,7 @@ export const OptionsFormNoDeps = Html.component({
                 .children(model.showKey ? "Hide" : "Show"),
             ),
             error("apiKey"),
+            keysHint(h, fields.server.value),
           ),
         ),
         group(

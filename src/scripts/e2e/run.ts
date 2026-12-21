@@ -5,8 +5,9 @@
  * login-protected fixture site to the compiled `dist/hoard`, which hands it to
  * aria2. The run covers cookie and referer hand-over, pause, resume, a restart
  * mid-download, a byte-for-byte match, cancel, a refused 30 MB body without a
- * key, key revocation closing a live stream, and that no cookie or key reaches
- * the server log or the database.
+ * key, key revocation closing a live stream while the key's download still
+ * completes intact, and that no cookie or key reaches the server log or the
+ * database.
  *
  * Run it with `bun run e2e`; add `--build` to build `dist/hoard` and
  * `dist/extension` first. Without it a missing build ends the run at once.
@@ -185,7 +186,7 @@ const scenario = async (workdir: string, tools: Tools) => {
 
   let context: BrowserContext | undefined;
   try {
-    const key = hoard.key("create", "e2e", "--scope", "jobs:add", "--scope", "jobs:read");
+    const key = hoard.key("create", "e2e");
     if (!key.startsWith("hk_")) fail("the key command printed no key");
     step("compiled executable made a key and the database from embedded migrations");
 
@@ -330,7 +331,7 @@ const scenario = async (workdir: string, tools: Tools) => {
     if (small.status !== 401) fail(`a small POST without a key answered ${small.status}`);
     step("requests without a key are turned away before their body is read");
 
-    const temp = hoard.key("create", "temp", "--scope", "jobs:add", "--scope", "jobs:read");
+    const temp = hoard.key("create", "temp");
     const authorization = `Bearer ${temp}`;
     // A job the site lets through, then paused: a failed or finished job would
     // end its stream by itself and prove nothing about the revocation.
@@ -392,6 +393,40 @@ const scenario = async (workdir: string, tools: Tools) => {
     ]);
     if (!ended) fail("the stream stayed open after the key was revoked");
     step("revoking a key from the command line closes its open stream");
+
+    // The job outlives its key: another key resumes it and watches it finish.
+    const revived = await fetch(`${address}/api/jobs/${added.id}/resume`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}` },
+    });
+    if (!revived.ok) fail(`resuming the revoked key's job answered ${revived.status}`);
+    step("another key resumes the revoked key's paused job");
+    type Finished = { state: string; fileName: string | null; createdBy: string | null };
+    let finished: Finished | undefined;
+    for (let waited = 0; waited < 120_000; waited += 500) {
+      const response = await fetch(`${address}/api/jobs/${added.id}`, {
+        headers: { authorization: `Bearer ${key}` },
+      });
+      finished = await response.json();
+      // Any unfinished state (queued, resolving, downloading, post-processing) keeps waiting.
+      if (
+        finished?.state === "done" ||
+        finished?.state === "failed" ||
+        finished?.state === "cancelled"
+      )
+        break;
+      await Bun.sleep(500);
+    }
+    note(
+      `revoked key's job: ${finished?.state} as ${finished?.fileName} by ${finished?.createdBy}`,
+    );
+    if (finished?.state !== "done" || !finished.fileName) {
+      fail(`the revoked key's job ended as ${finished?.state}`);
+    }
+    if (finished?.createdBy !== "temp") fail("the job does not name the key that added it");
+    const again = await Bun.file(join(downloads, finished?.fileName ?? "")).bytes();
+    if (Bun.hash(again) !== Bun.hash(data)) fail(`the file differs (${again.length} bytes)`);
+    step("the revoked key's download still completes and matches byte for byte");
 
     for (const secretText of [site.cookieValue, key, temp, secret]) {
       if (hoard.output.includes(secretText)) fail("a cookie or key is in the server log");

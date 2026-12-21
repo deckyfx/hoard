@@ -82,6 +82,8 @@ const toJob = (record: JobRecord | ListedJob): Job => ({
   speedBps: record.speedBps,
   error: record.error,
   createdAt: record.createdAt,
+  createdBy: record.createdBy,
+  createdByKeyId: record.createdByKeyId,
 });
 
 /** States in which a job was running when the server stopped. */
@@ -419,7 +421,9 @@ export const jobCoreLayer = (
       yield* schedule;
 
       return {
-        create: (input) =>
+        // The creator is a label. Nothing here looks it up, checks it or acts
+        // when it is revoked or signs out: a job outlives its creator.
+        create: (input, { createdBy, createdByKeyId }) =>
           Effect.gen(function* () {
             const url = yield* validate(input);
             const verdict = yield* Effect.promise(() => guard.check(url.hostname));
@@ -441,6 +445,8 @@ export const jobCoreLayer = (
               referer: originOnly(input.referer),
               userAgent: input.userAgent ?? null,
               cookies: input.cookies.length > 0 ? yield* cipher.seal(id, input.cookies) : null,
+              createdBy,
+              createdByKeyId,
             };
             yield* change(
               Effect.gen(function* () {

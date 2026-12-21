@@ -3,16 +3,17 @@ import { Effect, Layer, ManagedRuntime } from "effect";
 import { LIMITS } from "../domain/Job.ts";
 import { envConfig } from "../env-config.ts";
 import { createApp } from "./app.ts";
-import { runKeyCommand } from "./cli/index.ts";
+import { runCommand } from "./cli/index.ts";
+import { readPassword } from "./cli/password.ts";
 import { storageLayer } from "./db/index.ts";
 import { jobsLayer } from "./jobs/index.ts";
 
-/** `hoard` serves; `hoard key …` manages API keys and exits. */
+/** `hoard` serves; `hoard key …` and `hoard admin …` manage access and exit. */
 const main = async (args: ReadonlyArray<string>): Promise<void> => {
   const storage = storageLayer(envConfig.DATABASE_PATH);
 
-  if (args[0] === "key") {
-    const command = runKeyCommand(args.slice(1), envConfig.DATABASE_PATH);
+  if (args.length > 0) {
+    const command = runCommand(args, envConfig.DATABASE_PATH, readPassword);
     await Effect.runPromise(command.pipe(Effect.provide(storage)));
     return;
   }

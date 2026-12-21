@@ -17,6 +17,40 @@ bun test
 bun run build    # ./dist/hoard
 ```
 
+## Admin and API keys
+
+The dashboard signs in with a username and password; the extension and scripts
+use API keys. After the first start, make an admin from the command line, then
+sign in and make keys on the dashboard:
+
+```sh
+bun src/server/index.ts admin set owner   # asks for the password twice, without echo
+```
+
+The password is read from the terminal, or from stdin when that is not a
+terminal; never pass it as an argument. Running `admin set` again resets the
+password and signs that admin out everywhere, which is also the way back in
+after a forgotten password. `admin list` and `admin remove <username>` manage
+admins; the last one cannot be removed.
+
+Keys can also be made without the dashboard, for scripts:
+`key create <name>` prints the secret once, `key list` and `key revoke <name>`.
+Every key may use the jobs API; only a signed-in admin manages keys. Revoking a
+key, signing out or resetting a password never touches a job: its downloads
+carry on, and only its open progress streams close.
+
+Behind a proxy, forward the browser's own host with its port (nginx
+`$http_host`, not `$host`); see `deploy/README.md`.
+
+### Upgrading from a version with key scopes
+
+Scopes are gone: every key may now use the whole jobs API, and only the admin
+manages keys. Back up `data/` first (with the server stopped). Keys that were
+read-only can now add and control jobs, so revoke the ones you do not trust.
+Keys that had `admin` lose key management: run `admin set <username>` and use
+the dashboard instead. All other keys keep working, and the database migrates
+itself on the first start.
+
 ## End-to-end test
 
 `bun run e2e` drives the real thing: a headless Chromium loads the built
@@ -24,7 +58,8 @@ extension, which sends a download from a login-protected fixture site to the
 compiled `dist/hoard`, which runs aria2. It checks cookie and referer
 hand-over, pause, resume, a restart mid-download, a byte-for-byte match,
 cancel, a refused 30 MB body without a key, key revocation closing a live
-stream, and that no cookie or key leaks into the server log.
+stream while that key's download still completes intact, and that no cookie or
+key leaks into the server log.
 
 ```sh
 bun run e2e --build   # builds dist/hoard and dist/extension first

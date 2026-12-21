@@ -4,7 +4,6 @@ import { Effect, Fiber, Layer, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
 
 import type { App } from "../../../server/app.ts";
-import { TEST_READ_KEY } from "../../../server/testing.ts";
 import { clientConfig, HoardClient } from "../../shared/HoardClient.ts";
 import type { Settings } from "../../shared/Settings.ts";
 import { SAVED, testBrowser, type Setup } from "../../testing.ts";
@@ -42,12 +41,6 @@ describe("JobsApi", () => {
   test("passes on the server's explanation", async () => {
     const missing = await run(Effect.flip(JobsApi.use((api) => api.get("nope"))));
     expect(missing).toMatchObject({ status: 404, reason: "No such job" });
-
-    const reader: Settings = { ...SAVED, apiKey: Redacted.make(TEST_READ_KEY) };
-    const forbidden = await run(Effect.flip(JobsApi.use((api) => api.create(input))), {
-      settings: reader,
-    });
-    expect(forbidden).toMatchObject({ status: 403, reason: "This key lacks the jobs:add scope" });
 
     const wrong: Settings = { ...SAVED, apiKey: Redacted.make("hk_nope") };
     const refused = await run(Effect.flip(JobsApi.use((api) => Stream.runDrain(api.events("x")))), {

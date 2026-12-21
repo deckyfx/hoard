@@ -8,12 +8,12 @@ reviews:
 
     It is meant for its owner and people the owner trusts, not for public use. There may be
     several users, but they are not adversaries. Do not count tenant isolation, per-user quotas
-    or ownership, or operators racing each other as risks. Authentication or scope bypass,
-    leaked keys or cookies, and requests to internal hosts still count.
+    or ownership, or operators racing each other as risks. Authentication bypass, leaked
+    keys, passwords or cookies, and requests to internal hosts still count.
 
-    A jobs:add key getting the full job back from create, pause, resume and cancel is intended
-    and is not a risk: a job id is a random UUID that only its creator or a jobs:read key
-    learns. A way for a key without jobs:read to list or discover jobs still counts.
+    Callers: an admin (password, session cookie) does everything; an API key may use only the
+    jobs API and GET /api/me. Every caller sees and controls every job by design. A job never
+    depends on the caller that made it; the path instructions list what is accepted.
 
     The owner accepts these limits, so do not report them: a finished file is downloaded again
     if Hoard cannot write its note under .hoard/finished and restarts before the job resumes;
@@ -49,13 +49,10 @@ reviews:
         Hoard is meant for its owner and people the owner trusts, not for public use. There may
         be several users, but they are not adversaries. Do not report problems that only matter
         between untrusted users or competing operators, such as tenant isolation, per-user quotas
-        or ownership, or two operators racing each other on the key commands. API keys separate
-        devices and limit what a leaked key can do, so still report authentication or scope
-        bypass and requests to internal hosts.
-
-        A jobs:add key getting the full job back from create, pause, resume and cancel is
-        intended: a job id is a random UUID that only its creator or a jobs:read key learns.
-        Do not report it. Still report a way for a key without jobs:read to list or discover jobs.
+        or ownership, or two operators racing each other on the key or admin commands. API keys
+        separate devices, and a key cannot manage keys, so a leaked key cannot make itself a
+        replacement. Still report authentication bypass, a key reaching key management or
+        sign-out, and requests to internal hosts.
 
         The owner accepts these limits, so do not report them: a finished file is downloaded
         again if Hoard cannot write its note under .hoard/finished and restarts before the job
@@ -87,6 +84,71 @@ reviews:
         change saved during a confirm, or while a job window is open, can send that confirm's
         cookies, or the window's Pause and Cancel, to the new server; editing the address keeps
         the old key, and Test connection sends it there, with Chrome's prompt naming the host.
+    - path: "src/server/**"
+      instructions: >-
+        Two kinds of caller. An admin signs in with username and password and gets the
+        hoard_session cookie (HttpOnly, SameSite=Strict, Path=/api; Secure only when the request
+        came over HTTPS, directly or by X-Forwarded-Proto). An API key (Authorization: Bearer
+        hk_...) may use the jobs API and GET /api/me, not key management; admin-only routes
+        answer 401 to a key, and a request carrying a key is judged by the key alone. Only the
+        Bearer scheme, in any letter case, names a key: another scheme, such as Basic from a
+        proxy's own basic auth, is ignored and the cookie decides, with its Origin check; an
+        empty Authorization header, or Bearer with an empty token, is a failed key and never
+        falls back to the cookie. A cookie-authenticated POST or DELETE must carry an Origin
+        whose host and port equal X-Forwarded-Host, else Host (default ports 80 and 443 match
+        with or without the number, so a proxy must forward the port, as nginx $http_host
+        does); key requests need no Origin. Hoard sends no CORS headers.
+
+        Rules that remove whole classes of findings: a key is either active or revoked, with no
+        "revoking" state, as a revoke is one UPDATE; job and engine code (src/server/jobs,
+        src/server/engines) never import ApiKeys, Admins or sessions, and
+        src/server/outlive.test.ts fails if they do; a job keeps no credential of its caller,
+        its cookies belong to the job, are encrypted with HOARD_SECRET and are deleted when the
+        job finishes; revoking is never conditional on jobs, and any warning about unfinished
+        downloads is advice read when a dialog opens.
+
+        Findings to expect, answered in advance; do not report them:
+        a key revoked while its job is queued, resolving, downloading or post-processing, and the
+        job still runs: intended, with a test row per state;
+        revoked while paused, and someone else can resume it: intended, any key or admin
+        controls any job;
+        revoked while done, failed or cancelled: nothing changes, and a test row asserts it;
+        a revoked key's cookies keep being used by aria2: they are the job's cookies, not the
+        key's, deleted when the job finishes;
+        a create request authenticated just before the revoke lands, so a job exists after the
+        revoke: accepted, a request accepted before the revoke completed, mostly through the
+        command line in another process;
+        pause, resume or cancel in flight during a revoke: accepted the same way;
+        a progress stream open up to about 5 s after a revoke: revokes and logouts from the
+        dashboard close the caller's streams at once through an in-process signal; command line
+        revokes and resets from another process, and expiry, are caught by the 5 s recheck,
+        and a round of that recheck that fails with a storage error (busy, I/O) counts as "could
+        not check, still valid", is logged by error kind only and is retried next round, so
+        a stream is never cut by a busy database, nor left unchecked for good;
+        a revoked key's name reused, so old jobs look like the new key's: jobs store
+        created_by_key_id (a plain integer, no foreign key) next to the name, and the UI shows
+        "laptop (revoked)";
+        removing the last admin locks everyone out: hoard admin remove refuses the last admin;
+        a password reset or admin removal while their streams are open: their sessions are
+        deleted in the same transaction, and the streams close like a revoked key's;
+        a session expiring mid-download: same as a revoke, only watching stops;
+        every key sees created_by of other keys' jobs: intended, trusted users only;
+        last_used_at races: written only after a successful check, at most once a minute, for
+        display only.
+
+        Accepted for now, so do not report them: the login backoff (after 5 failures in a row,
+        2^n seconds up to 15 minutes, per username plus a global counter that can also delay
+        the owner) lives in memory and a restart clears it; there is no per-IP limit, which
+        needs a trusted-proxy setting; X-Forwarded-Proto is trusted only to set the cookie's
+        Secure flag, and X-Forwarded-Host only for the Origin comparison, which a browser on
+        another site cannot set without a CORS preflight that Hoard never answers; password
+        checks run two at a time and more get 429; there is no password change on the
+        dashboard (hoard admin set resets it); sessions are not listed; usernames and key names
+        are compared exactly; an unknown username is checked against a dummy hash so it takes
+        as long as a wrong password. Still report anything that lets a key manage keys or sign
+        out an admin, a signed-in change accepted from another origin, a stored secret, token or
+        password in plain text or in a log, or a job changed by a revoke, logout, expiry, reset
+        or admin removal.
     - path: "src/scripts/e2e/**"
       instructions: >-
         This is an end-to-end test harness, not production code. It intentionally spawns the

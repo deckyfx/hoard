@@ -4,8 +4,8 @@ import { Effect, Layer, Option, Redacted } from "effect";
 
 import type { Cookie } from "../domain/Job.ts";
 import { createApp } from "../server/app.ts";
-import type { ApiRuntime } from "../server/routes/jobs.ts";
-import { TEST_ADMIN_KEY, testRuntime } from "../server/testing.ts";
+import type { ApiRuntime } from "../server/routes/access.ts";
+import { TEST_KEY, testRuntime } from "../server/testing.ts";
 import {
   BrowserError,
   CookieJar,
@@ -21,7 +21,7 @@ import { ALL_SITES } from "./shared/url.ts";
 /** Saved settings that the fake server accepts. */
 export const SAVED: Settings = {
   server: "http://localhost",
-  apiKey: Redacted.make(TEST_ADMIN_KEY),
+  apiKey: Redacted.make(TEST_KEY),
   cookies: true,
 };
 

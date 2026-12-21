@@ -1,12 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, Layer, ManagedRuntime, Stream } from "effect";
 
-import { type ApiKeyInfo, Unauthorized } from "../../domain/ApiKey.ts";
 import { type Job, LIMITS } from "../../domain/Job.ts";
 import { createApp } from "../app.ts";
 import { ApiKeys } from "../ports/ApiKeys.ts";
 import { Jobs } from "../ports/Jobs.ts";
-import { TEST_ADMIN_KEY, testRuntime } from "../testing.ts";
+import { memoryStorage, TEST_KEY, TEST_OTHER_KEY, testRuntime } from "../testing.ts";
 
 const job: Job = {
   id: "j1",
@@ -19,27 +18,16 @@ const job: Job = {
   speedBps: 0,
   error: null,
   createdAt: "2026-01-01T00:00:00.000Z",
+  createdBy: "laptop",
+  createdByKeyId: 1,
 };
 
-const info: ApiKeyInfo = {
-  name: "k",
-  scopes: ["admin"],
-  createdAt: job.createdAt,
-  revokedAt: null,
-};
-
-/** A job that never changes, watched with a revocable key. */
+/** A job that never changes, watched with keys of the real store. */
 const paused = () => {
-  const state = { revoked: false, released: false };
+  const state = { released: false };
   const runtime = ManagedRuntime.make(
     Layer.merge(
-      Layer.succeed(ApiKeys, {
-        authenticate: () =>
-          state.revoked ? Effect.fail(new Unauthorized()) : Effect.succeed(info),
-        create: () => Effect.die("unused"),
-        list: Effect.succeed([]),
-        revoke: () => Effect.succeed(false),
-      }),
+      memoryStorage,
       Layer.succeed(Jobs, {
         create: () => Effect.die("unused"),
         get: () => Effect.succeed(job),
@@ -55,7 +43,9 @@ const paused = () => {
       }),
     ),
   );
-  return { state, app: createApp(runtime, { keyRecheckMillis: 20 }) };
+  /** Revokes `laptop` as the command line does, from outside the routes. */
+  const revoke = () => runtime.runPromise(ApiKeys.use((keys) => keys.revoke("laptop")));
+  return { state, revoke, app: createApp(runtime, { recheckMillis: 20 }) };
 };
 
 /** Reads a response body until the server ends it. */
@@ -82,7 +72,7 @@ describe("request limits", () => {
           method: "POST",
           headers: {
             "content-type": "application/json",
-            authorization: `Bearer ${TEST_ADMIN_KEY}`,
+            authorization: `Bearer ${TEST_KEY}`,
           },
           body: JSON.stringify({
             url: "https://example.com/a",
@@ -107,7 +97,7 @@ describe("request limits", () => {
     const response = await createApp(testRuntime()).handle(
       new Request("http://localhost/api/jobs", {
         method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${TEST_ADMIN_KEY}` },
+        headers: { "content-type": "application/json", authorization: `Bearer ${TEST_KEY}` },
         body: JSON.stringify({ url: "https://example.com/a", tags: ["x".repeat(65)], cookies: [] }),
       }),
     );
@@ -123,7 +113,7 @@ describe("event stream", () => {
     const response = await fetch(
       `http://127.0.0.1:${fixture.app.server?.port}/api/jobs/j1/events`,
       {
-        headers: { authorization: "Bearer hk_any" },
+        headers: { authorization: `Bearer ${TEST_KEY}` },
         ...(signal ? { signal } : {}),
       },
     );
@@ -145,7 +135,7 @@ describe("event stream", () => {
     const { state, app } = paused();
     const response = await app.handle(
       new Request("http://localhost/api/jobs/j1/events", {
-        headers: { authorization: "Bearer hk_any" },
+        headers: { authorization: `Bearer ${TEST_KEY}` },
       }),
     );
     const reader = response.body!.getReader();
@@ -162,11 +152,11 @@ describe("event stream", () => {
     const watch = () =>
       app.handle(
         new Request("http://localhost/api/jobs/j1/events", {
-          headers: { authorization: "Bearer hk_any" },
+          headers: { authorization: `Bearer ${TEST_KEY}` },
         }),
       );
     const readers = [];
-    for (let i = 0; i < LIMITS.streamsPerKey; i += 1) {
+    for (let i = 0; i < LIMITS.streamsPerCaller; i += 1) {
       const reader = (await watch()).body!.getReader();
       await reader.read();
       readers.push(reader);
@@ -181,9 +171,8 @@ describe("event stream", () => {
     await Promise.all(readers.map((reader) => reader.cancel()));
   });
 
-  test("counts a replacement key's streams apart from the old key's", async () => {
+  test("counts each key's streams apart", async () => {
     const { app } = paused();
-    // Both secrets resolve to the same key name, as after a rotation.
     const watch = (secret: string) =>
       app.handle(
         new Request("http://localhost/api/jobs/j1/events", {
@@ -191,12 +180,12 @@ describe("event stream", () => {
         }),
       );
     const readers = [];
-    for (let i = 0; i < LIMITS.streamsPerKey; i += 1) {
-      const reader = (await watch("hk_old")).body!.getReader();
+    for (let i = 0; i < LIMITS.streamsPerCaller; i += 1) {
+      const reader = (await watch(TEST_KEY)).body!.getReader();
       await reader.read();
       readers.push(reader);
     }
-    const replacement = await watch("hk_new");
+    const replacement = await watch(TEST_OTHER_KEY);
     expect(replacement.status).toBe(200);
 
     await replacement.body!.cancel();
@@ -208,18 +197,18 @@ describe("event stream", () => {
     const gone = () =>
       app.handle(
         new Request("http://localhost/api/jobs/j1/events", {
-          headers: { authorization: `Bearer ${TEST_ADMIN_KEY}` },
+          headers: { authorization: `Bearer ${TEST_KEY}` },
           signal: AbortSignal.abort(),
         }),
       );
     // Nobody reads these responses, so only the route can free their slots.
-    for (let i = 0; i < LIMITS.streamsPerKey; i += 1) await gone();
+    for (let i = 0; i < LIMITS.streamsPerCaller; i += 1) await gone();
     expect((await gone()).status).toBe(200);
   });
 
-  test("ends when the key is revoked", async () => {
-    const { state, app, reader } = await open();
-    state.revoked = true;
+  test("ends when the key is revoked from another process", async () => {
+    const { state, app, reader, revoke } = await open();
+    await revoke();
     await drain(reader);
     expect(state.released).toBe(true);
     await app.stop(true);

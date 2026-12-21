@@ -1,12 +1,20 @@
 import { Context, type Effect, type Stream } from "effect";
 
-import type { CreateJob, InvalidJobState, Job, JobNotFound, UrlRefused } from "../../domain/Job.ts";
+import type {
+  CreateJob,
+  InvalidJobState,
+  Job,
+  JobCreator,
+  JobNotFound,
+  UrlRefused,
+} from "../../domain/Job.ts";
 
 /** The job core the HTTP routes call. */
 export class Jobs extends Context.Service<
   Jobs,
   {
-    create(input: CreateJob): Effect.Effect<Job, UrlRefused>;
+    /** `creator` is a label stored with the job; the job never depends on it. */
+    create(input: CreateJob, creator: JobCreator): Effect.Effect<Job, UrlRefused>;
     get(id: string): Effect.Effect<Job, JobNotFound>;
     /** Newest first. */
     readonly list: Effect.Effect<ReadonlyArray<Job>>;

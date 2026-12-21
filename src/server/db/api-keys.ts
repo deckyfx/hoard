@@ -1,44 +1,58 @@
 import { and, asc, eq, isNull } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Option } from "effect";
 
 import { type ApiKeyInfo, ApiKeyExists, Unauthorized } from "../../domain/ApiKey.ts";
 import { generateSecret, hashSecret, SECRET_PREFIX } from "../auth/secret.ts";
 import type { ApiKeys } from "../ports/ApiKeys.ts";
 import { apiKeys } from "./schema.ts";
 
-/** A stored key without its id and hash. */
-const toInfo = ({ id: _id, hash: _hash, ...info }: typeof apiKeys.$inferSelect): ApiKeyInfo => info;
+/** How often a key's `last_used_at` is written at most. */
+const TOUCH_EVERY_MS = 60_000;
+
+/** A stored key without its hash. */
+const toInfo = ({ hash: _hash, ...info }: typeof apiKeys.$inferSelect): ApiKeyInfo => info;
 
 /** The current time, ISO 8601. */
 const now = Effect.map(DateTime.now, DateTime.formatIso);
 
 /** {@link ApiKeys} on SQLite. */
 export const makeApiKeys = (db: BunSQLiteDatabase): ApiKeys["Service"] => ({
-  authenticate: (secret) =>
-    Effect.suspend(() => {
-      const row = secret.startsWith(SECRET_PREFIX)
-        ? db
-            .select()
-            .from(apiKeys)
-            .where(and(eq(apiKeys.hash, hashSecret(secret)), isNull(apiKeys.revokedAt)))
-            .all()[0]
-        : undefined;
-      return row ? Effect.succeed(toInfo(row)) : Effect.fail(new Unauthorized());
-    }),
+  authenticate: Effect.fnUntraced(function* (secret) {
+    const row = secret.startsWith(SECRET_PREFIX)
+      ? db
+          .select()
+          .from(apiKeys)
+          .where(and(eq(apiKeys.hash, hashSecret(secret)), isNull(apiKeys.revokedAt)))
+          .all()[0]
+      : undefined;
+    if (!row) return yield* new Unauthorized({ reason: "key" });
 
-  create: Effect.fnUntraced(function* (name, scopes) {
+    // Only after the check passed, and rarely: it is for display.
+    const usedAt = yield* now;
+    const last = row.lastUsedAt === null ? Number.NaN : Date.parse(row.lastUsedAt);
+    if (!(Date.parse(usedAt) - last < TOUCH_EVERY_MS)) {
+      db.update(apiKeys)
+        .set({ lastUsedAt: usedAt })
+        .where(and(eq(apiKeys.id, row.id), isNull(apiKeys.revokedAt)))
+        .run();
+      return toInfo({ ...row, lastUsedAt: usedAt });
+    }
+    return toInfo(row);
+  }),
+
+  create: Effect.fnUntraced(function* (name) {
     const createdAt = yield* now;
     const secret = generateSecret();
     // No row comes back when an active key already has this name.
     const row = db
       .insert(apiKeys)
-      .values({ name, hash: hashSecret(secret), scopes: [...new Set(scopes)], createdAt })
+      .values({ name, hash: hashSecret(secret), createdAt })
       .onConflictDoNothing()
       .returning()
       .all()[0];
     if (!row) return yield* new ApiKeyExists({ keyName: name });
-    return { secret, info: toInfo(row) };
+    return { secret, key: toInfo(row) };
   }),
 
   list: Effect.sync(() =>
@@ -47,12 +61,12 @@ export const makeApiKeys = (db: BunSQLiteDatabase): ApiKeys["Service"] => ({
 
   revoke: (name) =>
     Effect.map(now, (revokedAt) => {
-      const revoked = db
+      const [revoked] = db
         .update(apiKeys)
         .set({ revokedAt })
         .where(and(eq(apiKeys.name, name), isNull(apiKeys.revokedAt)))
         .returning()
         .all();
-      return revoked.length > 0;
+      return Option.map(Option.fromUndefinedOr(revoked), toInfo);
     }),
 });

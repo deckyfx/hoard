@@ -2,7 +2,7 @@ import { treaty } from "@elysiajs/eden";
 import { describe, expect, test } from "bun:test";
 
 import { createApp } from "./app.ts";
-import { TEST_ADMIN_KEY, TEST_READ_KEY, testRuntime } from "./testing.ts";
+import { TEST_KEY, testRuntime } from "./testing.ts";
 
 const job = { url: "https://example.com/a.iso", tags: ["iso"], cookies: [] };
 
@@ -29,13 +29,13 @@ describe("server", () => {
     expect((await app.handle(new Request("http://localhost/api/nope"))).status).toBe(404);
   });
 
-  test("refuses a missing key and a missing scope", async () => {
+  test("refuses a missing or unknown key", async () => {
     expect((await client().api.jobs.get()).status).toBe(401);
-    expect((await client(TEST_READ_KEY).api.jobs.post(job)).status).toBe(403);
+    expect((await client("hk_unknown").api.jobs.post(job)).status).toBe(401);
   });
 
   test("adds a job, changes it and streams it", async () => {
-    const api = client(TEST_ADMIN_KEY).api;
+    const api = client(TEST_KEY).api;
     const created = (await api.jobs.post(job)).data;
     if (!created || !("id" in created)) throw new Error("no job");
 
@@ -50,6 +50,6 @@ describe("server", () => {
   });
 
   test("answers 404 for an unknown job", async () => {
-    expect((await client(TEST_ADMIN_KEY).api.jobs({ id: "nope" }).get()).status).toBe(404);
+    expect((await client(TEST_KEY).api.jobs({ id: "nope" }).get()).status).toBe(404);
   });
 });
