@@ -1,12 +1,23 @@
 import { Effect, Option, Redacted, Schema } from "effect";
-import { Command, UiSchema, Validation } from "effect/ui";
+import { Command, UiSchema, Validation, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { FormFocusInvalid } from "effect/ui/kit";
 
 import type { Scope } from "../../../domain/ApiKey.ts";
 import { HostAccess, SettingsStore } from "../../shared/Browser.ts";
 import { HoardClient, request } from "../../shared/HoardClient.ts";
-import { BUTTON, ERROR, HINT, INPUT, LABEL, PRIMARY_BUTTON, WARNING } from "../../shared/styles.ts";
+import {
+  BUTTON,
+  CARD,
+  ERROR,
+  FAILURE,
+  HINT,
+  INPUT,
+  LABEL,
+  PRIMARY_BUTTON,
+  SUCCESS,
+  WARNING,
+} from "../../shared/styles.ts";
 import {
   ALL_SITES,
   isDownloadable,
@@ -240,92 +251,122 @@ export const OptionsFormNoDeps = Html.component({
     // The fields stay as submitted, so a result is never shown for other values.
     const busy = h.isRunning(SaveSettings) || h.isRunning(TestConnection);
 
+    /** A card of related fields: what they are for on the left, the fields on the right. */
+    const group = <const C extends ReadonlyArray<View.Input<typeof OptionsMessage.Type, unknown>>>(
+      title: string,
+      about: string,
+      ...fields: C
+    ) =>
+      h.section
+        .class(`${CARD} grid gap-4 p-5 md:grid-cols-[minmax(12rem,1fr)_3fr] md:gap-10`)
+        .children(
+          h.div.children(
+            h.h2.class("text-base font-semibold").children(title),
+            h.p.class(`mt-1 ${HINT}`).children(about),
+          ),
+          h.div.class("min-w-0 space-y-5").children(...fields),
+        );
+
     return h.form
       .ref(SettingsForm)
-      .class("mt-6 w-full space-y-5")
+      .class("w-full space-y-5")
       .attr("novalidate", "")
       .on("submit", OptionsMessage.SubmittedForm())
       .children(
-        h.div.children(
-          h.label.class(LABEL).attr("for", h.id("server")).children("Server address"),
-          h.input
-            .class(INPUT)
-            .attrs({
-              id: h.id("server"),
-              name: "server",
-              type: "url",
-              required: "",
-              autocomplete: "url",
-              spellcheck: "false",
-              autocapitalize: "none",
-              placeholder: "https://hoard.example.com",
-              readonly: busy ? "" : undefined,
-              "aria-invalid": invalid("server") ? "true" : undefined,
-              "aria-describedby": h.id("server-error"),
-            })
-            .value(fields.server.value)
-            .on("input", ({ value }) => OptionsMessage.ChangedServer({ value }))
-            .on("blur", OptionsMessage.LeftField({ name: "server" })),
-          error("server"),
-          isInsecureRemote(fields.server.value.trim())
-            ? h.p
-                .class(WARNING)
-                .children(
-                  "Plain http to another machine is not encrypted: your API key and cookies can be read on the way. Use https.",
-                )
-            : null,
-        ),
-        h.div.children(
-          h.label.class(LABEL).attr("for", h.id("key")).children("API key"),
-          h.div.class("flex gap-2").children(
+        group(
+          "Server",
+          "Where your Hoard runs, and the API key that lets this browser use it.",
+          h.div.class("max-w-2xl space-y-1.5").children(
+            h.label.class(LABEL).attr("for", h.id("server")).children("Server address"),
             h.input
               .class(INPUT)
               .attrs({
-                id: h.id("key"),
-                type: model.showKey ? "text" : "password",
+                id: h.id("server"),
+                name: "server",
+                type: "url",
                 required: "",
-                autocomplete: "current-password",
+                autocomplete: "url",
                 spellcheck: "false",
                 autocapitalize: "none",
+                placeholder: "https://hoard.example.com",
                 readonly: busy ? "" : undefined,
-                "aria-invalid": invalid("apiKey") ? "true" : undefined,
-                "aria-describedby": h.id("apiKey-error"),
+                "aria-invalid": invalid("server") ? "true" : undefined,
+                "aria-describedby": h.id("server-error"),
               })
-              .value(Redacted.value(fields.apiKey.value))
-              .on("input", ({ value }) =>
-                OptionsMessage.ChangedApiKey({ value: Redacted.make(value) }),
-              )
-              .on("blur", OptionsMessage.LeftField({ name: "apiKey" })),
-            h.button
-              .class(BUTTON)
-              .attrs({
-                type: "button",
-                "aria-label": "Show API key",
-                "aria-pressed": model.showKey ? "true" : "false",
-              })
-              .on("click", OptionsMessage.ToggledShowKey())
-              .children(model.showKey ? "Hide" : "Show"),
+              .value(fields.server.value)
+              .on("input", ({ value }) => OptionsMessage.ChangedServer({ value }))
+              .on("blur", OptionsMessage.LeftField({ name: "server" })),
+            error("server"),
+            isInsecureRemote(fields.server.value.trim())
+              ? h.p
+                  .class(WARNING)
+                  .children(
+                    "Plain http to another machine is not encrypted: your API key and cookies can be read on the way. Use https.",
+                  )
+              : null,
           ),
-          error("apiKey"),
-        ),
-        h.div.children(
-          h.label.class("flex items-center gap-2 py-1 font-medium").children(
-            h.input
-              .class("size-4 accent-emerald-600")
-              .attrs({ type: "checkbox", "aria-describedby": h.id("cookies-hint") })
-              .disabled(busy)
-              .checked(model.cookies)
-              .on("change", OptionsMessage.ToggledCookies()),
-            "Send cookies, so downloads behind a login work",
-          ),
-          h.p
-            .class(HINT)
-            .attr("id", h.id("cookies-hint"))
-            .children(
-              "Chrome will ask to let Hoard access all sites. Cookies are read only for a download you confirm, and go only to your server.",
+          h.div.class("max-w-2xl space-y-1.5").children(
+            h.label.class(LABEL).attr("for", h.id("key")).children("API key"),
+            h.div.class("flex gap-2").children(
+              h.input
+                .class(`${INPUT} font-mono`)
+                .attrs({
+                  id: h.id("key"),
+                  type: model.showKey ? "text" : "password",
+                  required: "",
+                  autocomplete: "current-password",
+                  spellcheck: "false",
+                  autocapitalize: "none",
+                  readonly: busy ? "" : undefined,
+                  "aria-invalid": invalid("apiKey") ? "true" : undefined,
+                  "aria-describedby": h.id("apiKey-error"),
+                })
+                .value(Redacted.value(fields.apiKey.value))
+                .on("input", ({ value }) =>
+                  OptionsMessage.ChangedApiKey({ value: Redacted.make(value) }),
+                )
+                .on("blur", OptionsMessage.LeftField({ name: "apiKey" })),
+              h.button
+                .class(`${BUTTON} w-20 shrink-0`)
+                .attrs({
+                  type: "button",
+                  "aria-label": "Show API key",
+                  "aria-pressed": model.showKey ? "true" : "false",
+                })
+                .on("click", OptionsMessage.ToggledShowKey())
+                .children(model.showKey ? "Hide" : "Show"),
             ),
+            error("apiKey"),
+          ),
         ),
-        h.div.class("flex flex-wrap gap-2").children(
+        group(
+          "Cookies",
+          "For files that sit behind a login on the site you are downloading from.",
+          h.div.class("max-w-2xl space-y-1.5").children(
+            h.label
+              .class(
+                `flex cursor-pointer items-start gap-3 text-sm font-medium ${busy ? "opacity-60" : ""}`,
+              )
+              .children(
+                h.input
+                  .class(
+                    "mt-0.5 size-4 shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 dark:focus-visible:outline-emerald-400",
+                  )
+                  .attrs({ type: "checkbox", "aria-describedby": h.id("cookies-hint") })
+                  .disabled(busy)
+                  .checked(model.cookies)
+                  .on("change", OptionsMessage.ToggledCookies()),
+                "Send cookies, so downloads behind a login work",
+              ),
+            h.p
+              .class(`${HINT} pl-7`)
+              .attr("id", h.id("cookies-hint"))
+              .children(
+                "Chrome will ask to let Hoard access all sites. Cookies are read only for a download you confirm, and go only to your server.",
+              ),
+          ),
+        ),
+        h.div.class("flex flex-wrap items-center gap-3").children(
           h.button.class(PRIMARY_BUTTON).attr("type", "submit").disabled(busy).children("Save"),
           h.button
             .class(BUTTON)
@@ -333,22 +374,25 @@ export const OptionsFormNoDeps = Html.component({
             .disabled(busy)
             .on("click", OptionsMessage.ClickedTest())
             .children(h.isRunning(TestConnection) ? "Testing…" : "Test connection"),
+          // Always in the accessibility tree (`sr-only`, not `hidden`), so screen readers
+          // hear what appears in it.
+          h.p
+            .attr("role", "status")
+            .class(
+              Notice.match(model.notice, {
+                Idle: () => "sr-only",
+                Succeeded: () => `${SUCCESS} w-full max-w-2xl`,
+                Failed: () => `${FAILURE} w-full max-w-2xl`,
+              }),
+            )
+            .children(
+              Notice.match(model.notice, {
+                Idle: () => null,
+                Succeeded: ({ text }) => text,
+                Failed: ({ reason }) => reason,
+              }),
+            ),
         ),
-        // Always in the page, so screen readers hear what appears in it.
-        h.p
-          .attr("role", "status")
-          .class(
-            model.notice._tag === "Failed"
-              ? ERROR
-              : "text-sm text-emerald-700 dark:text-emerald-400",
-          )
-          .children(
-            Notice.match(model.notice, {
-              Idle: () => null,
-              Succeeded: ({ text }) => text,
-              Failed: ({ reason }) => reason,
-            }),
-          ),
       );
   },
 });

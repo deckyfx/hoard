@@ -4,6 +4,7 @@
 
 :root {
   color-scheme: light dark;
+  accent-color: light-dark(#047857, #34d399);
 }
 
 /*
@@ -12,4 +13,72 @@
  */
 body {
   font-size: 100%;
+}
+
+/*
+ * The download bar. A native <progress> keeps its role and value for screen
+ * readers; it is restyled because the browser's own is thin and ignores the
+ * dark theme. `data-state` tints the fill for a job that stopped.
+ */
+@layer components {
+  progress.meter {
+    --meter-track: light-dark(#e2e8f0, #334155);
+    --meter-fill: light-dark(#047857, #34d399);
+    appearance: none;
+    border: 0 solid;
+    overflow: clip;
+    container-type: inline-size;
+    inline-size: 100%;
+    block-size: 0.625rem;
+    border-radius: 1e5px;
+    background: var(--meter-track);
+    --meter-size: 35%;
+    --meter-duration: 1.4s;
+  }
+
+  progress.meter[data-state="failed"] {
+    --meter-fill: light-dark(#b91c1c, #f87171);
+  }
+
+  progress.meter[data-state="paused"] {
+    --meter-fill: light-dark(#b45309, #fbbf24);
+  }
+
+  progress.meter[data-state="cancelled"] {
+    --meter-fill: light-dark(#64748b, #94a3b8);
+  }
+
+  progress.meter::-webkit-progress-bar {
+    background: transparent;
+  }
+
+  progress.meter::-webkit-progress-value {
+    background: var(--meter-fill);
+    border-radius: 1e5px;
+    transition: inline-size 0.3s;
+  }
+
+  progress.meter:indeterminate::-webkit-progress-value {
+    animation: meter-slide var(--meter-duration) infinite linear;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    progress.meter {
+      --meter-duration: 8s;
+    }
+  }
+
+  @keyframes meter-slide {
+    from,
+    to {
+      inline-size: var(--meter-size);
+      margin-right: auto;
+    }
+    from {
+      translate: -100%;
+    }
+    to {
+      translate: 100cqi;
+    }
+  }
 }

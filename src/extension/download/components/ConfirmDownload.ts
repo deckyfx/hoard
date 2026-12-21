@@ -10,7 +10,16 @@ import {
   PendingDownloads,
   SettingsStore,
 } from "../../shared/Browser.ts";
-import { BUTTON, ERROR, HINT, INPUT, LABEL, PRIMARY_BUTTON, WARNING } from "../../shared/styles.ts";
+import { pageHeading, waiting } from "../../shared/parts.ts";
+import {
+  BUTTON,
+  FAILURE,
+  HINT,
+  INPUT,
+  LABEL,
+  PRIMARY_BUTTON,
+  WARNING,
+} from "../../shared/styles.ts";
 import { ALL_SITES, isDownloadable } from "../../shared/url.ts";
 import { GetHandoff, type Handoff } from "../queries/GetHandoff.ts";
 import { buildJob } from "../services/buildJob.ts";
@@ -98,11 +107,16 @@ const form = (
 ) => {
   const fileName = model.fileName ?? handoff.suggestedName;
   return h.form
-    .class("mt-4 space-y-4")
+    .class("mt-5 space-y-4")
     .on("submit", ConfirmMessage.SubmittedForm({ fileName }))
     .children(
-      h.p.class("break-all text-sm text-slate-600 dark:text-slate-400").children(url),
-      h.div.children(
+      h.p
+        .class(
+          "line-clamp-3 break-all rounded-lg bg-slate-200/70 px-3 py-2 font-mono text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-300",
+        )
+        .attr("title", url)
+        .children(url),
+      h.div.class("space-y-1.5").children(
         h.label.class(LABEL).attr("for", h.id("name")).children("File name"),
         h.input
           .class(INPUT)
@@ -118,7 +132,7 @@ const form = (
           .value(fileName)
           .on("input", ({ value }) => ConfirmMessage.UpdatedFileName({ value })),
       ),
-      h.div.children(
+      h.div.class("space-y-1.5").children(
         h.label.class(LABEL).attr("for", h.id("tags")).children("Tags"),
         h.input
           .class(INPUT)
@@ -143,10 +157,10 @@ const form = (
       handoff.configured
         ? null
         : h.p.class(WARNING).children("Set the server address and API key in the settings first."),
-      model.error === null ? null : h.p.class(ERROR).attr("role", "alert").children(model.error),
-      h.div.class("flex flex-wrap gap-2").children(
+      model.error === null ? null : h.p.class(FAILURE).attr("role", "alert").children(model.error),
+      h.div.class("flex gap-2 pt-1").children(
         h.button
-          .class(PRIMARY_BUTTON)
+          .class(`${PRIMARY_BUTTON} flex-1`)
           .attr("type", "submit")
           .disabled(sending)
           .children(sending ? "Sending…" : "Download"),
@@ -189,20 +203,20 @@ export const ConfirmDownloadNoDeps = Html.component({
   },
   view: (h, model) =>
     h.section.children(
-      h.h1.class("text-xl font-bold").children("Download with Hoard"),
+      pageHeading(h, "Download with Hoard"),
       AsyncResult.match(h.queries.handoff, {
-        onInitial: () => h.p.class("mt-4").children("Loading…"),
+        onInitial: () => waiting(h, "Loading…"),
         onFailure: () =>
-          h.p.class(ERROR).attr("role", "alert").children("Can't read the download."),
+          h.p.class(`mt-5 ${FAILURE}`).attr("role", "alert").children("Can't read the download."),
         onSuccess: ({ value }) => {
           if (value.pending === null) {
             return h.p
-              .class("mt-4")
+              .class(`mt-5 ${HINT}`)
               .children("Nothing is waiting here. Right-click the link again.");
           }
           if (!isDownloadable(value.pending.url)) {
             return h.p
-              .class(`mt-4 ${ERROR}`)
+              .class(`mt-5 ${FAILURE}`)
               .attr("role", "alert")
               .children(
                 "Hoard can only download web addresses. This media is built by the page itself.",

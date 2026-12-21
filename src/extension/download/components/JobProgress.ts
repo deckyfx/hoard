@@ -5,7 +5,8 @@ import { Html } from "effect/ui/html";
 
 import { isFinished, type Job, type JobState } from "../../../domain/Job.ts";
 import { formatBytes, formatEta, formatSpeed } from "../../shared/format.ts";
-import { BUTTON, ERROR, HINT, PRIMARY_BUTTON } from "../../shared/styles.ts";
+import { pageHeading, STATE_BADGE, STATE_TONE, waiting } from "../../shared/parts.ts";
+import { BUTTON, CARD, FAILURE, HINT, PRIMARY_BUTTON } from "../../shared/styles.ts";
 import { WatchJob } from "../queries/WatchJob.ts";
 import { JobsApi } from "../services/JobsApi.ts";
 import type { Watched } from "../services/watchJob.ts";
@@ -66,13 +67,16 @@ const controls = (h: Html.H<typeof ProgressMessage.Type>, job: Job, busy: boolea
       .on("click", ProgressMessage.ClickedControl({ action }))
       .children(label);
 
-  return h.div
-    .class("flex flex-wrap gap-2")
-    .children(
-      job.state === "paused" ? button("resume", "Resume", PRIMARY_BUTTON) : null,
-      job.state === "paused" || isFinished(job.state) ? null : button("pause", "Pause", BUTTON),
-      isFinished(job.state) ? null : button("cancel", "Cancel", BUTTON),
-    );
+  // A finished job has nothing to change, so it shows no empty row.
+  return isFinished(job.state)
+    ? null
+    : h.div
+        .class("flex flex-wrap gap-2 pt-1")
+        .children(
+          job.state === "paused" ? button("resume", "Resume", PRIMARY_BUTTON) : null,
+          job.state === "paused" ? null : button("pause", "Pause", BUTTON),
+          button("cancel", "Cancel", BUTTON),
+        );
 };
 
 /** Name, state, bar and numbers of one job. */
@@ -92,19 +96,25 @@ const details = (
         : Math.min(100, Math.floor((doneBytes / sizeBytes) * 100));
   const eta = moving ? formatEta(sizeBytes, doneBytes, speedBps) : null;
 
-  return h.div.class("mt-4 space-y-4").children(
-    h.p.class("break-all font-medium").children(jobName(job)),
+  return h.div.class(`${CARD} mt-5 space-y-4`).children(
+    h.p.class("break-all text-base font-semibold leading-snug").children(jobName(job)),
     h.p
-      .class("flex justify-between gap-4")
+      .class("flex items-center justify-between gap-4")
       .children(
-        h.span.attr("role", "status").children(STATE_LABEL[state]),
-        percent === null ? null : h.span.class("tabular-nums").children(`${percent}%`),
+        h.span
+          .class(`${STATE_BADGE} ${STATE_TONE[state]}`)
+          .attr("role", "status")
+          .children(STATE_LABEL[state]),
+        percent === null
+          ? null
+          : h.span.class("text-2xl font-semibold tabular-nums").children(`${percent}%`),
       ),
     // Without a value the bar moves, which only fits a transfer of unknown size.
-    h.progress.class("h-3 w-full accent-emerald-600").attrs({
+    h.progress.class("meter").attrs({
       "aria-label": "Download progress",
       max: "100",
       value: percent === null ? (moving ? undefined : "0") : String(percent),
+      "data-state": state,
     }),
     h.p
       .class(`flex flex-wrap justify-between gap-x-4 tabular-nums ${HINT}`)
@@ -120,7 +130,7 @@ const details = (
             )
           : null,
       ),
-    job.error === null ? null : h.p.class(ERROR).attr("role", "alert").children(job.error),
+    job.error === null ? null : h.p.class(FAILURE).attr("role", "alert").children(job.error),
     reconnecting
       ? h.p.class(HINT).children("Can't reach the server. Trying again…")
       : polling === null || isFinished(state)
@@ -149,12 +159,12 @@ export const JobProgressNoDeps = Html.component({
   },
   view: (h, model) =>
     h.section.children(
-      h.h1.class("text-xl font-bold").children("Hoard download"),
+      pageHeading(h, "Hoard download"),
       AsyncResult.match(h.queries.watch, {
-        onInitial: () => h.p.class("mt-4").children("Connecting…"),
+        onInitial: () => waiting(h, "Connecting…"),
         onFailure: () =>
           h.p
-            .class(`mt-4 ${ERROR}`)
+            .class(`mt-5 ${FAILURE}`)
             .attr("role", "alert")
             .children(
               Option.match(AsyncResult.error(h.queries.watch), {
@@ -166,7 +176,7 @@ export const JobProgressNoDeps = Html.component({
       }),
       model.error === null
         ? null
-        : h.p.class(`mt-2 ${ERROR}`).attr("role", "alert").children(model.error),
+        : h.p.class(`mt-3 ${FAILURE}`).attr("role", "alert").children(model.error),
     ),
 });
 
