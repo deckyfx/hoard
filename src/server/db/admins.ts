@@ -19,6 +19,7 @@ import {
   verifyPassword,
 } from "../auth/secret.ts";
 import type { Admins } from "../ports/Admins.ts";
+import { bestEffort } from "./best-effort.ts";
 import { admins, sessions } from "./schema.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -151,8 +152,12 @@ export const makeAdmins = (db: BunSQLiteDatabase): Admins["Service"] => {
       }
       if (left > RENEW_BELOW_MS) return { ...session, renewed: false };
       const expiresAt = iso(now + SESSION_LIFETIME_MS);
-      db.update(sessions).set({ expiresAt }).where(eq(sessions.id, session.sessionId)).run();
-      return { ...session, expiresAt, renewed: true };
+      // A session read as valid stays valid when its renewal cannot be written: it keeps
+      // its remaining lifetime and is renewed on a later request.
+      const renewed = yield* bestEffort("renew an admin session", () => {
+        db.update(sessions).set({ expiresAt }).where(eq(sessions.id, session.sessionId)).run();
+      });
+      return renewed ? { ...session, expiresAt, renewed: true } : { ...session, renewed: false };
     }),
 
     check: Effect.fnUntraced(function* (token) {

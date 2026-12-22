@@ -28,6 +28,7 @@ import { MANIFEST_PATH, MIGRATIONS_DIR, renderManifest } from "./embed-migration
 import { type Storage, storageLayer } from "./index.ts";
 import { makeJobRepository } from "./job-repository.ts";
 import { logText } from "../testing.ts";
+import { bestEffort } from "./best-effort.ts";
 
 let directory: string;
 let databasePath: string;
@@ -397,6 +398,68 @@ describe("Admins", () => {
       }).pipe(Effect.provide(TestClock.layer()), Effect.flip),
     );
     expect(expired).toMatchObject({ _tag: "Unauthorized", reason: "session" });
+  });
+
+  test("a failed renewal never fails a valid session, and is logged without a secret", async () => {
+    await run(Admins.use((admins) => admins.set("owner", PASSWORD)));
+    const day = 24 * 60 * 60 * 1000;
+    const start = Date.parse("2026-03-01T00:00:00.000Z");
+    const { token } = await run(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        return yield* login();
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+    // Another connection makes the renewal write fail while every read still works.
+    const sqlite = new Database(databasePath);
+    sqlite.run(
+      `CREATE TRIGGER no_renew BEFORE UPDATE OF expires_at ON sessions
+       BEGIN SELECT RAISE(ABORT, 'disk I/O error near ${token}'); END`,
+    );
+    sqlite.close(true);
+    const logged: unknown[][] = [];
+    const error = spyOn(console, "error").mockImplementation((...args) => void logged.push(args));
+    try {
+      const session = await run(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(start + day);
+          return yield* Admins.use((admins) => admins.authenticate(token));
+        }).pipe(Effect.provide(TestClock.layer())),
+      );
+      expect(session).toMatchObject({ username: "owner", renewed: false });
+      expect(session.expiresAt).toBe(new Date(start + 30 * day).toISOString());
+    } finally {
+      error.mockRestore();
+    }
+    expect(logText(logged)).toContain("Could not renew an admin session");
+    expect(logText(logged)).not.toContain(token);
+    expect(logText(logged)).not.toContain("disk I/O");
+  });
+
+  test("reports each kind of write failure on its own, once a minute", async () => {
+    const logged: unknown[][] = [];
+    const error = spyOn(console, "error").mockImplementation((...args) => void logged.push(args));
+    try {
+      const failing = (message: string, code?: string) => () => {
+        throw Object.assign(new Error(message), code ? { code } : {});
+      };
+      await run(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(Date.parse("2026-03-01T00:00:00.000Z"));
+          yield* bestEffort("do a thing", failing("busy", "SQLITE_BUSY"));
+          yield* bestEffort("do a thing", failing("busy again", "SQLITE_BUSY"));
+          yield* bestEffort("do a thing", failing("full", "SQLITE_FULL"));
+          yield* TestClock.setTime(Date.parse("2026-03-01T00:01:00.000Z"));
+          yield* bestEffort("do a thing", failing("busy later", "SQLITE_BUSY"));
+        }).pipe(Effect.provide(TestClock.layer())),
+      );
+    } finally {
+      error.mockRestore();
+    }
+    const lines = logText(logged).split("\n");
+    expect(lines.filter((line) => line.includes("SQLITE_BUSY"))).toHaveLength(2);
+    expect(lines.filter((line) => line.includes("SQLITE_FULL"))).toHaveLength(1);
+    expect(logText(logged)).not.toMatch(/busy again|busy later|full\b(?!\))/);
   });
 
   test("checks a session without renewing it or deleting it", async () => {

@@ -62,6 +62,21 @@ reviews:
         rollback, downgrade or backward-compatibility concerns, and do not ask for down
         migrations or for code that supports the old and the new release at once.
 
+        The extension and the server are released together. An extension installed from an
+        older build must be reloaded with the server's update: do not report that a changed
+        or removed response field (such as `scopes` in `GET /api/me`) breaks an installed
+        older extension or script, and do not ask for compatibility shims or version
+        negotiation. Hoard is served at the root of its own host name, never under a path
+        prefix.
+
+        Settled design, so do not report it again: a write that only serves display or
+        renewal (`last_used_at` of a key, the longer lifetime of a session) goes through
+        `bestEffort` in src/server/db/best-effort.ts. A failed write never fails a request
+        that was authenticated by a read; it is skipped, and reported once a minute per
+        kind of error, by kind only. Do not ask for these writes to be made required, for
+        retries, or for a fallback credential store. Likewise the stream recheck only reads
+        (it never renews), and after 12 failed checks in a row the stream closes.
+
         The owner accepts these limits, so do not report them: a finished file is downloaded
         again if Hoard cannot write its note under .hoard/finished and restarts before the job
         resumes; Hoard being killed, or the power failing, in the few milliseconds between aria2
