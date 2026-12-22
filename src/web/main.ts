@@ -8,6 +8,7 @@ import { ApiClient } from "../client/ApiClient.ts";
 import { App } from "./App.ts";
 import { AppRoute } from "./routes.ts";
 import { Clipboard } from "./shared/CopyButton.ts";
+import { ServerAddress } from "./setup/services/SetupApi.ts";
 
 /** Entry module: mounts the UI and provides platform Layers only. */
 const Main = Layer.suspend(() =>
@@ -20,6 +21,7 @@ const Main = Layer.suspend(() =>
     // strings the domain expects.
     Layer.sync(ApiClient, () => treaty<ServerApp>(window.location.origin, { parseDate: false })),
     Clipboard.layerBrowser,
+    ServerAddress.layerBrowser,
   ]),
 );
 

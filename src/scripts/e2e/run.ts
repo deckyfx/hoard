@@ -3,11 +3,12 @@
  *
  * A headless Chromium loads the built extension, which sends a download from a
  * login-protected fixture site to the compiled `dist/hoard`, which hands it to
- * aria2. The run covers cookie and referer hand-over, pause, resume, a restart
- * mid-download, a byte-for-byte match, cancel, a refused 30 MB body without a
- * key, key revocation closing a live stream while the key's download still
- * completes intact, and that no cookie or key reaches the server log or the
- * database.
+ * aria2. The run starts with no `HOARD_SECRET` and sets the server up as a
+ * person does (setup key, admin, key). It then covers cookie and referer
+ * hand-over, pause, resume, a restart mid-download, a byte-for-byte match,
+ * cancel, a refused 30 MB body without a key, key revocation closing a live
+ * stream while the key's download still completes intact, and that no cookie
+ * or key reaches the server log or the database.
  *
  * Run it with `bun run e2e`; add `--build` to build `dist/hoard` and
  * `dist/extension` first. Without it a missing build ends the run at once.
@@ -20,7 +21,16 @@
  * It is named `run.ts` so that `bun test` does not pick it up.
  */
 import { Database } from "bun:sqlite";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type BrowserContext, type Page, type Worker } from "playwright-core";
@@ -63,6 +73,75 @@ const randomFile = (size: number): Uint8Array => {
   const data = new Uint8Array(size);
   for (let at = 0; at < size; at += 65536) crypto.getRandomValues(data.subarray(at, at + 65536));
   return data;
+};
+
+/** The permission bits of a file. */
+const modeOf = (path: string): number => statSync(path).mode & 0o777;
+
+/** The admin the run makes through the setup page. */
+const ADMIN = { username: "e2e-admin", password: `e2e-${crypto.randomUUID()}` } as const;
+
+/**
+ * Sets the server up as a person does on a first start: reads the setup key
+ * from the data folder, sends a wrong one and then the right one with this
+ * server's `Origin`, signs in, and makes the extension's key. Returns that key.
+ */
+const setUpAndMakeKey = async (
+  address: string,
+  dataDir: string,
+  hoard: HoardProcess,
+): Promise<string> => {
+  const keyFile = join(dataDir, "setup-key");
+  const secretFile = join(dataDir, "secret.key");
+  for (const file of [keyFile, secretFile]) {
+    if (!existsSync(file)) fail(`the first start did not make ${file}`);
+    // File modes mean nothing on Windows, which Hoard does not run on.
+    if (process.platform !== "win32" && modeOf(file) !== 0o600) {
+      fail(`${file} is not readable by its owner alone`);
+    }
+  }
+  hideSecret(readFileSync(secretFile, "utf8").trim());
+  const setupKey = readFileSync(keyFile, "utf8").trim();
+  hideSecret(setupKey);
+  if (!hoard.output.includes(setupKey)) fail("the setup key was not logged at the first start");
+  const post = (path: string, body: object, headers: Record<string, string> = {}) =>
+    fetch(`${address}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: address, ...headers },
+      body: JSON.stringify(body),
+    });
+
+  const status = await fetch(`${address}/api/auth`).then((r) => r.json());
+  if (JSON.stringify(status) !== '{"adminConfigured":false}')
+    fail("the server already has an admin");
+  const wrong = await post("/api/setup", { setupKey: "not-the-key", ...ADMIN });
+  if (wrong.status !== 403) fail(`a wrong setup key answered ${wrong.status}, not 403`);
+  const foreign = await post(
+    "/api/setup",
+    { setupKey, ...ADMIN },
+    { origin: "http://evil.example" },
+  );
+  if (foreign.status !== 403) fail(`a setup from another site answered ${foreign.status}`);
+  const made = await post("/api/setup", { setupKey, ...ADMIN });
+  if (made.status !== 200) fail(`setup answered ${made.status}`);
+  const cookie = new Bun.CookieMap(made.headers.get("set-cookie") ?? "").get("hoard_session");
+  if (!cookie) fail("setup set no session cookie");
+  hideSecret(cookie ?? "");
+  if (existsSync(keyFile)) fail("the setup key file is still there after setup");
+  if ((await post("/api/setup", { setupKey, ...ADMIN })).status !== 409) {
+    fail("a second setup was not refused with 409");
+  }
+  const session = { cookie: `hoard_session=${cookie}` };
+  const me = await fetch(`${address}/api/me`, { headers: session }).then((r) => r.json());
+  if (JSON.stringify(me) !== JSON.stringify({ kind: "admin", username: ADMIN.username })) {
+    fail("the session from setup is not the new admin's");
+  }
+  const created = await post("/api/keys", { name: "e2e" }, session);
+  if (created.status !== 200) fail(`making the extension key answered ${created.status}`);
+  const key = ((await created.json()) as { secret: string }).secret;
+  hideSecret(key);
+  if (!key.startsWith("hk_")) fail("the new key is not a Hoard key");
+  return key;
 };
 
 /** Opens the options page, connects to the server, and turns cookies on. */
@@ -155,7 +234,6 @@ const scenario = async (workdir: string, tools: Tools) => {
 
   const port = freePort();
   const address = `http://127.0.0.1:${port}`;
-  const secret = `e2e-${crypto.randomUUID()}-${crypto.randomUUID()}`;
   // Copied next to the working folder, so the run needs nothing from the source tree.
   const executable = join(workdir, "hoard");
   cpSync(builds.executable, executable);
@@ -167,7 +245,6 @@ const scenario = async (workdir: string, tools: Tools) => {
       HOME: Bun.env["HOME"] ?? workdir,
       SERVER_HOST: "127.0.0.1",
       SERVER_PORT: String(port),
-      HOARD_SECRET: secret,
       DOWNLOAD_DIR: downloads,
       DATABASE_PATH: databasePath,
       ARIA2C_PATH: tools.aria2,
@@ -186,12 +263,12 @@ const scenario = async (workdir: string, tools: Tools) => {
 
   let context: BrowserContext | undefined;
   try {
-    const key = hoard.key("create", "e2e");
-    if (!key.startsWith("hk_")) fail("the key command printed no key");
-    step("compiled executable made a key and the database from embedded migrations");
-
+    // No HOARD_SECRET and no key made beforehand: a first start has nothing to prepare.
     await hoard.start();
-    step("compiled server is up");
+    step("compiled server is up on an empty folder, with no HOARD_SECRET");
+    const dataDir = join(workdir, "data");
+    const key = await setUpAndMakeKey(address, dataDir, hoard);
+    step("first-run setup: setup key, wrong key and foreign origin refused, admin made, key made");
     if (!(await (await fetch(`${address}/`)).text()).includes("<title>Hoard</title>")) {
       fail("the web page is not served");
     }
@@ -280,7 +357,12 @@ const scenario = async (workdir: string, tools: Tools) => {
     }
     // Counted after the stop, so only the restarted server's requests are checked.
     const beforeRestart = site.seen.length;
+    const secretBefore = readFileSync(join(dataDir, "secret.key"), "utf8");
     await hoard.start();
+    if (readFileSync(join(dataDir, "secret.key"), "utf8") !== secretBefore) {
+      fail("the restart replaced the secret");
+    }
+    if (existsSync(join(dataDir, "setup-key"))) fail("the restart issued a setup key again");
     await popup.reload();
     await status(popup)
       .filter({ hasText: /Downloading|Done|Finished/ })
@@ -428,7 +510,8 @@ const scenario = async (workdir: string, tools: Tools) => {
     if (Bun.hash(again) !== Bun.hash(data)) fail(`the file differs (${again.length} bytes)`);
     step("the revoked key's download still completes and matches byte for byte");
 
-    for (const secretText of [site.cookieValue, key, temp, secret]) {
+    const secret = readFileSync(join(dataDir, "secret.key"), "utf8").trim();
+    for (const secretText of [site.cookieValue, key, temp, secret, ADMIN.password]) {
       if (hoard.output.includes(secretText)) fail("a cookie or key is in the server log");
     }
     step("no cookie or key in the server log");

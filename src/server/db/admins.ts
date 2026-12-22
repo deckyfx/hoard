@@ -10,6 +10,7 @@ import {
   LoginFailed,
   passwordProblem,
   SESSION_LIFETIME_MS,
+  SetupDone,
 } from "../../domain/Auth.ts";
 import {
   generateSecret,
@@ -87,6 +88,40 @@ export const makeAdmins = (db: BunSQLiteDatabase): Admins["Service"] => {
         },
         { behavior: "immediate" },
       );
+    }),
+
+    insertFirstAdmin: Effect.fnUntraced(function* (username, password) {
+      const problem = passwordProblem(password);
+      if (problem !== null) return yield* new InvalidPassword({ reason: problem });
+      const passwordHash = yield* Effect.promise(() => hashPassword(password));
+      const now = yield* nowMillis;
+      const token = generateSecret(SESSION_PREFIX);
+      const expiresAt = iso(now + SESSION_LIFETIME_MS);
+      const made = db.transaction(
+        (tx) => {
+          // Inside the transaction, so a second setup that raced this one finds the table full.
+          if ((tx.select({ n: count() }).from(admins).get()?.n ?? 0) > 0) return undefined;
+          const admin = tx
+            .insert(admins)
+            .values({ username, passwordHash, createdAt: iso(now), updatedAt: iso(now) })
+            .returning({ id: admins.id })
+            .get();
+          const session = tx
+            .insert(sessions)
+            .values({
+              adminId: admin.id,
+              hash: hashSecret(token),
+              createdAt: iso(now),
+              expiresAt,
+            })
+            .returning({ sessionId: sessions.id })
+            .get();
+          return session.sessionId;
+        },
+        { behavior: "immediate" },
+      );
+      if (made === undefined) return yield* new SetupDone();
+      return { token, sessionId: made, username, expiresAt };
     }),
 
     remove: Effect.fnUntraced(function* (username) {

@@ -22,11 +22,15 @@ class EnvConfig {
     return positiveInteger("SERVER_PORT", 3000, 65535);
   }
 
-  /** Secret that encrypts stored cookies. Required, at least 32 characters. */
-  get HOARD_SECRET(): string {
-    const secret = Bun.env["HOARD_SECRET"] ?? "";
+  /**
+   * Secret that encrypts stored cookies, at least 32 characters; `undefined`
+   * when unset, so the server keeps one in `secret.key` beside the database.
+   */
+  get HOARD_SECRET(): string | undefined {
+    const secret = Bun.env["HOARD_SECRET"];
+    if (secret === undefined || secret === "") return undefined;
     if (secret.length < 32) {
-      throw new Error("HOARD_SECRET must be set to at least 32 characters");
+      throw new Error("HOARD_SECRET must be at least 32 characters, or unset");
     }
     return secret;
   }

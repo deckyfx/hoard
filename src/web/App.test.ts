@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Layer, type Scope } from "effect";
+import { Effect, Layer, Redacted, type Scope } from "effect";
 import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
@@ -8,8 +8,7 @@ import { LoginLimiter } from "../server/auth/limits.ts";
 import { TEST_ADMIN } from "../server/testing.ts";
 import { App } from "./App.ts";
 import { AppRoute } from "./routes.ts";
-import { Redacted } from "effect";
-import { ADMIN_COMMAND, SignInFormNoDeps, SignInValidation } from "./session/components/SignIn.ts";
+import { SignInFormNoDeps, SignInValidation } from "./session/components/SignIn.ts";
 import { EVERY_STATE, eventually, type ServerSetup, testServer } from "./testing.ts";
 
 const role = HtmlLocator.role;
@@ -60,16 +59,12 @@ class Busy extends LoginLimiter {
 }
 
 describe("App: first screen", () => {
-  test("without an admin, says how to make one, with a copy button", () =>
-    play({ fresh: true }, (server) =>
+  test("without an admin, opens the setup wizard", () =>
+    play({ fresh: true }, () =>
       Effect.gen(function* () {
         const page = yield* mount;
-        yield* eventually(page.expect(heading("Set up the first admin")).toExist());
-        yield* eventually(page.expect(Locator.text(ADMIN_COMMAND)).toExist());
+        yield* eventually(page.expect(heading("Set up Hoard")).toExist());
         yield* eventually(page.expect(username).toBeAbsent());
-        yield* page.click(role("button", { name: "Copy command" }));
-        yield* eventually(page.expect(role("status")).toHaveText("Copied"));
-        expect(server.state.copied).toEqual([ADMIN_COMMAND]);
       }),
     ));
 

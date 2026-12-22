@@ -7,6 +7,7 @@ import type {
   InvalidPassword,
   LastAdmin,
   LoginFailed,
+  SetupDone,
 } from "../../domain/Auth.ts";
 
 /** A valid dashboard session. */
@@ -29,8 +30,8 @@ export interface StartedSession extends AdminSession {
 }
 
 /**
- * Admin accounts and their sessions. Accounts are set from the command line
- * only. Job code never depends on this: a job outlives every session.
+ * Admin accounts and their sessions. The first account is made by the setup page; later ones
+ * from the command line only. Job code never depends on this: a job outlives every session.
  */
 export class Admins extends Context.Service<
   Admins,
@@ -43,6 +44,15 @@ export class Admins extends Context.Service<
      * in the same transaction.
      */
     set(username: string, password: string): Effect.Effect<"created" | "reset", InvalidPassword>;
+    /**
+     * Makes the FIRST admin and its session in one transaction that inserts
+     * only while no admin exists, so of two racing calls one gets `SetupDone`.
+     * Nothing checks the username or who asks: the route does.
+     */
+    insertFirstAdmin(
+      username: string,
+      password: string,
+    ): Effect.Effect<StartedSession, InvalidPassword | SetupDone>;
     /** Deletes the admin and its sessions; refuses to remove the last one. */
     remove(username: string): Effect.Effect<void, AdminNotFound | LastAdmin>;
     /**

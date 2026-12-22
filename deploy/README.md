@@ -7,21 +7,143 @@ Hoard ships as a Docker image only: one compiled executable plus aria2.
 ```sh
 docker build -t hoard:latest .          # from the repository root
 cd deploy
-cp .env.example .env                    # set HOARD_SECRET
-mkdir -p data downloads
-sudo chown 1000:1000 data downloads     # the container runs as uid 1000
+docker compose up -d
+docker compose logs hoard               # prints the setup key
+```
+
+Open `http://<host>:3000/setup`, paste the setup key, choose a username and a
+password, and optionally make the first API key for the browser extension. That
+is all: no `.env`, no folders to create, no `chown`, no `docker exec`. The data
+and the downloads live in Docker volumes (`hoard-data`, `hoard-downloads`) that
+the image makes writable for the container's user.
+
+The key is made at every start while no admin exists, and removed once one does.
+The log may have rotated by the time you need it: the same key is in
+`/data/setup-key` (`docker compose exec hoard cat /data/setup-key`), readable by
+its owner only. A key from an earlier start never works. Until setup is
+finished, anyone who can reach the server and has the key can make the admin, so
+do it before you expose the port. The key has 192 random bits and that strength is
+its protection: a wrong key is refused at once, and there is deliberately no
+back-off on it, so nobody without the key can ever delay the person who has it.
+
+An optional `.env` beside `compose.yaml` changes the port (`HOARD_PORT`), the
+hosts that may be private (`ALLOWED_HOSTS`) and the concurrency
+(`MAX_CONCURRENT`); copy `.env.example` and uncomment what you need. Hoard
+starts without it.
+
+On another machine, copy `compose.yaml` there, build or load the image on it
+(`HOARD_IMAGE` names another image or tag), and run the same commands.
+
+### The secret
+
+The secret that encrypts the cookies of unfinished downloads needs no setup
+either: on its first start Hoard makes `secret.key` (32 random bytes as hex,
+readable by its owner only) in the data folder and keeps using it. Back it up
+with the database; without it those cookies cannot be read. To bring your own,
+set `HOARD_SECRET` to at least 32 characters; it then wins and no file is made.
+
+#### Forgot HOARD_SECRET / lost secret.key
+
+Hoard never starts on a secret that cannot read the cookies already stored. Before
+it starts any download, it tries to decrypt the stored cookies of unfinished
+downloads with the secret it resolved: `HOARD_SECRET` when set, else `secret.key`
+(made on first start only when no cookies are stored). If any cannot be read, for
+example because `secret.key` is obsolete, because `HOARD_SECRET` differs from the
+value they were stored with, or because both are gone, Hoard refuses to start and
+says how many downloads are affected and whether the secret came from
+`HOARD_SECRET` or `secret.key`. It prints no secret and changes nothing: starting
+would fail those downloads and clear their cookies for good. Either set
+`HOARD_SECRET` to the value they were stored with (or unset one that differs), or
+restore the matching `secret.key` beside the database (`/data/secret.key`) from a
+backup, then start again. A store with no stored cookies (new, or every download
+finished), or whose cookies all decrypt, starts as usual.
+
+The message lists the ids of the downloads it cannot read (at most 20, then "and N
+more"; it never prints a secret or a cookie). Use it to tell the two cases apart:
+
+- **Many or all of your downloads with cookies are listed.** That is almost surely the
+  wrong secret: set `HOARD_SECRET` or restore `secret.key` as above, and they read again.
+- **Only a few are listed, while the others read fine.** Those records are damaged.
+- **Damaged records, or a secret that is gone for good.** A damaged record cannot be
+  repaired, and a secret that is lost cannot be recovered. Clear the cookies of just
+  the listed jobs, or of all jobs. A job whose cookies are cleared resumes without
+  them: it works if its site needs none, and fails if the site does.
+
+**Warning: clearing cookies can cost the partial downloads.** A download that needs
+its cookies fails when it restarts without them, and Hoard then deletes its partial
+files and marks the job failed. If that partial progress matters, copy
+`/downloads/.hoard/partial` aside before you restart (it sits in the volume or host
+folder mounted at `/downloads`). With the default named volume, this copies it to
+`hoard-partial` in the current folder, for a volume or a host folder alike:
+
+```
+docker compose stop
+docker compose run --rm --no-deps --user root -v "$PWD":/backup --entrypoint sh hoard -c \
+  "cp -a /downloads/.hoard/partial /backup/hoard-partial && chown -R $(id -u):$(id -g) /backup/hoard-partial"
+```
+
+With a host folder (`HOARD_DOWNLOADS=/srv/hoard/downloads`, as below), you can also
+copy it straight from the host, with Hoard stopped:
+
+```
+sudo cp -a /srv/hoard/downloads/.hoard/partial ~/hoard-partial
+```
+
+Then clear the cookies. Run the update inside the service, so it reaches the
+database wherever you keep it (a volume or a host folder, mounted at `/data`). To
+clear only the jobs the message lists (put its ids between the quotes; a job id is
+letters, digits and dashes, so it is safe to paste):
+
+```
+docker compose stop
+docker compose run --rm --no-deps --user root --entrypoint sh hoard -c \
+  "apt-get update -qq && apt-get install -y -qq sqlite3 \
+   && sqlite3 /data/hoard.db \"UPDATE jobs SET cookies = NULL WHERE id IN ('id1','id2')\""
 docker compose up -d
 ```
 
-If `.env` sets `HOARD_DATA` or `HOARD_DOWNLOADS` to other folders, create those and
-`chown` them to uid 1000 instead of `data` and `downloads`.
+Start again, and Hoard names any job that is still unreadable. If the secret is gone
+for good, clear the cookies of every job instead:
 
-On another machine, copy `compose.yaml` and `.env` there, build or load the image
-on it, and set `HOARD_DATA` and `HOARD_DOWNLOADS` to folders owned by uid 1000.
+```
+docker compose stop
+docker compose run --rm --no-deps --user root --entrypoint sh hoard -c \
+  'apt-get update -qq && apt-get install -y -qq sqlite3 \
+   && sqlite3 /data/hoard.db "UPDATE jobs SET cookies = NULL"'
+docker compose up -d
+```
 
-## Make an admin, then keys
+(The image has no `sqlite3`, so the commands install it in that one throwaway
+container. If you changed `DATABASE_PATH`, use that path instead of
+`/data/hoard.db`.)
 
-After the first start, make the admin who signs in to the dashboard:
+### Use a folder on the host for downloads
+
+To find finished files in a folder of your choice instead of a volume, create it,
+give it to uid 1000 (the container's user), and point `HOARD_DOWNLOADS` at it in
+`.env`:
+
+```sh
+sudo mkdir -p /srv/hoard/downloads
+sudo chown 1000:1000 /srv/hoard/downloads
+echo 'HOARD_DOWNLOADS=/srv/hoard/downloads' >> .env
+docker compose up -d
+```
+
+`HOARD_DATA` does the same for the database, `secret.key` and `setup-key`.
+
+### Existing installs
+
+A deployment that already uses bind mounts and a `HOARD_SECRET` in `.env` keeps
+working unchanged: it names its folders and its secret, and Hoard uses them. If
+your `.env` has no `HOARD_DATA` and `HOARD_DOWNLOADS` lines and you relied on the
+old defaults (`./data` and `./downloads`), add `HOARD_DATA=./data` and
+`HOARD_DOWNLOADS=./downloads` before you upgrade, or Hoard will start on new, empty
+volumes. A server that already has an admin never shows the setup page.
+
+## Forgot your password
+
+On the server, set a new one; it also ends that admin's sessions:
 
 ```sh
 docker compose exec hoard hoard admin set owner
@@ -29,13 +151,15 @@ docker compose exec hoard hoard admin set owner
 
 It asks for the password twice without echoing it (at least 8 characters). In a
 script, pass it on stdin instead, never as an argument:
-`docker compose exec -T hoard hoard admin set owner < password-file`. Running
-`admin set` again resets the password and ends that admin's sessions; it is also
-the way back in after a forgotten password. `hoard admin list` and
-`hoard admin remove <username>` manage admins; the last one cannot be removed.
+`docker compose exec -T hoard hoard admin set owner < password-file`. The same
+command makes an admin on a server set up without the browser page.
+`hoard admin list` and `hoard admin remove <username>` manage admins; the last
+one cannot be removed.
 
-Then sign in to the dashboard and make a key for each device, such as the
-extension. Without the dashboard:
+## API keys
+
+Make a key for each device on the dashboard's API keys page (the setup page can
+make the first). Without the dashboard:
 
 ```sh
 docker compose exec hoard hoard key create laptop
@@ -53,7 +177,9 @@ network you trust.
 
 If a proxy sits in front, keep progress events flowing, and pass the address
 the browser used: the dashboard's changes are refused unless their `Origin`
-matches `X-Forwarded-Host`, or `Host` when that header is absent. The session
+matches `X-Forwarded-Host`, or `Host` when that header is absent. This holds for
+the setup page too, which signs the new admin in: without the header it is refused
+with 403. The session
 cookie is marked `Secure` when the request came over HTTPS, directly or with
 `X-Forwarded-Proto: https`. For nginx:
 

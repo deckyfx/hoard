@@ -4,19 +4,12 @@ import { Html } from "effect/ui/html";
 import { FormFocusInvalid } from "effect/ui/kit";
 
 import { button } from "../../../ui/IconButton.ts";
-import { CopyButton } from "../../shared/CopyButton.ts";
 import { brandMark } from "../../shared/parts.ts";
 import { CARD, ERROR, FAILURE, HINT, INPUT, LABEL, WARNING } from "../../shared/styles.ts";
-import { GetSession, RecheckSession } from "../queries/GetSession.ts";
+import { GetSession } from "../queries/GetSession.ts";
 import { SessionApi, SessionState } from "../services/SessionApi.ts";
 
 const Secret = Schema.Redacted(Schema.String);
-
-/** The command that makes the first admin, for a Docker install. */
-export const ADMIN_COMMAND = "docker compose exec hoard hoard admin set <username>";
-
-/** The command as the copy button takes it, made once so each render passes the same value. */
-const ADMIN_COMMAND_TEXT = Redacted.make(ADMIN_COMMAND);
 
 /** The page around a first-screen card: full width, the card in the middle. */
 const page = <M, R>(h: Html.H<M>, width: string, ...children: ReadonlyArray<View.Input<M, R>>) =>
@@ -33,57 +26,6 @@ const page = <M, R>(h: Html.H<M>, width: string, ...children: ReadonlyArray<View
         ),
       h.div.class(`${CARD} w-full ${width} p-6 sm:p-8`).children(...children),
     );
-
-/** Facts the first-run panel reacts to. */
-export const FirstRunMessage = UiSchema.TaggedEnum({ ClickedCheckAgain: {} });
-
-/** Shown while no admin exists: how to make one. */
-export const FirstRunNoDeps = Html.component({
-  name: "FirstRun",
-  model: Schema.Null,
-  message: FirstRunMessage,
-}).make({
-  init: () => null,
-  update: { ClickedCheckAgain: ($) => $.run(RecheckSession.make()) },
-  view: (h) =>
-    page(
-      h,
-      "max-w-xl",
-      h.h1.class("text-xl font-semibold").children("Set up the first admin"),
-      h.p
-        .class("mt-2 text-sm")
-        .children("No admin account yet. On the server, run this and choose a password:"),
-      h.div
-        .class(
-          "mt-4 flex items-center gap-2 rounded-lg border border-slate-300 bg-slate-100 p-2 pl-3 dark:border-slate-700 dark:bg-slate-950",
-        )
-        .children(
-          h.code
-            .class("min-w-0 flex-1 font-mono text-sm break-words")
-            .attr("id", h.id("command"))
-            .children(ADMIN_COMMAND),
-          CopyButton(h, { props: { text: ADMIN_COMMAND_TEXT, what: "command" } }),
-        ),
-      h.p
-        .class(`mt-3 ${HINT}`)
-        .children(
-          "Replace <username> with the name you will sign in with. Without Docker, run hoard admin set <username>.",
-        ),
-      // The only way on from here, so it says what it does as well as showing it.
-      button(h, {
-        kind: "icon-text",
-        label: "I made it: check again",
-        busyLabel: "Checking…",
-        icon: "refresh",
-        busy: h.isRunning(RecheckSession),
-        onClick: FirstRunMessage.ClickedCheckAgain(),
-        className: "mt-6 w-full",
-      }),
-    ),
-});
-
-/** The first-run panel with its Layers. */
-export const FirstRun = FirstRunNoDeps.pipe(Component.provide(RecheckSession.layer));
 
 /** Rules of the sign-in form. */
 export const SignInValidation = Validation.make(

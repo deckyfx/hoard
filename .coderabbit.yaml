@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://www.coderabbit.ai/integrations/schema.v2.json
 reviews:
   security_risk_instructions: >-
-    Hoard is a self-hosted download manager. HTTP or HTTPS is the operator's choice, by design:
+    HTTP or HTTPS is the operator's choice, by design:
     Hoard serves plain HTTP, has no TLS of its own, and does not require or check for an HTTPS
     proxy. Do not count the plain HTTP listener, a non-loopback bind without TLS, or unenforced
     protected ingress as a security risk.
@@ -11,14 +11,17 @@ reviews:
     or ownership, or operators racing each other as risks. Authentication bypass, leaked
     keys, passwords or cookies, and requests to internal hosts still count.
 
-    Callers: an admin (password, session cookie) does everything; an API key may use only the
-    jobs API and GET /api/me. Every caller sees and controls every job by design. A job never
-    depends on the caller that made it; the path instructions list what is accepted.
+    Callers: an admin does everything; an API key may use only the
+    jobs API and GET /api/me. Every caller controls every job by design. A job never depends on its caller.
+
+    Until the first admin exists, the setup key (logged at start, 0600 file) alone guards
+    POST /api/setup; its 192 random bits are why wrong keys get no back-off, by design. A server
+    reachable before setup is exposed until then, as documented. Pre-1.0 breaking changes are accepted.
 
     The owner accepts these limits, so do not report them: a finished file is downloaded again
     if Hoard cannot write its note under .hoard/finished and restarts before the job resumes;
-    Hoard being killed, or the power failing, in the few milliseconds between aria2 finishing
-    a file and Hoard noting it, which downloads that file again; on
+    a kill or power loss in the milliseconds between aria2 finishing a file and Hoard noting it,
+    which downloads it again; on
     a filesystem without hard links, a crash while saving can leave an empty file and save the
     real one under a numbered name; a cancel cut short shows as a paused job until cancelled
     again; deleted, encrypted cookies can stay in the SQLite write-ahead log while another
@@ -27,10 +30,9 @@ reviews:
     Already checked, so do not ask again: the download folder is made absolute; aria2 runs with
     --proxy-method=tunnel behind a proxy that connects only to the address its host guard
     checked, so redirects and DNS changes cannot reach internal hosts; bracketed IPv6 hosts such
-    as [::1] are refused. Also accepted: the IPv4 documentation ranges are not blocked; if
-    saving the stopped state of a pause or cancel fails, the caller gets an error and repeating
-    the request repairs the job; a transfer has no size limit and can fill a disk that the
-    database shares, which the operator manages. In the extension, also accepted: a lost reply
+    as [::1] are refused. Also accepted: the IPv4 documentation ranges are not blocked; a
+    failed save of a pause or cancel returns an error and repeating repairs it; a transfer has no
+    size limit and can fill a shared disk, which the operator manages. In the extension, also accepted: a lost reply
     to a confirmed download lets the user confirm again and add a second job; the confirmation
     window can show an out-of-date settings warning until reopened; cookies held for the
     download's own host are sent whatever their SameSite value, as the owner chose to send
@@ -68,6 +70,15 @@ reviews:
         older extension or script, and do not ask for compatibility shims or version
         negotiation. Hoard is served at the root of its own host name, never under a path
         prefix.
+
+        Settled design for first-run setup, so do not ask about it again: the Dockerfile makes
+        /data and /downloads owned by uid 1000 and a new named volume copies that ownership
+        (checked with a real zero-config run); `HOARD_SECRET` is resolved once, at boot, in
+        src/server/index.ts (`resolveSecret`: the environment value, else `secret.key` beside
+        the database, made once and reused, and only made when no job holds stored cookies; then `assertStoredCookiesReadable` tries to decrypt the stored cookies with that secret, read-only and before the job runtime starts, and the server refuses to start if any cannot be read; an existing secret is never trusted just because it exists) and the command line never reads it; the wizard
+        is not replaced by the dashboard early, because nothing refetches the session between
+        making the account and the last step; Hoard runs on Linux (the Docker image) and
+        macOS, not Windows, so file-mode tests are POSIX-only.
 
         Settled design, so do not report it again: a write that only serves display or
         renewal (`last_used_at` of a key, the longer lifetime of a session) goes through
@@ -161,6 +172,41 @@ reviews:
         every key sees created_by of other keys' jobs: intended, trusted users only;
         last_used_at races: written only after a successful check, at most once a minute, for
         display only.
+
+        First-run setup, by design: while no admin exists, POST /api/setup is the only route that
+        makes an account, and the setup key is its only guard. The key is 24 random bytes, issued
+        at every start while no admin exists, kept in memory and in <data folder>/setup-key (mode
+        0600, replaced at every start, removed once an admin exists), logged once as a warning at
+        start and never in an API answer. It is compared in constant time. A wrong or missing key
+        gets 403 at once and touches no counter: the key's 192 random bits are the protection,
+        and there is deliberately no back-off on it, so nothing a caller without the key does can
+        change what the key holder sees (the login limiter is never consulted by setup; only
+        requests with the right key spend the separate cap on password hashing). A finished setup
+        answers 409 before any hashing, and the first admin and its
+        session are made in one immediate transaction that inserts only into an empty table. A
+        server that others can reach before setup finishes is exposed until then: documented,
+        accepted. HOARD_SECRET is optional; without it <data folder>/secret.key (hex, mode 0600)
+        is made on first start, reused, and never printed. A new secret is made only when the
+        database holds no stored cookies (checked read-only before the job runtime starts): with
+        stored cookies and no secret the server refuses to start, since a new secret would
+        orphan them for good. Whatever secret is resolved (HOARD_SECRET, else secret.key, else a
+        new one) must decrypt the stored cookies, checked read-only with the real cookie cipher
+        (up to 1000 jobs) before the runtime starts; if any cannot be read the server refuses to
+        start, naming the count, the source of the secret and both remedies (set HOARD_SECRET to
+        the value they were stored with, or restore the matching secret.key), because starting
+        would fail those jobs and clear their cookies for good. The message lists
+        the ids of the jobs it cannot read (at most 20, only ids of plain id characters, never a
+        secret or cookie bytes). Refusing to start on one unreadable stored cookie is deliberate:
+        the alternative is the job failing permanently and its cookies being cleared, and a
+        completed transfer waiting to be published is affected the same way. Per-job isolation
+        at startup is not wanted, so do not ask for startup to tolerate or skip failing records,
+        or for the scheduler to change. Damaged records cannot be repaired; the recovery in
+        deploy/README.md clears the cookies of just the listed jobs (a targeted UPDATE), or of
+        all jobs when the secret is lost for good, with a warning about partial files and that a
+        cleared job resumes without cookies. The command line
+        never reads, makes or checks the secret. A setup request with a missing or empty
+        setupKey, or no body, gets 403, and 422 is only for a caller that holds the key. This is pre-1.0: breaking changes to the
+        database, the API or the setup flow are accepted, with no migration path.
 
         Accepted for now, so do not report them: the login backoff (after 5 failures in a row,
         2^n seconds up to 15 minutes, per username plus a global counter, so a caller without
