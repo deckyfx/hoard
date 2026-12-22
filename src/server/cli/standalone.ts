@@ -79,3 +79,28 @@ export const checkHealth = async (
     return `${url} is not reachable`;
   }
 };
+
+/** What {@link handleStopSignals} listens on: the process, or a stand-in in tests. */
+export interface SignalSource {
+  on(event: "SIGINT" | "SIGTERM", listener: () => void): void;
+}
+
+/**
+ * The first SIGINT or SIGTERM starts a graceful `stop`. Any later one, of either kind,
+ * calls `force`: a stop that hangs on a download can then always be ended, the way a
+ * second Ctrl+C ends most servers.
+ */
+export const handleStopSignals = (
+  stop: () => Promise<void>,
+  force: () => void,
+  signals: SignalSource = process,
+): void => {
+  let stopping = false;
+  const onSignal = (): void => {
+    if (stopping) return force();
+    stopping = true;
+    void stop();
+  };
+  signals.on("SIGINT", onSignal);
+  signals.on("SIGTERM", onSignal);
+};

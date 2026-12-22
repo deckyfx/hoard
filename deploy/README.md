@@ -222,8 +222,8 @@ network you trust.
 
 If a proxy sits in front, pass the address the browser used and allow the progress
 stream to stay open. Hoard sends `X-Accel-Buffering: no` and `Cache-Control: no-cache` on that
-stream, so nginx needs no `proxy_buffering off` (it only needs a long `proxy_read_timeout`);
-a proxy that ignores the header must have buffering off for `/api/jobs/*/events`.
+stream, which nginx honours; keep `proxy_buffering off` in the proxy anyway, so live progress
+does not depend on which Hoard image is running, and so proxies that ignore the header work too.
 
 The dashboard's changes are refused unless their `Origin`
 matches `X-Forwarded-Host`, or `Host` when that header is absent. This holds for
@@ -236,6 +236,7 @@ cookie is marked `Secure` when the request came over HTTPS, directly or with
 proxy_set_header Host $http_host;
 proxy_set_header X-Forwarded-Host $http_host;
 proxy_set_header X-Forwarded-Proto $scheme;
+proxy_buffering off;
 proxy_read_timeout 1h;
 ```
 

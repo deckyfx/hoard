@@ -3,7 +3,9 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { checkHealth, entryOf } from "./standalone.ts";
+import { EventEmitter } from "node:events";
+
+import { checkHealth, entryOf, handleStopSignals } from "./standalone.ts";
 
 describe("entryOf", () => {
   test("serves with no argument, and by name", () => {
@@ -191,6 +193,53 @@ describe("the hoard command", () => {
 // Starting for real needs aria2c: only where one is installed.
 const aria2 = Bun.env["ARIA2C_PATH"] || Bun.which("aria2c") || undefined;
 
+describe("handleStopSignals", () => {
+  /** A stand-in for the process: emits the signals it is told to. */
+  const signals = () => {
+    const emitter = new EventEmitter();
+    return {
+      source: {
+        on: (event: "SIGINT" | "SIGTERM", listener: () => void) => void emitter.on(event, listener),
+      },
+      send: (event: "SIGINT" | "SIGTERM") => emitter.emit(event),
+    };
+  };
+
+  test("the first signal stops gracefully, once", () => {
+    const { source, send } = signals();
+    let stops = 0;
+    let forces = 0;
+    handleStopSignals(
+      async () => void (stops += 1),
+      () => void (forces += 1),
+      source,
+    );
+    send("SIGTERM");
+    expect({ stops, forces }).toEqual({ stops: 1, forces: 0 });
+  });
+
+  test.each([
+    ["SIGTERM", "SIGTERM"],
+    ["SIGINT", "SIGINT"],
+    ["SIGINT", "SIGTERM"],
+    ["SIGTERM", "SIGINT"],
+  ] as const)("%s then %s forces the exit, and the stop runs only once", (first, second) => {
+    const { source, send } = signals();
+    let stops = 0;
+    let forces = 0;
+    // A stop that never ends, as one stuck on a download would.
+    const stuck = () => {
+      stops += 1;
+      return new Promise<void>(() => undefined);
+    };
+    handleStopSignals(stuck, () => void (forces += 1), source);
+    send(first);
+    send(second);
+    send(second);
+    expect({ stops, forces }).toEqual({ stops: 1, forces: 2 });
+  });
+});
+
 describe("a running server", () => {
   let directory: string;
   beforeEach(() => {
@@ -207,37 +256,42 @@ describe("a running server", () => {
         ARIA2C_PATH: aria2 ?? "aria2c",
       };
       const server = hoard(directory, env);
-      const reader = server.stdout.getReader();
-      let seen = "";
-      const decoder = new TextDecoder();
-      while (!seen.includes("Hoard listening")) {
-        const chunk = await reader.read();
-        if (chunk.done) throw new Error(`Hoard did not start: ${seen}`);
-        seen += decoder.decode(chunk.value);
+      try {
+        const reader = server.stdout.getReader();
+        let seen = "";
+        const decoder = new TextDecoder();
+        while (!seen.includes("Hoard listening")) {
+          const chunk = await reader.read();
+          if (chunk.done) throw new Error(`Hoard did not start: ${seen}`);
+          seen += decoder.decode(chunk.value);
+        }
+
+        const healthy = await finished(hoard(directory, env, "healthcheck"));
+        expect({ out: healthy.out, err: healthy.err, code: healthy.code }).toEqual({
+          out: "",
+          err: "",
+          code: 0,
+        });
+
+        server.kill("SIGTERM");
+        let rest = "";
+        for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+          rest += decoder.decode(chunk.value);
+        }
+        expect(await server.exited).toBe(0);
+        const lines = (seen + rest).trimEnd().split("\n");
+        expect(lines.at(-2)).toBe("Hoard is stopping");
+        expect(lines.at(-1)).toBe("Hoard has stopped");
+        expect(lines.filter((line) => line.includes("stopping"))).toHaveLength(1);
+
+        // The secret reaches neither stream.
+        const secret = readFileSync(join(directory, "data", "secret.key"), "utf8").trim();
+        expect(seen + rest).not.toContain(secret);
+        expect(await new Response(server.stderr).text()).not.toContain(secret);
+      } finally {
+        // A failed assertion above must not leave the server (and its aria2c) running.
+        if (server.exitCode === null) server.kill("SIGKILL");
       }
-
-      const healthy = await finished(hoard(directory, env, "healthcheck"));
-      expect({ out: healthy.out, err: healthy.err, code: healthy.code }).toEqual({
-        out: "",
-        err: "",
-        code: 0,
-      });
-
-      server.kill("SIGTERM");
-      let rest = "";
-      for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
-        rest += decoder.decode(chunk.value);
-      }
-      expect(await server.exited).toBe(0);
-      const lines = (seen + rest).trimEnd().split("\n");
-      expect(lines.at(-2)).toBe("Hoard is stopping");
-      expect(lines.at(-1)).toBe("Hoard has stopped");
-      expect(lines.filter((line) => line.includes("stopping"))).toHaveLength(1);
-
-      // The secret reaches neither stream.
-      const secret = readFileSync(join(directory, "data", "secret.key"), "utf8").trim();
-      expect(seen + rest).not.toContain(secret);
-      expect(await new Response(server.stderr).text()).not.toContain(secret);
     },
   );
 });

@@ -9,7 +9,7 @@ import { assertStoredCookiesReadable, resolveSecret, SECRET_FILE } from "./auth/
 import { SetupKey, settleSetupKey } from "./auth/setup-key.ts";
 import { runCommand } from "./cli/index.ts";
 import { readPassword } from "./cli/password.ts";
-import { checkHealth, entryOf, USAGE } from "./cli/standalone.ts";
+import { checkHealth, entryOf, handleStopSignals, USAGE } from "./cli/standalone.ts";
 import { storageLayer } from "./db/index.ts";
 import { jobsLayer } from "./jobs/index.ts";
 import { Admins } from "./ports/Admins.ts";
@@ -83,15 +83,12 @@ const main = async (args: ReadonlyArray<string>): Promise<void> => {
 
   // One line when a stop is asked for and one when it is done: a stop that hangs on a running
   // download is then visible in the log. Fixed text only, never a setting or a secret.
-  let stopping = false;
   const stop = async (): Promise<void> => {
-    if (stopping) return;
-    stopping = true;
     console.log("Hoard is stopping");
     try {
       await app.stop(true);
       await runtime.dispose();
-    } catch (error) {
+    } catch {
       // Fixed text: what an error says can quote a setting or a secret.
       console.error("Hoard could not stop cleanly");
       process.exit(1);
@@ -99,8 +96,10 @@ const main = async (args: ReadonlyArray<string>): Promise<void> => {
     console.log("Hoard has stopped");
     process.exit(0);
   };
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
+  handleStopSignals(stop, () => {
+    console.error("Hoard is stopping now, without waiting");
+    process.exit(1);
+  });
 };
 
 // No top-level await: the bytecode build does not support it.
