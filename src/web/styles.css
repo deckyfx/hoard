@@ -1294,13 +1294,16 @@
 
 /*
  * The cards have no column heads, so the view header shows a Sort control
- * while the list is cards: the same width as the list's own card query.
+ * while the list may be cards. The panel's width includes the list's
+ * scrollbar while the list's own card query does not, so the control shows
+ * from 2.5rem wider than the cards: in that band both are there, and there is
+ * never a width with neither.
  */
 .compact-sort {
   display: none;
 }
 
-@container panel (width < 47.5rem) {
+@container panel (width < 50rem) {
   .compact-sort {
     display: block;
   }

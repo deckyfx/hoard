@@ -131,7 +131,9 @@ export const batchReport = (
     return [
       result.outcome === "refused"
         ? `${target.name} (refused: ${result.reason.replace(/\.$/, "")})`
-        : `${target.name} (no answer: it may or may not have been ${verb.past})`,
+        : result.outcome === "incomplete"
+          ? `${target.name} (failed or incomplete: it may be partly done; check the list)`
+          : `${target.name} (no answer: it may or may not have been ${verb.past})`,
     ];
   });
   const shown = failed.slice(0, REPORT_NAMES);

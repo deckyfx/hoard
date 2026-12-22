@@ -49,6 +49,7 @@ import {
   DownloadsEvents,
   DownloadsMessage,
   type H,
+  failedOutcome,
   Model,
   Notice,
   type Outcome,
@@ -80,7 +81,7 @@ export class AddJob extends Command.Service<AddJob>()("downloads/AddJob", {
 
 /** Pauses, resumes or cancels a job. The list refetches after it. */
 export class ControlJob extends Command.Service<ControlJob>()("downloads/ControlJob", {
-  args: { id: Schema.String, action: Action },
+  args: { id: Schema.String, action: Action, batch: Schema.NullOr(Schema.Finite) },
   group: ["id"],
   success: DownloadsMessage,
   invalidates: () => [ListJobs],
@@ -89,12 +90,12 @@ export class ControlJob extends Command.Service<ControlJob>()("downloads/Control
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* JobsApi;
-      return ({ id, action }) =>
+      return ({ id, action, batch }) =>
         api.control(id, action).pipe(
           Effect.match({
-            onSuccess: () => DownloadsMessage.SucceededControlJob({ id }),
+            onSuccess: () => DownloadsMessage.SucceededControlJob({ id, batch }),
             onFailure: ({ status, reason }) =>
-              DownloadsMessage.FailedControlJob({ id, status, reason }),
+              DownloadsMessage.FailedControlJob({ id, batch, status, reason }),
           }),
         );
     }),
@@ -364,13 +365,36 @@ const addFab = (h: H) =>
  * The model after one result of a bulk action. Once every target has
  * answered, the batch gives way to its report, which the live region says.
  */
-export const withResult = (model: Model, result: typeof Outcome.Type): Model => {
-  if (model.batch === null) return model;
+export const withResult = (model: Model, batchId: number, result: typeof Outcome.Type): Model => {
+  // Only a reply to this batch's own request fills its slot; any other is not its answer.
+  if (model.batch === null || model.batch.id !== batchId) return model;
   const batch = recordResult(model.batch, result);
   if (batch.results.length < batch.targets.length) return { ...model, batch };
   const report = batchReport(batch.action, batch.targets, batch.results);
   return { ...model, batch: null, report, announcement: report.text };
 };
+
+/** The note for a bulk action whose replies this page can no longer follow. */
+export const TRACKING_ENDED =
+  "Tracking of the last bulk action ended. Check the list for the outcome.";
+
+/**
+ * What Back and forward bring back: nothing in flight, no dialog or menu. A
+ * bulk action still waiting for answers can't be followed any more, so the
+ * page says so instead of guessing its outcome.
+ */
+export const restoreDownloads = (model: Model): Model => ({
+  ...model,
+  adding: false,
+  addOpen: false,
+  confirming: null,
+  menuFor: null,
+  notice: Notice.Idle(),
+  announcement: "",
+  pressing: null,
+  batch: null,
+  trackingEnded: model.trackingEnded || model.batch !== null,
+});
 
 /** The downloads page, without its Layers, for tests. */
 export const DownloadsNoDeps = Html.component({
@@ -397,18 +421,7 @@ export const DownloadsNoDeps = Html.component({
           : undefined,
     },
   },
-  // Nothing in flight, and no dialog or menu, comes back with Back and forward.
-  restore: (model) => ({
-    ...model,
-    adding: false,
-    addOpen: false,
-    confirming: null,
-    menuFor: null,
-    notice: Notice.Idle(),
-    announcement: "",
-    pressing: null,
-    batch: null,
-  }),
+  restore: restoreDownloads,
 }).make({
   init: () => ({
     form: blank,
@@ -419,6 +432,8 @@ export const DownloadsNoDeps = Html.component({
     confirming: null,
     batch: null,
     report: null,
+    batchCount: 0,
+    trackingEnded: false,
     actionError: null,
     announcement: "",
     menuFor: null,
@@ -475,9 +490,10 @@ export const DownloadsNoDeps = Html.component({
       status === 401
         ? $.evolve({ adding: false }).emit(DownloadsEvents.LostSession())
         : $.evolve({ adding: false, notice: () => Notice.Refused({ reason }) }),
+    // A single row's action: its reply goes to the row and the single banner, never a batch.
     ClickedControl: ($, { id, action }) =>
-      $.evolve({ actionError: null, report: null, menuFor: null }).run(
-        ControlJob.make({ id, action }),
+      $.evolve({ actionError: null, menuFor: null, trackingEnded: false }).run(
+        ControlJob.make({ id, action, batch: null }),
       ),
     ClickedBulk: ($, { action }) => {
       const jobs = Option.getOrElse(AsyncResult.value($.queries.jobs), () => []);
@@ -500,15 +516,21 @@ export const DownloadsNoDeps = Html.component({
           actionError: null,
         });
       }
+      const batch = $.model.batchCount + 1;
+      // The live region is emptied, so the next report is announced even with the same words.
       return $.evolve({
         actionError: null,
         report: null,
+        announcement: "",
+        trackingEnded: false,
+        batchCount: batch,
         batch: {
+          id: batch,
           action,
           targets: targets.map((job) => ({ id: job.id, name: jobName(job) })),
           results: [],
         },
-      }).run(...targets.map((job) => ControlJob.make({ id: job.id, action })));
+      }).run(...targets.map((job) => ControlJob.make({ id: job.id, action, batch })));
     },
     ClickedCancel: ($, { id, name }) =>
       $.evolve({
@@ -521,37 +543,42 @@ export const DownloadsNoDeps = Html.component({
     ConfirmedCancel: ($) => {
       const confirming = $.model.confirming;
       if (confirming === null) return $.model;
-      const cancel = confirming.ids.map((id) => ControlJob.make({ id, action: "cancel" }));
       // A single row's cancel reports on its own and leaves a bulk action in flight alone.
-      if (!confirming.bulk) return $.evolve({ confirming: null, actionError: null }).run(...cancel);
+      if (!confirming.bulk) {
+        return $.evolve({ confirming: null, actionError: null, trackingEnded: false }).run(
+          ...confirming.ids.map((id) => ControlJob.make({ id, action: "cancel", batch: null })),
+        );
+      }
       if ($.model.batch !== null) return $.evolve({ confirming: null });
+      const batch = $.model.batchCount + 1;
       // The confirmed targets stay with the action until each has answered.
       return $.evolve({
         confirming: null,
         actionError: null,
         report: null,
+        announcement: "",
+        trackingEnded: false,
+        batchCount: batch,
         batch: {
+          id: batch,
           action: "cancel",
           targets: confirming.ids.map((id, index) => ({ id, name: confirming.names[index] ?? id })),
           results: [],
         },
-      }).run(...cancel);
+      }).run(...confirming.ids.map((id) => ControlJob.make({ id, action: "cancel", batch })));
     },
-    SucceededControlJob: ($, { id }) =>
-      $.set(withResult($.model, { id, outcome: "done", reason: "" })),
-    // A refusal carries the server's reason; no answer at all leaves the outcome unknown.
-    FailedControlJob: ($, { id, status, reason }) =>
+    SucceededControlJob: ($, { id, batch }) =>
+      batch === null
+        ? $.model
+        : $.set(withResult($.model, batch, { id, outcome: "done", reason: "" })),
+    // A bulk reply fills its batch's slot, classed by status; a single row's sets its own banner.
+    // A late reply from a batch already reported is no one's answer any more.
+    FailedControlJob: ($, { id, batch, status, reason }) =>
       status === 401
         ? $.emit(DownloadsEvents.LostSession())
-        : $.model.batch?.targets.some((target) => target.id === id)
-          ? $.set(
-              withResult($.model, {
-                id,
-                outcome: status === 0 ? "unconfirmed" : "refused",
-                reason,
-              }),
-            )
-          : $.evolve({ actionError: reason }),
+        : batch === null
+          ? $.evolve({ actionError: reason })
+          : $.set(withResult($.model, batch, { id, outcome: failedOutcome(status), reason })),
     ClickedRefresh: ($) => $.run(RefreshJobs.make()),
     // On a phone, unticking the last card leaves selection mode.
     ToggledRow: ($, { id, checked }) => {
@@ -773,6 +800,17 @@ export const DownloadsNoDeps = Html.component({
           model.actionError === null
             ? null
             : h.div.class("banner").children(failure(h, model.actionError)),
+          // Back or forward dropped a bulk action still waiting: its outcome isn't known here.
+          model.trackingEnded
+            ? h.div
+                .class("banner")
+                .children(
+                  h.p
+                    .class(WARNING)
+                    .attrs({ role: "alert", "data-tracking": "" })
+                    .children(TRACKING_ENDED),
+                )
+            : null,
           // While a bulk action waits for its answers, the next one waits too: say so.
           model.batch === null
             ? null
@@ -829,7 +867,7 @@ export const DownloadsNoDeps = Html.component({
           ),
       // One live region for the page: a copy, a sort, a new download. Loading has its own words.
       h.p
-        .class("sr-only")
+        .class("sr-only live-region")
         .attr("role", "status")
         .children(
           Option.isNone(jobs) && !AsyncResult.isFailure(result)

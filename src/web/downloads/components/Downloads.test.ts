@@ -9,7 +9,8 @@ import { AppRoute } from "../../routes.ts";
 import { PHONE } from "../../shell/Panel.ts";
 import { EVERY_STATE, eventually, job, type ServerSetup, testServer } from "../../testing.ts";
 import { type DownloadsView, sourceLabel } from "../list.ts";
-import { Downloads, DownloadsNoDeps } from "./Downloads.ts";
+import { Downloads, DownloadsNoDeps, restoreDownloads, withResult } from "./Downloads.ts";
+import { AddValidation, type Model, Notice } from "./model.ts";
 
 const role = HtmlLocator.role;
 const row = (name: string) => role("row", { name });
@@ -965,8 +966,10 @@ describe("Downloads: sorting the cards", () => {
     const css = await Bun.file(new URL("../../styles.css", import.meta.url)).text();
     expect(css).toMatch(/\.compact-sort \{\s*display: none;\s*\}/);
     expect(css).toMatch(
-      /@container panel \(width < 47\.5rem\) \{\s*\.compact-sort \{\s*display: block;/,
+      /@container panel \(width < 50rem\) \{\s*\.compact-sort \{\s*display: block;/,
     );
+    // It shows wider than the cards begin (47.5rem on the list), so the scrollbar leaves no gap.
+    expect(css).toMatch(/@container list \(width < 47\.5rem\)/);
     // With it in the header, the header's own width must not widen the page on a phone.
     expect(css).toMatch(/\.panel-body \{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
   });
@@ -1031,6 +1034,108 @@ describe("Downloads: each target of a bulk action answers for itself", () => {
           page.expect(Locator.attr("data-report", "success")).toHaveText("Paused 2 downloads."),
         );
         yield* page.expect(Locator.attr("data-pending")).toBeAbsent();
+        server.state.slow.clear();
+      }),
+    ));
+
+  test("a single row's cancel on a batch target doesn't fill its slot; the pause reply does", () =>
+    play({ jobs: EVERY_STATE }, (server, page) =>
+      Effect.gen(function* () {
+        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        for (const id of ["downloading", "queued"]) {
+          server.state.slow.set(`/api/jobs/${id}/pause`, 900);
+        }
+        yield* page.click(tick("ubuntu.iso"));
+        yield* page.click(tick("queued.zip"));
+        yield* page.click(inToolbar("Pause 2 downloads"));
+        // Cancel ubuntu.iso alone, while its pause is still on its way.
+        yield* page.click(more("ubuntu.iso"));
+        yield* page.click(menuItem("ubuntu.iso", "Cancel"));
+        yield* page.click(button("Cancel download"));
+        yield* eventually(page.expect(inRow("ubuntu.iso", Locator.text("Cancelled"))).toExist());
+        yield* page
+          .expect(Locator.attr("data-pending"))
+          .toHaveText("Waiting for 2 answers; the next bulk action can start after.");
+        // The pause, reaching a cancelled job, is refused, and the report says so.
+        yield* eventually(
+          page
+            .expect(Locator.attr("data-report"))
+            .toHaveText(
+              "Paused 1 of 2. Not paused: ubuntu.iso (refused: Not possible while the job is cancelled. The list shows its state now).",
+            ),
+        );
+        server.state.slow.clear();
+      }),
+    ));
+
+  test("a single row's refusal after its job answered in a batch still shows", () =>
+    play({ jobs: EVERY_STATE }, (server, page) =>
+      Effect.gen(function* () {
+        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        server.state.slow.set("/api/jobs/queued/pause", 900);
+        yield* page.click(tick("ubuntu.iso"));
+        yield* page.click(tick("queued.zip"));
+        yield* page.click(inToolbar("Pause 2 downloads"));
+        yield* eventually(page.expect(button("Resume ubuntu.iso")).toExist());
+        server.state.refuse.set("/api/jobs/downloading/resume", {
+          error: "InvalidJobState",
+          detail: "Job downloading is cancelled",
+        });
+        yield* page.click(button("Resume ubuntu.iso"));
+        yield* eventually(
+          page
+            .expect(role("alert"))
+            .toHaveText("Job downloading is cancelled. The list shows its state now."),
+        );
+        server.state.slow.clear();
+        server.state.refuse.clear();
+      }),
+    ));
+
+  test("each failure is classed by its status: refused, incomplete, or no answer", () =>
+    play({ jobs: EVERY_STATE }, (server, page) =>
+      Effect.gen(function* () {
+        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        server.state.refuse.set("/api/jobs/downloading/cancel", {
+          error: "InvalidJobState",
+          detail: "Job downloading is done",
+        });
+        server.state.fail.set("/api/jobs/queued/cancel", 500);
+        server.state.drop.add("/api/jobs/paused/cancel");
+        yield* page.click(tickAll);
+        yield* page.click(inToolbar("Cancel 3 downloads"));
+        yield* page.click(button("Cancel downloads"));
+        yield* eventually(
+          page
+            .expect(Locator.attr("data-report", "failure"))
+            .toHaveText(
+              "Cancelled 0 of 3. Not cancelled: ubuntu.iso (refused: Job downloading is done. The list shows its state now), queued.zip (failed or incomplete: it may be partly done; check the list), paused.mkv (no answer: it may or may not have been cancelled).",
+            ),
+        );
+        for (const name of ["ubuntu.iso", "queued.zip", "paused.mkv"]) {
+          yield* page.expect(tick(name)).toBeChecked(true);
+        }
+        server.state.refuse.clear();
+        server.state.fail.clear();
+        server.state.drop.clear();
+      }),
+    ));
+
+  test("a new bulk action empties the live region, so the same words are said again", () =>
+    play({ jobs: EVERY_STATE }, (server, page) =>
+      Effect.gen(function* () {
+        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        const live = Locator.className("live-region");
+        yield* page.click(tick("ubuntu.iso"));
+        yield* page.click(tick("queued.zip"));
+        yield* page.click(inToolbar("Pause 2 downloads"));
+        yield* eventually(page.expect(live).toHaveText("Paused 2 downloads."));
+        server.state.slow.set("/api/jobs/downloading/resume", 600);
+        server.state.slow.set("/api/jobs/queued/resume", 600);
+        yield* eventually(page.expect(inToolbar("Resume 2 downloads")).toExist());
+        yield* page.click(inToolbar("Resume 2 downloads"));
+        yield* page.expect(live).toHaveText("");
+        yield* eventually(page.expect(live).toHaveText("Resumed 2 downloads."));
         server.state.slow.clear();
       }),
     ));
@@ -1228,5 +1333,60 @@ describe("sourceLabel", () => {
     ).toBe("from laptop (revoked)");
     expect(sourceLabel(job({ id: "a" }), [])).toBe("from dashboard");
     expect(sourceLabel(job({ id: "a", createdBy: null }), [])).toBeNull();
+  });
+});
+
+/** A model as the page starts, with what a test changes. */
+const model = (fields: Partial<Model> = {}): Model => ({
+  form: AddValidation.init({ url: "", fileName: "", tags: "" }),
+  adding: false,
+  addOpen: false,
+  notice: Notice.Idle(),
+  selected: [],
+  confirming: null,
+  batch: null,
+  report: null,
+  batchCount: 0,
+  trackingEnded: false,
+  actionError: null,
+  announcement: "",
+  menuFor: null,
+  query: "",
+  highlight: null,
+  now: 0,
+  compact: false,
+  searchOpen: false,
+  selecting: false,
+  pressing: null,
+  pressCount: 0,
+  ...fields,
+});
+
+const pending = {
+  id: 2,
+  action: "pause" as const,
+  targets: [
+    { id: "a", name: "a.iso" },
+    { id: "b", name: "b.iso" },
+  ],
+  results: [],
+};
+
+describe("Downloads: replies and their batch", () => {
+  test("a late reply from a batch already reported is ignored", () => {
+    const now = model({ batch: pending, batchCount: 2 });
+    expect(withResult(now, 1, { id: "a", outcome: "done", reason: "" })).toBe(now);
+    expect(withResult(now, 2, { id: "a", outcome: "done", reason: "" }).batch?.results).toEqual([
+      { id: "a", outcome: "done", reason: "" },
+    ]);
+  });
+
+  test("Back or forward drops a pending batch, and says tracking ended", () => {
+    expect(DownloadsNoDeps.definition.restore).toBe(restoreDownloads);
+    const restored = restoreDownloads(model({ batch: pending, batchCount: 2 }));
+    expect(restored.batch).toBeNull();
+    expect(restored.trackingEnded).toBe(true);
+    // With nothing pending there is nothing to say.
+    expect(restoreDownloads(model()).trackingEnded).toBe(false);
   });
 });

@@ -185,6 +185,8 @@ export const testServer = ({
     offline: false,
     /** Paths, such as `/api/jobs/queued/cancel`, whose requests get no answer. */
     drop: new Set<string>(),
+    /** Paths the server fails with this status (such as 500), with no reason given. */
+    fail: new Map<string, number>(),
     /** Paths whose answers come this many milliseconds late. */
     slow: new Map<string, number>(),
     /** Paths the server refuses, with the `{ error, detail }` it answers 409 with. */
@@ -198,6 +200,14 @@ export const testServer = ({
     const late = state.slow.get(path);
     if (late !== undefined) await Bun.sleep(late);
     if (state.drop.has(path)) throw new TypeError("The connection was reset");
+    const failure = state.fail.get(path);
+    if (failure !== undefined) {
+      state.requests.push(`${outgoing.method} ${path}`);
+      return Response.json(
+        { error: "Internal", detail: "The server hit an unexpected error" },
+        { status: failure },
+      );
+    }
     const refusal = state.refuse.get(path);
     if (refusal !== undefined) {
       state.requests.push(`${outgoing.method} ${path}`);

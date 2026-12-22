@@ -59,7 +59,7 @@ describe("batchReport", () => {
 
 describe("recordResult", () => {
   test("keeps the first answer per target and ignores strangers", () => {
-    const batch = { action: "cancel" as const, targets, results: [] };
+    const batch = { id: 1, action: "cancel" as const, targets, results: [] };
     const once = recordResult(batch, done("0"));
     expect(recordResult(once, refused("0", "late")).results).toEqual([done("0")]);
     expect(recordResult(once, done("9")).results).toEqual([done("0")]);
