@@ -1308,3 +1308,17 @@
     display: block;
   }
 }
+
+/* A report's full list of failed downloads: it scrolls inside the banner rather than pushing the list away. */
+.report-list {
+  max-block-size: min(16rem, 40dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline-start: 1.25rem;
+  list-style: disc;
+  font-size: 0.875rem;
+
+  & > li + li {
+    margin-block-start: 0.25rem;
+  }
+}

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { batchReport, recordResult } from "./BulkActions.ts";
+import { batchReport, expireBatch, recordResult } from "./BulkActions.ts";
 
 const targets = ["a.iso", "b.iso", "c.iso"].map((name, index) => ({ id: `${index}`, name }));
 const done = (id: string) => ({ id, outcome: "done" as const, reason: "" });
@@ -18,6 +18,7 @@ describe("batchReport", () => {
     ).toEqual({
       tone: "success",
       text: "Cancelled 3 downloads.",
+      failures: [],
     });
   });
 
@@ -27,6 +28,10 @@ describe("batchReport", () => {
     ).toEqual({
       tone: "partial",
       text: "Cancelled 1 of 3. Not cancelled: b.iso (refused: Job 1 is done), c.iso (no answer: it may or may not have been cancelled).",
+      failures: [
+        { name: "b.iso", detail: "refused: Job 1 is done" },
+        { name: "c.iso", detail: "no answer: it may or may not have been cancelled" },
+      ],
     });
   });
 
@@ -63,5 +68,34 @@ describe("recordResult", () => {
     const once = recordResult(batch, done("0"));
     expect(recordResult(once, refused("0", "late")).results).toEqual([done("0")]);
     expect(recordResult(once, done("9")).results).toEqual([done("0")]);
+  });
+});
+
+describe("expireBatch", () => {
+  test("records every silent target as no answer, and keeps the answers that came", () => {
+    const batch = { id: 1, action: "pause" as const, targets, results: [done("1")] };
+    expect(expireBatch(batch).results).toEqual([
+      done("1"),
+      { id: "0", outcome: "unconfirmed", reason: "" },
+      { id: "2", outcome: "unconfirmed", reason: "" },
+    ]);
+  });
+});
+
+describe("the full list of failures", () => {
+  test("keeps every failed target, though the text names five", () => {
+    const many = Array.from({ length: 8 }, (_, index) => ({ id: `${index}`, name: `f${index}` }));
+    const report = batchReport(
+      "cancel",
+      many,
+      many.map((t, index) => (index % 2 === 0 ? refused(t.id, "Gone") : unconfirmed(t.id))),
+    );
+    expect(report.failures).toHaveLength(8);
+    expect(report.failures.map((failure) => failure.name)).toEqual(many.map((t) => t.name));
+    expect(report.failures[7]).toEqual({
+      name: "f7",
+      detail: "no answer: it may or may not have been cancelled",
+    });
+    expect(report.text.endsWith(", and 3 more.")).toBe(true);
   });
 });

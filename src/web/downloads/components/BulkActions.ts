@@ -123,28 +123,47 @@ export const batchReport = (
   const outcome = new Map(results.map((result) => [result.id, result]));
   const done = targets.filter((target) => outcome.get(target.id)?.outcome === "done").length;
   if (done === targets.length) {
-    return { tone: "success", text: `${verb.done} ${plural(done, "download")}.` };
+    return { tone: "success", text: `${verb.done} ${plural(done, "download")}.`, failures: [] };
   }
-  const failed = targets.flatMap((target) => {
+  const failures = targets.flatMap((target) => {
     const result = outcome.get(target.id);
     if (result === undefined || result.outcome === "done") return [];
     return [
-      result.outcome === "refused"
-        ? `${target.name} (refused: ${result.reason.replace(/\.$/, "")})`
-        : result.outcome === "incomplete"
-          ? `${target.name} (failed or incomplete: it may be partly done; check the list)`
-          : `${target.name} (no answer: it may or may not have been ${verb.past})`,
+      {
+        name: target.name,
+        detail:
+          result.outcome === "refused"
+            ? `refused: ${result.reason.replace(/\.$/, "")}`
+            : result.outcome === "incomplete"
+              ? "failed or incomplete: it may be partly done; check the list"
+              : `no answer: it may or may not have been ${verb.past}`,
+      },
     ];
   });
-  const shown = failed.slice(0, REPORT_NAMES);
-  const more = failed.length - shown.length;
+  const shown = failures.slice(0, REPORT_NAMES).map(({ name, detail }) => `${name} (${detail})`);
+  const more = failures.length - shown.length;
   return {
     tone: done === 0 ? "failure" : "partial",
     text: `${verb.done} ${done} of ${targets.length}. ${verb.not}: ${shown.join(", ")}${
       more > 0 ? `, and ${more} more` : ""
     }.`,
+    failures,
   };
 };
+
+/**
+ * The batch with every target still silent recorded as no answer: what a
+ * deadline, or the operator giving up waiting, makes of it.
+ */
+export const expireBatch = (batch: typeof Batch.Type): typeof Batch.Type => ({
+  ...batch,
+  results: [
+    ...batch.results,
+    ...batch.targets
+      .filter((target) => !batch.results.some((result) => result.id === target.id))
+      .map((target) => ({ id: target.id, outcome: "unconfirmed" as const, reason: "" })),
+  ],
+});
 
 /** The batch with one more result; a second result for a target is ignored. */
 export const recordResult = (

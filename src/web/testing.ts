@@ -26,6 +26,7 @@ import { SESSION_COOKIE } from "../server/routes/access.ts";
 import { memoryStorage, TEST_ADMIN, TEST_ORIGIN } from "../server/testing.ts";
 import { AppRoute } from "./routes.ts";
 import { ServerAddress } from "./setup/services/SetupApi.ts";
+import { BatchDeadline } from "./downloads/components/model.ts";
 import { Clipboard } from "./shared/CopyButton.ts";
 import { type Prefs, Preferences } from "./shell/Preferences.ts";
 
@@ -150,6 +151,8 @@ export interface ServerSetup {
   /** A fresh install: no admin and no keys. */
   readonly fresh?: boolean;
   readonly loginLimiter?: LoginLimiter;
+  /** How long a bulk action waits for its answers, in ms; the real 30 s unless a test is in a hurry. */
+  readonly batchDeadline?: number;
   /** Where the dashboard starts; given the setup key of a fresh install, a link that holds it. */
   readonly url?: string | ((setupKey: string) => string);
 }
@@ -165,6 +168,7 @@ export const testServer = ({
   fresh = false,
   loginLimiter,
   url = "/",
+  batchDeadline,
 }: ServerSetup = {}) => {
   const runtime = ManagedRuntime.make(
     Layer.merge(seededJobs(jobs), fresh ? emptyStorage : memoryStorage),
@@ -238,6 +242,7 @@ export const testServer = ({
     Preferences.layerMemory(state.prefs),
     Router.memory({ routes: AppRoute, url: typeof url === "function" ? url(setupKey) : url }),
     TestMediaQueries.layer,
+    batchDeadline === undefined ? Layer.empty : Layer.succeed(BatchDeadline, batchDeadline),
   ).pipe(Layer.provideMerge(TestHost.layer()));
 
   /** Signs in as the test admin before the dashboard mounts. */

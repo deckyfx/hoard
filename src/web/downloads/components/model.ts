@@ -3,7 +3,7 @@
  * messages and events every part of the page sends. Their own module, so the
  * table, the rows and the dialogs draw with them without importing the page.
  */
-import { Schema } from "effect";
+import { Context, Schema } from "effect";
 import { UiSchema, Validation } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
@@ -49,6 +49,14 @@ export const FieldName = Schema.Literals(["url", "fileName", "tags"]);
 /** A change of state the user can ask for. */
 export const Action = Schema.Literals(["pause", "resume", "cancel"]);
 
+/** How long a bulk action waits for its answers before the silent ones count as no answer. */
+export const BATCH_DEADLINE_MS = 30_000;
+
+/** The deadline of a bulk action, {@link BATCH_DEADLINE_MS} unless a test gives a shorter one. */
+export const BatchDeadline = Context.Reference<number>("hoard/web/BatchDeadline", {
+  defaultValue: () => BATCH_DEADLINE_MS,
+});
+
 /** One target of a bulk action. */
 export const Target = Schema.Struct({ id: Schema.String, name: Schema.String });
 
@@ -82,7 +90,16 @@ export const Batch = Schema.Struct({
 /** What a finished bulk action says, and how it is coloured. */
 export const BatchReport = Schema.Struct({
   tone: Schema.Literals(["success", "partial", "failure"]),
+  /** Short, for the banner and the live region: counts and the first few names. */
   text: Schema.String,
+  /** Every target that didn't succeed, each with how it ended, in target order. */
+  failures: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      /** In words: `refused: <reason>`, `failed or incomplete: …` or `no answer: …`. */
+      detail: Schema.String,
+    }),
+  ),
 });
 
 /** Facts the downloads page reacts to. */
@@ -110,6 +127,12 @@ export const DownloadsMessage = UiSchema.TaggedEnum({
     reason: Schema.String,
   },
   ClickedRefresh: {},
+  /** The bulk action `batch` waited its time: the targets still silent count as no answer. */
+  ExpiredBatch: { batch: Schema.Finite },
+  /** The operator stopped waiting for the bulk action in flight. */
+  ClickedStopWaiting: {},
+  /** The full list of a report's failures was opened or closed. */
+  ToggledReport: {},
   ToggledRow: { id: Schema.String, checked: Schema.Boolean },
   ToggledAll: { ids: Schema.Array(Schema.String), checked: Schema.Boolean },
   ClickedSort: { key: SortKey },
@@ -178,6 +201,8 @@ export const Model = Schema.Struct({
   batch: Schema.NullOr(Batch),
   /** What the last bulk action came to, until the next action. */
   report: Schema.NullOr(BatchReport),
+  /** The full list of the report's failures is open. */
+  reportOpen: Schema.Boolean,
   /** Counts bulk actions, so each has its own id. */
   batchCount: Schema.Finite,
   /** A pending bulk action was dropped from view (Back or forward): its outcome is unknown here. */

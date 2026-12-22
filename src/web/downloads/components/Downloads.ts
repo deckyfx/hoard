@@ -38,6 +38,8 @@ import { addDialog, AddFormRef } from "./AddDialog.ts";
 import {
   batchReport,
   bulkActions,
+  expireBatch,
+  REPORT_NAMES,
   eligible,
   recordResult,
   refreshButton,
@@ -49,6 +51,7 @@ import {
   DownloadsEvents,
   DownloadsMessage,
   type H,
+  BatchDeadline,
   failedOutcome,
   Model,
   Notice,
@@ -371,7 +374,15 @@ export const withResult = (model: Model, batchId: number, result: typeof Outcome
   const batch = recordResult(model.batch, result);
   if (batch.results.length < batch.targets.length) return { ...model, batch };
   const report = batchReport(batch.action, batch.targets, batch.results);
-  return { ...model, batch: null, report, announcement: report.text };
+  return { ...model, batch: null, report, reportOpen: false, announcement: report.text };
+};
+
+/** The model once the bulk action in flight stops waiting: its silent targets count as no answer. */
+export const expireNow = (model: Model): Model => {
+  if (model.batch === null) return model;
+  const batch = expireBatch(model.batch);
+  const report = batchReport(batch.action, batch.targets, batch.results);
+  return { ...model, batch: null, report, reportOpen: false, announcement: report.text };
 };
 
 /** The note for a bulk action whose replies this page can no longer follow. */
@@ -395,6 +406,46 @@ export const restoreDownloads = (model: Model): Model => ({
   batch: null,
   trackingEnded: model.trackingEnded || model.batch !== null,
 });
+
+/**
+ * A bulk action's report: the short text the live region says, and when more
+ * failed than it names, a toggle that opens every failed target with how it
+ * ended, so each can be found and checked.
+ */
+const reportBanner = (h: H, report: Model["report"] & object, open: boolean) => {
+  const tone = report.tone === "success" ? SUCCESS : report.tone === "partial" ? WARNING : FAILURE;
+  const more = report.failures.length > REPORT_NAMES;
+  const listId = h.id("report-list");
+  return h.div.class("banner").children(
+    h.div.class(`${tone} space-y-2`).children(
+      h.p.attr("data-report", report.tone).children(report.text),
+      more
+        ? button(h, {
+            kind: "text",
+            label: open ? "Show fewer" : `Show all ${report.failures.length}`,
+            className: "min-h-8 px-2 py-1 text-sm",
+            attrs: { "aria-expanded": open ? "true" : "false", "aria-controls": listId },
+            onClick: DownloadsMessage.ToggledReport(),
+          })
+        : null,
+      more && open
+        ? h.ul
+            .class("report-list")
+            .attrs({ id: listId, "aria-label": "Every download that didn't succeed" })
+            .children(
+              report.failures.map((failure, index) =>
+                h.li
+                  .key(`${index}`)
+                  .children(
+                    h.span.class("font-medium").children(failure.name),
+                    ` — ${failure.detail}`,
+                  ),
+              ),
+            )
+        : null,
+    ),
+  );
+};
 
 /** The downloads page, without its Layers, for tests. */
 export const DownloadsNoDeps = Html.component({
@@ -433,6 +484,7 @@ export const DownloadsNoDeps = Html.component({
     batch: null,
     report: null,
     batchCount: 0,
+    reportOpen: false,
     trackingEnded: false,
     actionError: null,
     announcement: "",
@@ -580,6 +632,12 @@ export const DownloadsNoDeps = Html.component({
           ? $.evolve({ actionError: reason })
           : $.set(withResult($.model, batch, { id, outcome: failedOutcome(status), reason })),
     ClickedRefresh: ($) => $.run(RefreshJobs.make()),
+    // The silent targets count as no answer, the report comes, and the next bulk action may
+    // start. A reply that arrives later carries a batch id no longer active, and is ignored.
+    ExpiredBatch: ($, { batch }) =>
+      $.model.batch?.id === batch ? $.set(expireNow($.model)) : $.model,
+    ClickedStopWaiting: ($) => ($.model.batch === null ? $.model : $.set(expireNow($.model))),
+    ToggledReport: ($) => $.evolve({ reportOpen: (open) => !open }),
     // On a phone, unticking the last card leaves selection mode.
     ToggledRow: ($, { id, checked }) => {
       const selected = checked
@@ -693,6 +751,17 @@ export const DownloadsNoDeps = Html.component({
       { key: "k", mod: true, whileTyping: true, message: DownloadsMessage.PressedSearch() },
     ]),
     HtmlSubscription.onMediaQuery(PHONE, (compact) => DownloadsMessage.ChangedLayout({ compact })),
+    // A bulk action's deadline, keyed on its id: a new batch starts a new one, and a
+    // batch that has its report ends the wait.
+    ...(model.batch === null
+      ? []
+      : [
+          Subscription.make("batch-deadline", model.batch.id, (batch) =>
+            Stream.fromEffect(Effect.flatMap(BatchDeadline, (ms) => Effect.sleep(ms))).pipe(
+              Stream.map(() => DownloadsMessage.ExpiredBatch({ batch })),
+            ),
+          ),
+        ]),
   ],
   head: ($) => [Head.title(viewInfo($.props.route.search.view).title)],
   view: (h, model) => {
@@ -814,7 +883,7 @@ export const DownloadsNoDeps = Html.component({
           // While a bulk action waits for its answers, the next one waits too: say so.
           model.batch === null
             ? null
-            : h.div.class("banner").children(
+            : h.div.class("banner flex flex-wrap items-center gap-x-3 gap-y-1").children(
                 h.p
                   .class("text-sm text-slate-600 dark:text-slate-300")
                   .attr("data-pending", "")
@@ -824,22 +893,16 @@ export const DownloadsNoDeps = Html.component({
                       "answer",
                     )}; the next bulk action can start after.`,
                   ),
+                // The operator need not wait out the deadline: what hasn't answered counts as no answer.
+                button(h, {
+                  kind: "text",
+                  label: "Stop waiting",
+                  className: "min-h-8 px-2 py-1 text-sm",
+                  onClick: DownloadsMessage.ClickedStopWaiting(),
+                }),
               ),
           // The live region says it; the banner keeps it in sight.
-          model.report === null
-            ? null
-            : h.div.class("banner").children(
-                h.p
-                  .class(
-                    model.report.tone === "success"
-                      ? SUCCESS
-                      : model.report.tone === "partial"
-                        ? WARNING
-                        : FAILURE,
-                  )
-                  .attr("data-report", model.report.tone)
-                  .children(model.report.text),
-              ),
+          model.report === null ? null : reportBanner(h, model.report, model.reportOpen),
           content,
         ),
       model.compact && (model.selecting || ticked.length > 0)

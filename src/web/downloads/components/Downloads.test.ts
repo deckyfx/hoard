@@ -1056,6 +1056,8 @@ describe("Downloads: each target of a bulk action answers for itself", () => {
         yield* page
           .expect(Locator.attr("data-pending"))
           .toHaveText("Waiting for 2 answers; the next bulk action can start after.");
+        // Both requests for ubuntu.iso run: one group key never cuts another (`concurrent`).
+        expect(server.requests).toContain("POST /api/jobs/downloading/cancel");
         // The pause, reaching a cancelled job, is refused, and the report says so.
         yield* eventually(
           page
@@ -1064,6 +1066,7 @@ describe("Downloads: each target of a bulk action answers for itself", () => {
               "Paused 1 of 2. Not paused: ubuntu.iso (refused: Not possible while the job is cancelled. The list shows its state now).",
             ),
         );
+        expect(server.requests).toContain("POST /api/jobs/downloading/pause");
         server.state.slow.clear();
       }),
     ));
@@ -1138,6 +1141,142 @@ describe("Downloads: each target of a bulk action answers for itself", () => {
         yield* eventually(page.expect(live).toHaveText("Resumed 2 downloads."));
         server.state.slow.clear();
       }),
+    ));
+
+  test("a batch past its deadline reports its silent targets as no answer, and opens the gate", () =>
+    play({ jobs: EVERY_STATE, batchDeadline: 400 }, (server, page) =>
+      Effect.gen(function* () {
+        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        server.state.slow.set("/api/jobs/queued/pause", 1500);
+        yield* page.click(tick("ubuntu.iso"));
+        yield* page.click(tick("queued.zip"));
+        yield* page.click(inToolbar("Pause 2 downloads"));
+        yield* page.expect(Locator.attr("data-pending")).toExist();
+        yield* eventually(
+          page
+            .expect(Locator.attr("data-report"))
+            .toHaveText(
+              "Paused 1 of 2. Not paused: queued.zip (no answer: it may or may not have been paused).",
+            ),
+        );
+        yield* page.expect(Locator.attr("data-pending")).toBeAbsent();
+        // The gate is open: a bulk action can start again.
+        yield* page
+          .expect(inToolbar(/^Cancel \d downloads?$/))
+          .toHaveAttribute("aria-disabled", false);
+        // The late pause reply, carrying the old batch id, changes nothing in the report.
+        yield* Effect.promise(() => Bun.sleep(1400));
+        yield* page
+          .expect(Locator.attr("data-report"))
+          .toHaveText(
+            "Paused 1 of 2. Not paused: queued.zip (no answer: it may or may not have been paused).",
+          );
+        server.state.slow.clear();
+      }),
+    ));
+
+  test("Stop waiting ends the wait at once, the same way", () =>
+    play({ jobs: EVERY_STATE }, (server, page) =>
+      Effect.gen(function* () {
+        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        server.state.slow.set("/api/jobs/queued/pause", 1500);
+        yield* page.click(tick("ubuntu.iso"));
+        yield* page.click(tick("queued.zip"));
+        yield* page.click(inToolbar("Pause 2 downloads"));
+        yield* eventually(
+          page
+            .expect(Locator.attr("data-pending"))
+            .toHaveText("Waiting for 1 answer; the next bulk action can start after."),
+        );
+        yield* page.click(button("Stop waiting"));
+        yield* page
+          .expect(Locator.attr("data-report"))
+          .toHaveText(
+            "Paused 1 of 2. Not paused: queued.zip (no answer: it may or may not have been paused).",
+          );
+        yield* page.expect(Locator.attr("data-pending")).toBeAbsent();
+        yield* page.expect(tick("queued.zip")).toBeChecked(true);
+        server.state.slow.clear();
+      }),
+    ));
+
+  test("more than five failures: Show all opens every name with its class", () =>
+    play(
+      {
+        jobs: Array.from({ length: 7 }, (_, index) =>
+          job({ id: `j${index}`, fileName: `file-${index}.iso` }),
+        ),
+      },
+      (server, page) =>
+        Effect.gen(function* () {
+          yield* eventually(page.expect(jobRows).toHaveCount(7));
+          for (let index = 0; index < 7; index += 1) {
+            if (index === 6) server.state.fail.set(`/api/jobs/j${index}/pause`, 500);
+            else if (index % 2 === 0) server.state.drop.add(`/api/jobs/j${index}/pause`);
+            else
+              server.state.refuse.set(`/api/jobs/j${index}/pause`, {
+                error: "InvalidJobState",
+                detail: `Job j${index} is done`,
+              });
+          }
+          yield* page.click(tickAll);
+          yield* page.click(inToolbar("Pause 7 downloads"));
+          const live = Locator.className("live-region");
+          yield* eventually(page.expect(Locator.attr("data-report", "failure")).toExist());
+          const short = Locator.all(page.root.container, live).map(textOfNode).join("");
+          expect(short.endsWith(", and 2 more.")).toBe(true);
+          const toggle = button("Show all 7");
+          yield* page.expect(toggle).toHaveAttribute("aria-expanded", "false");
+          yield* page
+            .expect(role("list", { name: "Every download that didn't succeed" }))
+            .toBeAbsent();
+          yield* page.click(toggle);
+          yield* page.expect(button("Show fewer")).toHaveAttribute("aria-expanded", "true");
+          const list = role("list", { name: "Every download that didn't succeed" });
+          yield* page.expect(Locator.inside(list, role("listitem"))).toHaveCount(7);
+          yield* page
+            .expect(
+              Locator.inside(
+                list,
+                Locator.and(
+                  role("listitem"),
+                  Locator.text(
+                    "file-5.iso — refused: Job j5 is done. The list shows its state now",
+                  ),
+                ),
+              ),
+            )
+            .toExist();
+          yield* page
+            .expect(
+              Locator.inside(
+                list,
+                Locator.and(
+                  role("listitem"),
+                  Locator.text(
+                    "file-6.iso — failed or incomplete: it may be partly done; check the list",
+                  ),
+                ),
+              ),
+            )
+            .toExist();
+          yield* page
+            .expect(
+              Locator.inside(
+                list,
+                Locator.and(
+                  role("listitem"),
+                  Locator.text("file-4.iso — no answer: it may or may not have been paused"),
+                ),
+              ),
+            )
+            .toExist();
+          // The live region keeps the short text.
+          expect(Locator.all(page.root.container, live).map(textOfNode).join("")).toBe(short);
+          server.state.fail.clear();
+          server.state.drop.clear();
+          server.state.refuse.clear();
+        }),
     ));
 
   test("all done is a short status", () =>
@@ -1347,6 +1486,7 @@ const model = (fields: Partial<Model> = {}): Model => ({
   batch: null,
   report: null,
   batchCount: 0,
+  reportOpen: false,
   trackingEnded: false,
   actionError: null,
   announcement: "",
@@ -1390,3 +1530,8 @@ describe("Downloads: replies and their batch", () => {
     expect(restoreDownloads(model()).trackingEnded).toBe(false);
   });
 });
+
+/** The text under a node of the test host. */
+function textOfNode(node: TestHost.TestNode): string {
+  return node._tag === "Text" ? node.text : node.children.map(textOfNode).join("");
+}
