@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
   copyFileSync,
   mkdirSync,
@@ -27,6 +27,7 @@ import { openDatabase } from "./database.ts";
 import { MANIFEST_PATH, MIGRATIONS_DIR, renderManifest } from "./embed-migrations.ts";
 import { type Storage, storageLayer } from "./index.ts";
 import { makeJobRepository } from "./job-repository.ts";
+import { logText } from "../testing.ts";
 
 let directory: string;
 let databasePath: string;
@@ -213,6 +214,28 @@ describe("ApiKeys", () => {
     expect(await lastUsed("2026-03-01T00:00:00.000Z")).toBe("2026-03-01T00:00:00.000Z");
     expect(await lastUsed("2026-03-01T00:00:59.000Z")).toBe("2026-03-01T00:00:00.000Z");
     expect(await lastUsed("2026-03-01T00:01:00.000Z")).toBe("2026-03-01T00:01:00.000Z");
+  });
+
+  test("a failed use record never fails the check, and is logged without a secret", async () => {
+    const { secret } = await run(ApiKeys.use((keys) => keys.create("chrome")));
+    // Another connection makes the write fail while every read still works.
+    const sqlite = new Database(databasePath);
+    sqlite.run(
+      `CREATE TRIGGER no_touch BEFORE UPDATE OF last_used_at ON api_keys
+       BEGIN SELECT RAISE(ABORT, 'disk I/O error near ${secret}'); END`,
+    );
+    sqlite.close(true);
+    const logged: unknown[][] = [];
+    const error = spyOn(console, "error").mockImplementation((...args) => void logged.push(args));
+    try {
+      const info = await run(ApiKeys.use((keys) => keys.authenticate(secret)));
+      expect(info).toMatchObject({ name: "chrome", lastUsedAt: null });
+    } finally {
+      error.mockRestore();
+    }
+    expect(logText(logged)).toContain("Could not record the use of an API key");
+    expect(logText(logged)).not.toContain(secret);
+    expect(logText(logged)).not.toContain("disk I/O");
   });
 
   test("rejects unknown and malformed secrets", async () => {

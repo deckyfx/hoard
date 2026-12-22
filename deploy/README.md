@@ -71,6 +71,10 @@ change is refused with 403. Default ports (80 for http, 443 for https) match
 with or without the number. With Caddy, `reverse_proxy` already forwards the
 original `Host`.
 
+Serve Hoard at the root of its own host name (a subdomain such as `hoard.example.org`),
+not under a path such as `/hoard/`. The dashboard's pages, its calls to the server and its
+session cookie all assume the root.
+
 ## Upgrading from a version with key scopes
 
 API-key scopes are gone: every key may now use the whole jobs API, and keys are

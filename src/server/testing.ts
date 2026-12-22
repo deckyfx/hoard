@@ -177,3 +177,11 @@ export const signIn = async (
   if (!token) throw new Error("Sign-in set no cookie");
   return `${SESSION_COOKIE}=${token}`;
 };
+
+/**
+ * What `console.error` calls printed, as text. Uses `Bun.inspect`, which shows an
+ * `Error`'s message, stack and cause; `JSON.stringify` drops them, so a secret in an
+ * error object would pass a "not logged" check unseen.
+ */
+export const logText = (calls: ReadonlyArray<ReadonlyArray<unknown>>): string =>
+  calls.map((args) => args.map((arg) => Bun.inspect(arg)).join(" ")).join("\n");

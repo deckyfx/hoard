@@ -17,6 +17,7 @@ import { Jobs } from "../ports/Jobs.ts";
 import {
   type Call,
   call,
+  logText,
   memoryDatabase,
   memoryStorage,
   signIn,
@@ -92,7 +93,7 @@ describe("POST /api/login", () => {
       console.warn = warn;
     }
     expect(logged).toHaveLength(2);
-    expect(JSON.stringify(logged)).not.toMatch(/owner|nobody-here|wrong pass/);
+    expect(logText(logged)).not.toMatch(/owner|nobody-here|wrong pass/);
   });
 
   test("refuses a password over the byte limit like a wrong one, before hashing it", async () => {
@@ -618,9 +619,9 @@ describe("progress streams of a session", () => {
     } finally {
       error.mockRestore();
     }
-    expect(JSON.stringify(logged)).toContain("Request failed: /api/me Error");
-    expect(JSON.stringify(logged)).not.toContain(TEST_KEY);
-    expect(JSON.stringify(logged)).not.toContain("SQLITE_BUSY");
+    expect(logText(logged)).toContain("Request failed: /api/me Error");
+    expect(logText(logged)).not.toContain(TEST_KEY);
+    expect(logText(logged)).not.toContain("SQLITE_BUSY");
   });
 
   test("a few failed recheck rounds do not stop the recheck", async () => {
@@ -679,8 +680,8 @@ describe("progress streams of a session", () => {
       error.mockRestore();
     }
     expect(logged.length).toBeGreaterThan(0);
-    expect(JSON.stringify(logged)).toContain("Stream recheck failed");
-    expect(JSON.stringify(logged)).not.toContain(TEST_KEY);
+    expect(logText(logged)).toContain("Stream recheck failed");
+    expect(logText(logged)).not.toContain(TEST_KEY);
   });
 
   test("storage that keeps failing closes the stream after the limit, and a good round resets it", async () => {
@@ -733,7 +734,7 @@ describe("progress streams of a session", () => {
     } finally {
       error.mockRestore();
     }
-    const text = JSON.stringify(logged);
+    const text = logText(logged);
     expect(text).toContain(`closing the stream`);
     expect(text.match(/closing the stream/g)).toHaveLength(1);
     expect(text).not.toContain(TEST_KEY);

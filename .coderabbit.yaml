@@ -148,8 +148,12 @@ reviews:
         display only.
 
         Accepted for now, so do not report them: the login backoff (after 5 failures in a row,
-        2^n seconds up to 15 minutes, per username plus a global counter that can also delay
-        the owner) lives in memory and a restart clears it; there is no per-IP limit, which
+        2^n seconds up to 15 minutes, per username plus a global counter, so a caller without
+        credentials can delay the owner's fresh sign-in for that time; existing sessions, keys
+        and the command line keep working) lives in memory and a restart clears it; Hoard is
+        served at the root of its own host name, not under a path prefix: the dashboard, its
+        calls and its cookie assume the root, and the extension's sub-path support is for
+        the API only; a display-only write, last_used_at, never fails an authentication; there is no per-IP limit, which
         needs a trusted-proxy setting; X-Forwarded-Proto is trusted only to set the cookie's
         Secure flag, and X-Forwarded-Host only for the Origin comparison, which a browser on
         another site cannot set without a CORS preflight that Hoard never answers; password
