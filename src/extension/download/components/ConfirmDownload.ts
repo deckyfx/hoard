@@ -10,16 +10,9 @@ import {
   PendingDownloads,
   SettingsStore,
 } from "../../shared/Browser.ts";
+import { button } from "../../../ui/IconButton.ts";
 import { pageHeading, waiting } from "../../shared/parts.ts";
-import {
-  BUTTON,
-  FAILURE,
-  HINT,
-  INPUT,
-  LABEL,
-  PRIMARY_BUTTON,
-  WARNING,
-} from "../../shared/styles.ts";
+import { FAILURE, HINT, INPUT, LABEL, WARNING } from "../../shared/styles.ts";
 import { ALL_SITES, isDownloadable } from "../../shared/url.ts";
 import { GetHandoff, type Handoff } from "../queries/GetHandoff.ts";
 import { buildJob } from "../services/buildJob.ts";
@@ -159,16 +152,21 @@ const form = (
         : h.p.class(WARNING).children("Set the server address and API key in the settings first."),
       model.error === null ? null : h.p.class(FAILURE).attr("role", "alert").children(model.error),
       h.div.class("flex gap-2 pt-1").children(
-        h.button
-          .class(`${PRIMARY_BUTTON} flex-1`)
-          .attr("type", "submit")
-          .disabled(sending)
-          .children(sending ? "Sending…" : "Download"),
-        h.button
-          .class(BUTTON)
-          .attr("type", "button")
-          .on("click", ConfirmMessage.ClickedOpenSettings())
-          .children("Settings"),
+        button(h, {
+          kind: "icon-text",
+          tone: "primary",
+          type: "submit",
+          label: "Download",
+          busyLabel: "Sending…",
+          icon: "download",
+          busy: sending,
+          className: "flex-1",
+        }),
+        button(h, {
+          kind: "text",
+          label: "Settings",
+          onClick: ConfirmMessage.ClickedOpenSettings(),
+        }),
       ),
     );
 };

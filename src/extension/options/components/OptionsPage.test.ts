@@ -203,6 +203,22 @@ describe("OptionsPage", () => {
       }),
     ));
 
+  test("shows the key's toggle as an icon, and the commits as icon and text", () =>
+    play({}, () =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, {});
+        const show = role("button", { name: "Show API key" });
+        yield* page.expect(show).toHaveAttribute("title", "Show API key");
+        yield* page.expect(Locator.inside(show, Locator.tag("svg"))).toExist();
+        for (const button of [save, testButton]) {
+          yield* page.expect(button).toHaveAttribute("title", false);
+          yield* page.expect(Locator.inside(button, Locator.tag("svg"))).toExist();
+        }
+        yield* page.expect(save).toHaveAttribute("type", "submit");
+        yield* page.expect(save).toHaveAttribute("aria-busy", false);
+      }),
+    ));
+
   test("links to the dashboard's API keys page on the server in the form", () =>
     play(firstUse, () =>
       Effect.gen(function* () {

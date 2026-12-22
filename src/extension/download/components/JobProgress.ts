@@ -5,8 +5,9 @@ import { Html } from "effect/ui/html";
 
 import { isFinished, type Job, type JobState } from "../../../domain/Job.ts";
 import { formatBytes, formatEta, formatSpeed } from "../../shared/format.ts";
+import { button } from "../../../ui/IconButton.ts";
 import { pageHeading, STATE_BADGE, STATE_TONE, waiting } from "../../shared/parts.ts";
-import { BUTTON, CARD, FAILURE, HINT, PRIMARY_BUTTON } from "../../shared/styles.ts";
+import { CARD, FAILURE, HINT } from "../../shared/styles.ts";
 import { WatchJob } from "../queries/WatchJob.ts";
 import { JobsApi } from "../services/JobsApi.ts";
 import type { Watched } from "../services/watchJob.ts";
@@ -57,27 +58,39 @@ export const jobName = (job: Job): string =>
   job.fileName ?? URL.parse(job.url)?.pathname.split("/").filter(Boolean).pop() ?? job.url;
 
 /** A button for each change the job's state allows. */
-const controls = (h: Html.H<typeof ProgressMessage.Type>, job: Job, busy: boolean) => {
-  const button = (action: typeof Action.Type, label: string, style: string) =>
-    h.button
-      .key(action)
-      .class(style)
-      .attr("type", "button")
-      .disabled(busy)
-      .on("click", ProgressMessage.ClickedControl({ action }))
-      .children(label);
-
+const controls = (h: Html.H<typeof ProgressMessage.Type>, job: Job, busy: boolean) =>
   // A finished job has nothing to change, so it shows no empty row.
-  return isFinished(job.state)
+  isFinished(job.state)
     ? null
-    : h.div
-        .class("flex flex-wrap gap-2 pt-1")
-        .children(
-          job.state === "paused" ? button("resume", "Resume", PRIMARY_BUTTON) : null,
-          job.state === "paused" ? null : button("pause", "Pause", BUTTON),
-          button("cancel", "Cancel", BUTTON),
-        );
-};
+    : h.div.class("flex flex-wrap gap-2 pt-1").children(
+        job.state === "paused"
+          ? button(h, {
+              kind: "icon",
+              key: "resume",
+              label: "Resume",
+              icon: "resume",
+              tone: "primary",
+              disabled: busy,
+              onClick: ProgressMessage.ClickedControl({ action: "resume" }),
+            })
+          : button(h, {
+              kind: "icon",
+              key: "pause",
+              label: "Pause",
+              icon: "pause",
+              disabled: busy,
+              onClick: ProgressMessage.ClickedControl({ action: "pause" }),
+            }),
+        button(h, {
+          kind: "icon",
+          key: "cancel",
+          label: "Cancel",
+          icon: "cancel",
+          tone: "danger",
+          disabled: busy,
+          onClick: ProgressMessage.ClickedControl({ action: "cancel" }),
+        }),
+      );
 
 /** Name, state, bar and numbers of one job. */
 const details = (
@@ -97,7 +110,9 @@ const details = (
   const eta = moving ? formatEta(sizeBytes, doneBytes, speedBps) : null;
 
   return h.div.class(`${CARD} mt-5 space-y-4`).children(
-    h.p.class("break-all text-base font-semibold leading-snug").children(jobName(job)),
+    h.p
+      .class("font-mono text-[0.9375rem] leading-snug font-medium break-all")
+      .children(jobName(job)),
     h.p
       .class("flex items-center justify-between gap-4")
       .children(
@@ -110,12 +125,22 @@ const details = (
           : h.span.class("text-2xl font-semibold tabular-nums").children(`${percent}%`),
       ),
     // Without a value the bar moves, which only fits a transfer of unknown size.
-    h.progress.class("meter").attrs({
-      "aria-label": "Download progress",
-      max: "100",
-      value: percent === null ? (moving ? undefined : "0") : String(percent),
-      "data-state": state,
-    }),
+    // The host writes `value` as a property, and clearing it leaves 0, so the
+    // moving bar is its own element, made without one.
+    percent === null && moving
+      ? h.progress
+          .key("moving")
+          .class("meter")
+          .attrs({ "aria-label": "Download progress", max: "100", "data-state": state })
+      : h.progress
+          .key("still")
+          .class("meter")
+          .attrs({
+            "aria-label": "Download progress",
+            max: "100",
+            value: String(percent ?? 0),
+            "data-state": state,
+          }),
     h.p
       .class(`flex flex-wrap justify-between gap-x-4 tabular-nums ${HINT}`)
       .children(

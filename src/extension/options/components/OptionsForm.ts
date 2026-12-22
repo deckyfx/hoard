@@ -6,18 +6,8 @@ import { FormFocusInvalid } from "effect/ui/kit";
 import type { Caller } from "../../../domain/Auth.ts";
 import { HostAccess, SettingsStore } from "../../shared/Browser.ts";
 import { HoardClient, request } from "../../shared/HoardClient.ts";
-import {
-  BUTTON,
-  CARD,
-  ERROR,
-  FAILURE,
-  HINT,
-  INPUT,
-  LABEL,
-  PRIMARY_BUTTON,
-  SUCCESS,
-  WARNING,
-} from "../../shared/styles.ts";
+import { button } from "../../../ui/IconButton.ts";
+import { CARD, ERROR, FAILURE, HINT, INPUT, LABEL, SUCCESS, WARNING } from "../../shared/styles.ts";
 import {
   ALL_SITES,
   isDownloadable,
@@ -344,15 +334,14 @@ export const OptionsFormNoDeps = Html.component({
                   OptionsMessage.ChangedApiKey({ value: Redacted.make(value) }),
                 )
                 .on("blur", OptionsMessage.LeftField({ name: "apiKey" })),
-              h.button
-                .class(`${BUTTON} w-20 shrink-0`)
-                .attrs({
-                  type: "button",
-                  "aria-label": "Show API key",
-                  "aria-pressed": model.showKey ? "true" : "false",
-                })
-                .on("click", OptionsMessage.ToggledShowKey())
-                .children(model.showKey ? "Hide" : "Show"),
+              // One name, its state in `aria-pressed`, the glyph following it.
+              button(h, {
+                kind: "icon",
+                label: "Show API key",
+                icon: model.showKey ? "hide" : "show",
+                pressed: model.showKey,
+                onClick: OptionsMessage.ToggledShowKey(),
+              }),
             ),
             error("apiKey"),
             keysHint(h, fields.server.value),
@@ -386,13 +375,24 @@ export const OptionsFormNoDeps = Html.component({
           ),
         ),
         h.div.class("flex flex-wrap items-center gap-3").children(
-          h.button.class(PRIMARY_BUTTON).attr("type", "submit").disabled(busy).children("Save"),
-          h.button
-            .class(BUTTON)
-            .attr("type", "button")
-            .disabled(busy)
-            .on("click", OptionsMessage.ClickedTest())
-            .children(h.isRunning(TestConnection) ? "Testing…" : "Test connection"),
+          button(h, {
+            kind: "icon-text",
+            tone: "primary",
+            type: "submit",
+            label: "Save",
+            icon: "save",
+            busy: h.isRunning(SaveSettings),
+            disabled: busy,
+          }),
+          button(h, {
+            kind: "icon-text",
+            label: "Test connection",
+            busyLabel: "Testing…",
+            icon: "test",
+            busy: h.isRunning(TestConnection),
+            disabled: busy,
+            onClick: OptionsMessage.ClickedTest(),
+          }),
           // Always in the accessibility tree (`sr-only`, not `hidden`), so screen readers
           // hear what appears in it.
           h.p

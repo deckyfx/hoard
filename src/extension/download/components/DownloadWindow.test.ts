@@ -143,6 +143,18 @@ describe("DownloadWindow", () => {
       }),
     ));
 
+  test("confirms with icon and text, and keeps Settings as plain text", () =>
+    play({}, () =>
+      Effect.gen(function* () {
+        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+        yield* window.expect(download).toHaveAttribute("type", "submit");
+        yield* window.expect(download).toHaveAttribute("title", false);
+        yield* window.expect(Locator.inside(download, Locator.tag("svg"))).toExist();
+        const settings = role("button", { name: "Settings" });
+        yield* window.expect(Locator.inside(settings, Locator.tag("svg"))).toBeAbsent();
+      }),
+    ));
+
   test("lists recent jobs from the toolbar and reopens one", () =>
     play({}, ({ runtime, state }) =>
       Effect.gen(function* () {
@@ -157,7 +169,11 @@ describe("DownloadWindow", () => {
           ),
         );
         const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: null, jobId: null });
-        yield* window.click(role("button", { name: "Show old.zip" }));
+        // A row's button is an icon, named and explained by its label.
+        const show = role("button", { name: "Show old.zip" });
+        yield* window.expect(show).toHaveAttribute("title", "Show old.zip");
+        yield* window.expect(Locator.inside(show, Locator.tag("svg"))).toExist();
+        yield* window.click(show);
         yield* window.expect(status).toHaveText("Queued");
         yield* window.expect(role("progressbar", { name: "Download progress" })).toExist();
         // The address now names the job, so a refresh stays on it.
