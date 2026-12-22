@@ -46,6 +46,19 @@ Every key may use the jobs API; only a signed-in admin manages keys. Revoking a
 key, signing out or resetting a password never touches a job: its downloads
 carry on, and only its open progress streams close.
 
+### Quick reference
+
+- `hoard help` lists the commands: `serve` (the default), `key`, `admin` and `healthcheck`.
+- Health: `GET /api/health` answers `{"status":"ok","name":"hoard"}` without a key.
+  `hoard healthcheck` asks `127.0.0.1` on `SERVER_PORT` (default 3000), prints nothing and exits 0
+  when it answers, else exits 1 with one line saying why. It needs no secret and makes no files;
+  the Docker image runs it as its `HEALTHCHECK`.
+- Add a download with an API key; only `url` is required (`fileName`, `tags`, `referer`,
+  `userAgent` and `cookies` are optional):
+  `curl -X POST http://127.0.0.1:3000/api/jobs -H "Authorization: Bearer hk_..." -H "Content-Type: application/json" -d '{"url":"https://example.org/file.iso"}'`
+- Hosts on a private address need `ALLOWED_HOSTS`, and the Docker specifics are in
+  `deploy/README.md`.
+
 Behind a proxy, forward the browser's own host with its port (nginx
 `$http_host`, not `$host`); see `deploy/README.md`.
 

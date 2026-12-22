@@ -225,6 +225,19 @@ reviews:
         out an admin, a signed-in change accepted from another origin, a stored secret, token or
         password in plain text or in a log, or a job changed by a revoke, logout, expiry, reset
         or admin removal.
+
+        Settled design for the command line and the container, so do not report it: `hoard
+        healthcheck` always asks http://127.0.0.1:$SERVER_PORT/api/health (the image binds
+        0.0.0.0, so loopback reaches it; a server bound to one other address would look down
+        to it, as documented), needs no secret, opens no database and prints nothing unless it
+        fails, then one line on stderr; its 3 s timeout covers the whole answer and a redirect
+        is a failure. `hoard help`, `--help`, `-h` exit 0 and an unknown first argument exits 1,
+        both before anything reads the secret or the database; `hoard` alone and `hoard serve`
+        serve. A create request needs only `url`: `tags` and `cookies` default to empty, and
+        every constraint on them still holds when they are sent. The event stream sends
+        `X-Accel-Buffering: no` (Elysia adds `Cache-Control: no-cache`) so nginx need not turn
+        buffering off. The shutdown log lines are fixed text, never a setting or a secret, and a
+        second SIGINT or SIGTERM of either kind while stopping forces an immediate exit (fixed line, exit 1), so a stop stuck on a download can always be ended; this is deliberate, like a second Ctrl+C. The nginx sample keeps `proxy_buffering off` as a safety net even though Hoard sends the header; do not report rollback to older images.
     - path: "src/scripts/e2e/**"
       instructions: >-
         This is an end-to-end test harness, not production code. It intentionally spawns the

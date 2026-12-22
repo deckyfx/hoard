@@ -4,6 +4,7 @@ import { sse, t } from "elysia";
 import { TooManyStreams } from "../../domain/ApiKey.ts";
 import {
   cookieBytes,
+  type CreateJob,
   DASHBOARD,
   type Job,
   type JobCreator,
@@ -28,23 +29,27 @@ const createBody = t.Object({
   fileName: t.Optional(
     t.String({ pattern: "^[^\\x00-\\x1f]*$", maxLength: LIMITS.fileNameLength }),
   ),
-  tags: t.Array(t.String({ pattern: "^[^\\x00-\\x1f]*$", maxLength: LIMITS.tagLength }), {
-    maxItems: 32,
-  }),
+  tags: t.Optional(
+    t.Array(t.String({ pattern: "^[^\\x00-\\x1f]*$", maxLength: LIMITS.tagLength }), {
+      maxItems: 32,
+    }),
+  ),
   referer: t.Optional(line),
   userAgent: t.Optional(line),
-  cookies: t.Array(
-    t.Object({
-      domain: line,
-      path: line,
-      name: line,
-      value: line,
-      secure: t.Boolean(),
-      httpOnly: t.Boolean(),
-      hostOnly: t.Boolean(),
-      expirationDate: t.Optional(t.Number()),
-    }),
-    { maxItems: 500 },
+  cookies: t.Optional(
+    t.Array(
+      t.Object({
+        domain: line,
+        path: line,
+        name: line,
+        value: line,
+        secure: t.Boolean(),
+        httpOnly: t.Boolean(),
+        hostOnly: t.Boolean(),
+        expirationDate: t.Optional(t.Number()),
+      }),
+      { maxItems: 500 },
+    ),
   ),
 });
 
@@ -85,10 +90,12 @@ export const jobRoutes = (access: Access) =>
     .post(
       "/jobs",
       async ({ request, set, body, status }) => {
+        // Both lists may be left out of the request: a job needs only its url.
+        const input: CreateJob = { ...body, tags: body.tags ?? [], cookies: body.cookies ?? [] };
         const result = await access.authorize({ request, set }, "caller", (who) =>
-          cookieBytes(body.cookies) > LIMITS.cookieBytes
+          cookieBytes(input.cookies) > LIMITS.cookieBytes
             ? Effect.fail(new UrlRefused({ reason: "The cookies for this URL are too large" }))
-            : Jobs.use((jobs) => jobs.create(body, creatorOf(who))),
+            : Jobs.use((jobs) => jobs.create(input, creatorOf(who))),
         );
         return result.ok ? result.value : status(result.code, result.body);
       },
@@ -144,5 +151,9 @@ export const jobRoutes = (access: Access) =>
             .pipe(Stream.interruptWhen(over), Stream.ensuring(Effect.sync(release)));
         }),
       );
-      return result.ok ? jobEvents(result.value) : status(result.code, result.body);
+      if (!result.ok) return status(result.code, result.body);
+      // Elysia adds `Cache-Control: no-cache`; this one tells nginx not to buffer the stream,
+      // so a proxy needs no `proxy_buffering off`.
+      set.headers["x-accel-buffering"] = "no";
+      return jobEvents(result.value);
     });

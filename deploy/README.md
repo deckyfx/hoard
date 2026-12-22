@@ -31,8 +31,10 @@ hosts that may be private (`ALLOWED_HOSTS`) and the concurrency
 (`MAX_CONCURRENT`); copy `.env.example` and uncomment what you need. Hoard
 starts without it.
 
-On another machine, copy `compose.yaml` there, build or load the image on it
-(`HOARD_IMAGE` names another image or tag), and run the same commands.
+`build: ..` in `compose.yaml` builds from the repository root, so it works only inside the
+repository. On another machine, copy the whole repository there, or load a prebuilt image on
+it (`docker save` and `docker load`), name it with `HOARD_IMAGE` and copy `compose.yaml`
+alone: an image that is already there is used and nothing is built. Then run the same commands.
 
 ### The secret
 
@@ -169,14 +171,61 @@ The secret is printed once. `hoard key list` and `hoard key revoke <name>`
 manage keys. Every key may use the jobs API; only an admin manages keys.
 Revoking a key leaves its downloads running.
 
+## Quick reference
+
+- Health: `GET http://<host>:3000/api/health` answers `{"status":"ok","name":"hoard"}` with no
+  key. The image checks it itself with `hoard healthcheck` (no curl or wget in the image):
+  every 30 s, 3 s to answer, and `docker compose ps` shows `healthy` or `unhealthy`. The command
+  prints nothing and exits 0 when the server answers, and exits 1 with one line saying why when it
+  does not. It always asks `127.0.0.1` and the port in `SERVER_PORT`, so keep `SERVER_HOST` at the
+  image's `0.0.0.0`: bound to one other address, the server would look down to it.
+- Add a download from a script, with an API key (see above); only `url` is required, and
+  `fileName`, `tags`, `referer`, `userAgent` and `cookies` are optional:
+
+  ```sh
+  curl -X POST http://localhost:3000/api/jobs \
+    -H "Authorization: Bearer hk_..." -H "Content-Type: application/json" \
+    -d '{"url":"https://example.org/file.iso"}'
+  ```
+
+- `hoard help` lists the commands: `serve` (the default), `key`, `admin` and `healthcheck`.
+
+### Downloading from a private address
+
+Hoard refuses hosts that resolve to private or local addresses, such as a NAS or another
+machine on your network. List the host exactly as it appears in the URL (no wildcards; a host
+name or an IP address) in `.env`, then recreate the container:
+
+```sh
+echo 'ALLOWED_HOSTS=192.168.1.20,nas.lan' >> .env
+docker compose up -d
+```
+
+Inside the container, `localhost` is the container itself. How to reach the machine Docker runs
+on depends on where Docker runs.
+
+- **Docker Desktop (macOS, Windows):** use `host.docker.internal`, both in the URL and in
+  `ALLOWED_HOSTS`. The compose network's gateway is inside Docker's own virtual machine, not your
+  computer, so it does not reach a server running on your machine.
+- **Docker Engine on Linux:** the Docker host is the gateway of the compose network. Find it with
+  `docker network inspect deploy_default --format '{{(index .IPAM.Config 0).Gateway}}'` (the
+  network is named after the compose project, which is the folder name, `deploy`, unless you set
+  `-p`). Use that address, often `172.x.0.1`, both in the URL and in `ALLOWED_HOSTS`.
+
+Either way, the server on the host must listen on that address, not only on `127.0.0.1`.
+
 ## Behind a reverse proxy
 
 Hoard serves plain HTTP. Whether to put TLS in front of it is your choice; over
 plain http the key and cookies cross the network unencrypted, so keep that to a
 network you trust.
 
-If a proxy sits in front, keep progress events flowing, and pass the address
-the browser used: the dashboard's changes are refused unless their `Origin`
+If a proxy sits in front, pass the address the browser used and allow the progress
+stream to stay open. Hoard sends `X-Accel-Buffering: no` and `Cache-Control: no-cache` on that
+stream, which nginx honours; keep `proxy_buffering off` in the proxy anyway, so live progress
+does not depend on which Hoard image is running, and so proxies that ignore the header work too.
+
+The dashboard's changes are refused unless their `Origin`
 matches `X-Forwarded-Host`, or `Host` when that header is absent. This holds for
 the setup page too, which signs the new admin in: without the header it is refused
 with 403. The session

@@ -9,18 +9,36 @@ import { assertStoredCookiesReadable, resolveSecret, SECRET_FILE } from "./auth/
 import { SetupKey, settleSetupKey } from "./auth/setup-key.ts";
 import { runCommand } from "./cli/index.ts";
 import { readPassword } from "./cli/password.ts";
+import { checkHealth, entryOf, handleStopSignals, USAGE } from "./cli/standalone.ts";
 import { storageLayer } from "./db/index.ts";
 import { jobsLayer } from "./jobs/index.ts";
 import { Admins } from "./ports/Admins.ts";
 
 /**
- * `hoard` serves; `hoard key …` and `hoard admin …` manage access and exit.
- * Only serving needs the secret, so the commands never read or make it.
+ * `hoard` serves; `hoard key …` and `hoard admin …` manage access and exit; `hoard healthcheck`
+ * and `hoard help` need no database either. Only serving needs the secret, so the commands
+ * never read or make it.
  */
 const main = async (args: ReadonlyArray<string>): Promise<void> => {
-  const storage = storageLayer(envConfig.DATABASE_PATH);
+  const entry = entryOf(args);
+  if (entry.kind === "help") return console.log(USAGE);
+  if (entry.kind === "unknown") {
+    console.error(`${entry.reason}\n\n${USAGE}`);
+    process.exitCode = 1;
+    return;
+  }
+  if (entry.kind === "healthcheck") {
+    // The only output is the reason it failed, so a container log stays quiet.
+    const unhealthy = await checkHealth(envConfig.SERVER_PORT);
+    if (unhealthy !== null) {
+      console.error(`unhealthy: ${unhealthy}`);
+      process.exitCode = 1;
+    }
+    return;
+  }
 
-  if (args.length > 0) {
+  const storage = storageLayer(envConfig.DATABASE_PATH);
+  if (entry.kind !== "serve") {
     const command = runCommand(args, envConfig.DATABASE_PATH, readPassword);
     await Effect.runPromise(command.pipe(Effect.provide(storage)));
     return;
@@ -63,13 +81,25 @@ const main = async (args: ReadonlyArray<string>): Promise<void> => {
   });
   console.log(`Hoard listening on http://${app.server?.hostname}:${app.server?.port}`);
 
+  // One line when a stop is asked for and one when it is done: a stop that hangs on a running
+  // download is then visible in the log. Fixed text only, never a setting or a secret.
   const stop = async (): Promise<void> => {
-    await app.stop(true);
-    await runtime.dispose();
+    console.log("Hoard is stopping");
+    try {
+      await app.stop(true);
+      await runtime.dispose();
+    } catch {
+      // Fixed text: what an error says can quote a setting or a secret.
+      console.error("Hoard could not stop cleanly");
+      process.exit(1);
+    }
+    console.log("Hoard has stopped");
     process.exit(0);
   };
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
+  handleStopSignals(stop, () => {
+    console.error("Hoard is stopping now, without waiting");
+    process.exit(1);
+  });
 };
 
 // No top-level await: the bytecode build does not support it.

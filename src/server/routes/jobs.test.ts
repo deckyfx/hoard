@@ -93,6 +93,100 @@ describe("request limits", () => {
     expect((await post(9)).status).toBe(400);
   });
 
+  describe("a job needs only its url", () => {
+    const create = (body: object) =>
+      createApp(testRuntime()).handle(
+        new Request("http://localhost/api/jobs", {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${TEST_KEY}` },
+          body: JSON.stringify(body),
+        }),
+      );
+    const cookie = {
+      domain: "example.com",
+      path: "/",
+      name: "sid",
+      value: "1",
+      secure: false,
+      httpOnly: false,
+      hostOnly: true,
+    };
+
+    test("adds a job from the url alone, with no tags", async () => {
+      const response = await create({ url: "https://example.com/a" });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ url: "https://example.com/a", tags: [] });
+    });
+
+    test("hands Jobs.create empty lists, not missing ones, and leaves given lists alone", async () => {
+      const received: unknown[] = [];
+      const runtime = ManagedRuntime.make(
+        Layer.merge(
+          memoryStorage,
+          Layer.succeed(Jobs, {
+            create: (input) => {
+              received.push(input);
+              return Effect.succeed(job);
+            },
+            get: () => Effect.succeed(job),
+            list: Effect.succeed([job]),
+            pause: () => Effect.die("unused"),
+            resume: () => Effect.die("unused"),
+            cancel: () => Effect.die("unused"),
+            watch: () => Stream.succeed(job),
+          }),
+        ),
+      );
+      const send = (body: object) =>
+        createApp(runtime).handle(
+          new Request("http://localhost/api/jobs", {
+            method: "POST",
+            headers: { "content-type": "application/json", authorization: `Bearer ${TEST_KEY}` },
+            body: JSON.stringify(body),
+          }),
+        );
+      try {
+        expect((await send({ url: "https://example.com/a" })).status).toBe(200);
+        expect(
+          (await send({ url: "https://example.com/a", tags: ["iso"], cookies: [cookie] })).status,
+        ).toBe(200);
+      } finally {
+        await runtime.dispose();
+      }
+      expect(received[0]).toMatchObject({ url: "https://example.com/a", tags: [], cookies: [] });
+      expect(received[1]).toMatchObject({ tags: ["iso"], cookies: [cookie] });
+    });
+
+    test("still takes tags and cookies when they are sent", async () => {
+      const response = await create({
+        url: "https://example.com/a",
+        tags: ["iso"],
+        cookies: [cookie],
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ tags: ["iso"] });
+    });
+
+    test("still checks the tags and the cookies it is given", async () => {
+      const url = "https://example.com/a";
+      expect((await create({ url, tags: ["x".repeat(65)] })).status).toBe(422);
+      expect((await create({ url, tags: "iso" })).status).toBe(422);
+      expect((await create({ url, tags: Array(33).fill("t") })).status).toBe(422);
+      expect((await create({ url, cookies: [{ ...cookie, name: "a\nb" }] })).status).toBe(422);
+      expect((await create({ url, cookies: [{ name: "sid" }] })).status).toBe(422);
+      expect((await create({ url, cookies: Array(501).fill(cookie) })).status).toBe(422);
+    });
+
+    test("applies the cookie size limit when tags are left out", async () => {
+      const big = Array.from({ length: 9 }, (_, i) => ({
+        ...cookie,
+        name: `c${i}`,
+        value: "x".repeat(8000),
+      }));
+      expect((await create({ url: "https://example.com/a", cookies: big })).status).toBe(400);
+    });
+  });
+
   test("refuses long tags", async () => {
     const response = await createApp(testRuntime()).handle(
       new Request("http://localhost/api/jobs", {
@@ -145,6 +239,20 @@ describe("event stream", () => {
     await reader.cancel();
     for (let i = 0; i < 100 && !state.released; i += 1) await Bun.sleep(10);
     expect(state.released).toBe(true);
+  });
+
+  test("tells a proxy not to buffer the stream", async () => {
+    const { app } = paused();
+    const response = await app.handle(
+      new Request("http://localhost/api/jobs/j1/events", {
+        headers: { authorization: `Bearer ${TEST_KEY}` },
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toStartWith("text/event-stream");
+    expect(response.headers.get("x-accel-buffering")).toBe("no");
+    expect(response.headers.get("cache-control")).toBe("no-cache");
+    await response.body!.cancel();
   });
 
   test("limits how many streams one key holds, and frees them on close", async () => {
