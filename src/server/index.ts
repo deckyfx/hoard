@@ -5,7 +5,7 @@ import { Effect, Layer, ManagedRuntime } from "effect";
 import { LIMITS } from "../domain/Job.ts";
 import { envConfig } from "../env-config.ts";
 import { createApp } from "./app.ts";
-import { resolveSecret } from "./auth/secret-file.ts";
+import { assertStoredCookiesReadable, resolveSecret, SECRET_FILE } from "./auth/secret-file.ts";
 import { SetupKey, settleSetupKey } from "./auth/setup-key.ts";
 import { runCommand } from "./cli/index.ts";
 import { readPassword } from "./cli/password.ts";
@@ -28,10 +28,17 @@ const main = async (args: ReadonlyArray<string>): Promise<void> => {
 
   // The folder that holds the database also holds the secret and the setup key.
   const dataDir = dirname(envConfig.DATABASE_PATH);
+  const secret = resolveSecret(envConfig.HOARD_SECRET, dataDir, envConfig.DATABASE_PATH);
+  // Before the runtime: it would fail the jobs whose cookies this secret cannot read.
+  await assertStoredCookiesReadable(
+    secret,
+    envConfig.HOARD_SECRET === undefined ? SECRET_FILE : "HOARD_SECRET",
+    envConfig.DATABASE_PATH,
+  );
   const runtime = ManagedRuntime.make(
     jobsLayer({
       downloadDir: envConfig.DOWNLOAD_DIR,
-      secret: resolveSecret(envConfig.HOARD_SECRET, dataDir, envConfig.DATABASE_PATH),
+      secret,
       aria2cPath: envConfig.ARIA2C_PATH,
       allowedHosts: envConfig.ALLOWED_HOSTS,
       concurrency: envConfig.MAX_CONCURRENT,

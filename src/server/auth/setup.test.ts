@@ -15,9 +15,17 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { Effect } from "effect";
+
 import { envConfig } from "../../env-config.ts";
 import { closeDatabase, openDatabase } from "../db/database.ts";
-import { resolveSecret, SECRET_FILE, storedCookieCount } from "./secret-file.ts";
+import { makeCookieCipher } from "../jobs/cookieCipher.ts";
+import {
+  assertStoredCookiesReadable,
+  resolveSecret,
+  SECRET_FILE,
+  storedCookieCount,
+} from "./secret-file.ts";
 import { SETUP_KEY_FILE, SetupKey, settleSetupKey } from "./setup-key.ts";
 
 const folders: string[] = [];
@@ -240,6 +248,123 @@ const storeWith = (dir: string, cookies: ReadonlyArray<boolean>): string => {
   return path;
 };
 
+/**
+ * A real database in `dir` with `count` jobs holding real stored cookies, sealed with
+ * the production cipher under `secret`.
+ */
+const sealedStoreWith = async (dir: string, secret: string, count: number): Promise<string> => {
+  const path = join(dir, "hoard.db");
+  const cipher = await Effect.runPromise(makeCookieCipher(secret));
+  const sqlite = openDatabase(path);
+  try {
+    for (let index = 0; index < count; index += 1) {
+      const sealed = await Effect.runPromise(
+        cipher.seal(`sealed-${index}`, [
+          {
+            domain: "example.com",
+            path: "/",
+            name: "session",
+            value: "never-printed",
+            secure: true,
+            httpOnly: true,
+            hostOnly: true,
+          },
+        ]),
+      );
+      sqlite
+        .query(
+          `INSERT INTO jobs (id, url, state, tags, done_bytes, speed_bps, created_at, cookies)
+           VALUES (?, 'https://example.com/f', 'queued', '[]', 0, 0, '2026-01-01T00:00:00.000Z', ?)`,
+        )
+        .run(`sealed-${index}`, sealed);
+    }
+  } finally {
+    closeDatabase(sqlite);
+  }
+  return path;
+};
+
+/** The refusal of a start, or `""` when it starts. */
+const refusal = async (
+  secret: string,
+  source: "HOARD_SECRET" | "secret.key",
+  path: string,
+): Promise<string> => {
+  try {
+    await assertStoredCookiesReadable(secret, source, path);
+    return "";
+  } catch (error) {
+    return error instanceof Error ? error.message : "refused";
+  }
+};
+
+describe("the secret must decrypt the stored cookies", () => {
+  const stored = "a".repeat(40);
+  const other = "b".repeat(40);
+
+  test("an obsolete secret.key with cookies made under another secret refuses, naming count, source and remedies", async () => {
+    const dir = folder();
+    const path = await sealedStoreWith(dir, other, 2);
+    writeFileSync(join(dir, SECRET_FILE), `${stored}\n`);
+    // The file exists and is long enough: the old existence test would have accepted it.
+    const secret = resolveSecret(undefined, dir, path);
+    const message = await refusal(secret, "secret.key", path);
+    expect(message).toContain("2 jobs");
+    expect(message).toContain("secret.key");
+    expect(message).toContain("set HOARD_SECRET to the value they were stored with");
+    expect(message).toContain("restore the matching secret.key");
+    expect(message).toContain("Forgot HOARD_SECRET / lost secret.key");
+    expect(message).not.toContain(stored);
+    expect(message).not.toContain(other);
+    expect(message).not.toContain("never-printed");
+  });
+
+  test("a HOARD_SECRET that differs from the stored one refuses", async () => {
+    const dir = folder();
+    const path = await sealedStoreWith(dir, stored, 1);
+    const message = await refusal(other, "HOARD_SECRET", path);
+    expect(message).toContain("1 job ");
+    expect(message).toContain("from HOARD_SECRET");
+  });
+
+  test("the right HOARD_SECRET, or the right secret.key, starts", async () => {
+    const dir = folder();
+    const path = await sealedStoreWith(dir, stored, 3);
+    expect(await refusal(resolveSecret(stored, dir, path), "HOARD_SECRET", path)).toBe("");
+    writeFileSync(join(dir, SECRET_FILE), `${stored}\n`);
+    expect(await refusal(resolveSecret(undefined, dir, path), "secret.key", path)).toBe("");
+  });
+
+  test("a store with no cookies starts, a new store still gets a secret.key, and nothing is changed", async () => {
+    const dir = folder();
+    const path = storeWith(dir, [false, false]);
+    const before = Bun.file(path).size;
+    const secret = resolveSecret(undefined, dir, path);
+    expect(await refusal(secret, "secret.key", path)).toBe("");
+    expect(Bun.file(path).size).toBe(before);
+    const fresh = folder();
+    const made = resolveSecret(undefined, fresh, join(fresh, "hoard.db"));
+    expect(await refusal(made, "secret.key", join(fresh, "hoard.db"))).toBe("");
+    expect(readFileSync(join(fresh, SECRET_FILE), "utf8")).toBe(`${made}\n`);
+  });
+
+  test("checks at most 1000 jobs, and says there may be more", async () => {
+    const dir = folder();
+    const path = await sealedStoreWith(dir, stored, 1001);
+    expect(await refusal(other, "HOARD_SECRET", path)).toContain("1000 or more jobs");
+    expect(await refusal(stored, "HOARD_SECRET", path)).toBe("");
+  });
+
+  test("counts every undecryptable job, and leaves the database as it was", async () => {
+    const dir = folder();
+    const path = await sealedStoreWith(dir, stored, 3);
+    const before = readFileSync(path);
+    expect(await refusal(other, "HOARD_SECRET", path)).toContain("3 jobs");
+    expect(storedCookieCount(path)).toBe(3);
+    expect(readFileSync(path).equals(before)).toBe(true);
+  });
+});
+
 describe("the secret and the stored cookies", () => {
   test("a new store, with no file or an empty one, gets a new secret", () => {
     const missing = folder();
@@ -364,6 +489,69 @@ describe("the command line without a secret", () => {
     expect(await list.exited).toBe(0);
     expect(existsSync(join(dir, SECRET_FILE))).toBe(false);
   });
+
+  test("serving with a secret that cannot decrypt the stored cookies stops and changes nothing", async () => {
+    const dir = folder();
+    const stored = "c".repeat(40);
+    const path = await sealedStoreWith(dir, stored, 2);
+    const env = {
+      PATH: Bun.env["PATH"] ?? "",
+      DATABASE_PATH: path,
+      DOWNLOAD_DIR: join(dir, "downloads"),
+      SERVER_PORT: "0",
+    };
+    const before = readFileSync(path);
+    // An obsolete secret.key that exists and is long enough, and a different HOARD_SECRET.
+    writeFileSync(join(dir, SECRET_FILE), `${"d".repeat(40)}\n`);
+    const attempts: Array<Record<string, string>> = [env, { ...env, HOARD_SECRET: "e".repeat(40) }];
+    for (const attempt of attempts) {
+      const serve = spawnHoard([], attempt, dir, { timeout: 20_000 });
+      expect(await serve.exited).toBe(1);
+      const said = await new Response(serve.stderr).text();
+      expect(said).toContain("2 jobs");
+      expect(said).toContain("cannot decrypt");
+      expect(said).not.toContain("d".repeat(40));
+      expect(said).not.toContain("e".repeat(40));
+      expect(said).not.toContain(stored);
+    }
+    expect(readFileSync(join(dir, SECRET_FILE), "utf8")).toBe(`${"d".repeat(40)}\n`);
+    expect(existsSync(join(dir, SETUP_KEY_FILE))).toBe(false);
+    expect(readFileSync(path).equals(before)).toBe(true);
+  });
+
+  /** A port nothing listens on right now. */
+  const freePort = (): number => {
+    const probe = Bun.serve({ port: 0, fetch: () => new Response() });
+    const port = probe.port ?? 0;
+    void probe.stop(true);
+    return port;
+  };
+
+  // Starting for real needs aria2c: only where one is installed.
+  const aria2 = Bun.env["ARIA2C_PATH"] || Bun.which("aria2c") || undefined;
+  test.skipIf(aria2 === undefined)(
+    "serving with the secret that encrypted the stored cookies starts",
+    async () => {
+      const dir = folder();
+      const stored = "c".repeat(40);
+      const path = await sealedStoreWith(dir, stored, 2);
+      const env = {
+        PATH: Bun.env["PATH"] ?? "",
+        DATABASE_PATH: path,
+        DOWNLOAD_DIR: join(dir, "downloads"),
+        ARIA2C_PATH: aria2 ?? "aria2c",
+        SERVER_PORT: String(freePort()),
+        HOARD_SECRET: stored,
+      };
+      const serve = spawnHoard([], env, dir);
+      const reader = serve.stdout.getReader();
+      const first = await Promise.race([reader.read(), Bun.sleep(15_000).then(() => undefined)]);
+      serve.kill();
+      await serve.exited;
+      const said = first?.value ? new TextDecoder().decode(first.value) : "";
+      expect(said).toContain("Hoard listening");
+    },
+  );
 
   test("a HOARD_SECRET in an .env file of the working directory does not count", async () => {
     const dir = folder();

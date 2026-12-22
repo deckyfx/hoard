@@ -75,7 +75,7 @@ reviews:
         /data and /downloads owned by uid 1000 and a new named volume copies that ownership
         (checked with a real zero-config run); `HOARD_SECRET` is resolved once, at boot, in
         src/server/index.ts (`resolveSecret`: the environment value, else `secret.key` beside
-        the database, made once and reused, and only made when no job holds stored cookies) and the command line never reads it; the wizard
+        the database, made once and reused, and only made when no job holds stored cookies; then `assertStoredCookiesReadable` tries to decrypt the stored cookies with that secret, read-only and before the job runtime starts, and the server refuses to start if any cannot be read; an existing secret is never trusted just because it exists) and the command line never reads it; the wizard
         is not replaced by the dashboard early, because nothing refetches the session between
         making the account and the last step; Hoard runs on Linux (the Docker image) and
         macOS, not Windows, so file-mode tests are POSIX-only.
@@ -188,9 +188,16 @@ reviews:
         accepted. HOARD_SECRET is optional; without it <data folder>/secret.key (hex, mode 0600)
         is made on first start, reused, and never printed. A new secret is made only when the
         database holds no stored cookies (checked read-only before the job runtime starts): with
-        stored cookies and no secret the server refuses to start, naming both remedies and the
-        count, since a new secret would orphan them for good; the command line never reads or
-        makes the secret. This is pre-1.0: breaking changes to the
+        stored cookies and no secret the server refuses to start, since a new secret would
+        orphan them for good. Whatever secret is resolved (HOARD_SECRET, else secret.key, else a
+        new one) must decrypt the stored cookies, checked read-only with the real cookie cipher
+        (up to 1000 jobs) before the runtime starts; if any cannot be read the server refuses to
+        start, naming the count, the source of the secret and both remedies (set HOARD_SECRET to
+        the value they were stored with, or restore the matching secret.key), because starting
+        would fail those jobs and clear their cookies for good. The last resort, clearing the
+        cookies, is in deploy/README.md with a warning about partial files. The command line
+        never reads, makes or checks the secret. A setup request with a missing or empty
+        setupKey, or no body, gets 403, and 422 is only for a caller that holds the key. This is pre-1.0: breaking changes to the
         database, the API or the setup flow are accepted, with no migration path.
 
         Accepted for now, so do not report them: the login backoff (after 5 failures in a row,

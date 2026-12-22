@@ -36,12 +36,19 @@ const loginBody = t.Object({
   password: t.String({ minLength: 1, maxLength: PASSWORD.maxBytes }),
 });
 
-const setupBody = t.Object({
-  setupKey: t.String({ minLength: 1, maxLength: 200 }),
-  username: t.String({ minLength: 1, maxLength: 64 }),
-  // Characters here; the store refuses more than the byte limit before it hashes.
-  password: t.String({ minLength: 1, maxLength: PASSWORD.maxBytes }),
-});
+/**
+ * Every field is optional, and so is the body: a caller without the setup key must
+ * meet its 403, whatever else is missing, and Elysia's schema check runs before the
+ * handler. The route asks for the username and password only once the key has matched.
+ */
+const setupBody = t.Optional(
+  t.Object({
+    setupKey: t.Optional(t.String({ maxLength: 200 })),
+    username: t.Optional(t.String({ maxLength: 64 })),
+    // Characters here; the store refuses more than the byte limit before it hashes.
+    password: t.Optional(t.String({ maxLength: PASSWORD.maxBytes })),
+  }),
+);
 
 const keyBody = t.Object({ name: t.String({ pattern: NAME_PATTERN }) });
 
@@ -133,16 +140,26 @@ export const sessionRoutes = (
             if (!fromSameOrigin(request)) return yield* new CrossOrigin();
             // No back-off and no counter on a wrong key: it has 192 random bits, so
             // guessing is hopeless, and a counter would let anyone lock the owner out.
-            if (!setup.matches(body.setupKey)) {
+            if (!setup.matches(body?.setupKey ?? "")) {
               // Never the key sent: people paste passwords into the wrong box.
               console.warn("Setup failed: wrong setup key");
               return yield* new SetupKeyWrong();
             }
-            const problem = usernameProblem(body.username);
+            // The caller holds the key, so a missing or empty field is theirs to hear about.
+            const { username, password } = body ?? {};
+            if (
+              username === undefined ||
+              username === "" ||
+              password === undefined ||
+              password === ""
+            ) {
+              return yield* new InvalidUsername({ reason: "Enter a username and a password" });
+            }
+            const problem = usernameProblem(username);
             if (problem !== null) return yield* new InvalidUsername({ reason: problem });
             if (!setupChecks.begin()) return yield* new LoginBusy();
             const session = yield* admins
-              .insertFirstAdmin(body.username, body.password)
+              .insertFirstAdmin(username, password)
               .pipe(Effect.ensuring(Effect.sync(() => setupChecks.end())));
             if (!setup.retire()) {
               console.warn(

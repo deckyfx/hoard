@@ -2,6 +2,10 @@ import { Database } from "bun:sqlite";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { Effect } from "effect";
+
+import { makeCookieCipher } from "../jobs/cookieCipher.ts";
+
 /** The file the stored-cookie secret is kept in, inside the data folder. */
 export const SECRET_FILE = "secret.key";
 
@@ -20,15 +24,28 @@ const readSecret = (path: string): string => {
   return secret;
 };
 
+/** Where a resolved secret came from. */
+export type SecretSource = "HOARD_SECRET" | typeof SECRET_FILE;
+
+/** The most stored cookie blobs the decryption check reads. */
+const CHECK_LIMIT = 1000;
+
+/** A stored cookie blob and the job it belongs to (the id is bound into the encryption). */
+interface StoredCookies {
+  readonly id: string;
+  readonly sealed: Uint8Array;
+}
+
 /**
- * How many jobs in the database hold stored (encrypted) cookies. Reads only: the
- * file is opened read-only, and nothing is created or migrated, so a missing file,
- * an empty one or an old layout without the column is a store with none.
- *
- * @param databasePath - SQLite file; need not exist.
+ * Reads the stored cookie blobs, at most `limit`, and how many jobs hold some.
+ * Reads only: the file is opened read-only, and nothing is created or migrated, so
+ * a missing file, an empty one or an old layout without the column is a store with none.
  */
-export const storedCookieCount = (databasePath: string): number => {
-  if (!existsSync(databasePath)) return 0;
+const readStoredCookies = (
+  databasePath: string,
+  limit: number,
+): { readonly total: number; readonly rows: ReadonlyArray<StoredCookies> } => {
+  if (!existsSync(databasePath)) return { total: 0, rows: [] };
   const sqlite = new Database(databasePath, { readonly: true });
   try {
     sqlite.run("PRAGMA busy_timeout = 5000");
@@ -37,14 +54,73 @@ export const storedCookieCount = (databasePath: string): number => {
         "SELECT count(*) AS found FROM pragma_table_info('jobs') WHERE name = 'cookies'",
       )
       .get();
-    if (!column || column.found === 0) return 0;
+    if (!column || column.found === 0) return { total: 0, rows: [] };
     const held = sqlite
       .query<{ held: number }, []>("SELECT count(*) AS held FROM jobs WHERE cookies IS NOT NULL")
       .get();
-    return held?.held ?? 0;
+    const rows = sqlite
+      .query<{ id: string; cookies: Uint8Array }, [number]>(
+        "SELECT id, cookies FROM jobs WHERE cookies IS NOT NULL ORDER BY seq LIMIT ?",
+      )
+      .all(limit)
+      .map((row) => ({ id: row.id, sealed: new Uint8Array(row.cookies) }));
+    return { total: held?.held ?? 0, rows };
   } finally {
     sqlite.close();
   }
+};
+
+/**
+ * How many jobs in the database hold stored (encrypted) cookies. Reads only; see
+ * {@link readStoredCookies}.
+ *
+ * @param databasePath - SQLite file; need not exist.
+ */
+export const storedCookieCount = (databasePath: string): number =>
+  readStoredCookies(databasePath, 0).total;
+
+/**
+ * Refuses a secret that cannot read the cookies already stored. Existence of a
+ * secret proves nothing: `secret.key` may be obsolete, and `HOARD_SECRET` may differ
+ * from the value the cookies were made under. So it decrypts the stored blobs with
+ * the real cookie cipher (the one the scheduler uses), reading the database
+ * read-only and changing nothing. Run it after resolving the secret and before the
+ * job runtime starts, which would otherwise fail those jobs and clear their cookies.
+ *
+ * At most 1000 blobs are tried, all of them counted, so the work stays small.
+ *
+ * @param secret - The resolved secret. Never printed.
+ * @param source - Where it came from, named in the refusal.
+ * @param databasePath - The database; need not exist.
+ * @throws Error naming how many jobs cannot be read, the source and both remedies.
+ */
+export const assertStoredCookiesReadable = async (
+  secret: string,
+  source: SecretSource,
+  databasePath: string,
+): Promise<void> => {
+  const { total, rows } = readStoredCookies(databasePath, CHECK_LIMIT);
+  if (rows.length === 0) return;
+  const cipher = await Effect.runPromise(makeCookieCipher(secret));
+  let unreadable = 0;
+  for (const row of rows) {
+    const readable = await Effect.runPromise(
+      cipher.open(row.id, row.sealed).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      ),
+    );
+    if (!readable) unreadable += 1;
+  }
+  if (unreadable === 0) return;
+  const count =
+    total > rows.length
+      ? `${unreadable} or more jobs`
+      : `${unreadable} job${unreadable === 1 ? "" : "s"}`;
+  const where = source === "HOARD_SECRET" ? "HOARD_SECRET" : `${SECRET_FILE} beside the database`;
+  throw new Error(
+    `${databasePath} holds stored cookies of ${count} that the secret from ${where} cannot decrypt: it is not the one that encrypted them. Starting would fail those downloads and clear their cookies for good, so Hoard is not starting. Either set HOARD_SECRET to the value they were stored with, or restore the matching ${SECRET_FILE} beside the database from a backup (and unset a HOARD_SECRET that differs). If that secret is gone for good, see "Forgot HOARD_SECRET / lost secret.key" in deploy/README.md.`,
+  );
 };
 
 /**

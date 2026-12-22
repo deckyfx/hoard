@@ -94,11 +94,24 @@ describe("POST /api/setup", () => {
     expect((await post({ setupKey: key, ...ACCOUNT })).status).toBe(200);
   });
 
-  test("a missing or empty key is refused before anything else", async () => {
-    const { post, admins } = fresh();
-    expect((await post(ACCOUNT)).status).toBe(422);
-    expect((await post({ setupKey: "", ...ACCOUNT })).status).toBe(422);
+  test("a missing or empty key, or no body at all, is refused with 403 before anything else", async () => {
+    const { app, post, key, admins } = fresh();
+    for (const body of [ACCOUNT, { setupKey: "", ...ACCOUNT }, { setupKey: "" }, {}]) {
+      const response = await post(body);
+      expect(response.status).toBe(403);
+      expect(response.headers.get("set-cookie")).toBeNull();
+    }
+    // No body, and a body that is not JSON.
+    const bare = await call(app, "/api/setup", { method: "POST", origin: TEST_ORIGIN });
+    expect(bare.status).toBe(403);
     expect(await admins()).toEqual([]);
+    // Only a caller that has the key hears about a missing username or password.
+    for (const body of [{ setupKey: key }, { setupKey: key, username: ACCOUNT.username }]) {
+      expect((await post(body)).status).toBe(422);
+    }
+    expect((await post({ setupKey: key, username: "", password: "x" })).status).toBe(422);
+    expect(await admins()).toEqual([]);
+    expect((await post({ setupKey: key, ...ACCOUNT })).status).toBe(200);
   });
 
   test("with no key issued, nothing matches, not even an empty one", async () => {

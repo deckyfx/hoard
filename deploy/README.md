@@ -44,16 +44,45 @@ set `HOARD_SECRET` to at least 32 characters; it then wins and no file is made.
 
 #### Forgot HOARD_SECRET / lost secret.key
 
-Hoard never makes a new secret over stored cookies. If the database holds the
-cookies of unfinished downloads and neither `HOARD_SECRET` nor `secret.key` is
-there, it refuses to start and says how many downloads are affected, because a
-new secret could not read them and they would be lost for good. Either set
-`HOARD_SECRET` to the value it had, or restore `secret.key` beside the database
-(`/data/secret.key`) from a backup, then start again. A store with no stored
-cookies (new, or every download finished) starts and makes a secret as usual.
+Hoard never starts on a secret that cannot read the cookies already stored. Before
+it starts any download, it tries to decrypt the stored cookies of unfinished
+downloads with the secret it resolved: `HOARD_SECRET` when set, else `secret.key`
+(made on first start only when no cookies are stored). If any cannot be read, for
+example because `secret.key` is obsolete, because `HOARD_SECRET` differs from the
+value they were stored with, or because both are gone, Hoard refuses to start and
+says how many downloads are affected and whether the secret came from
+`HOARD_SECRET` or `secret.key`. It prints no secret and changes nothing: starting
+would fail those downloads and clear their cookies for good. Either set
+`HOARD_SECRET` to the value they were stored with (or unset one that differs), or
+restore the matching `secret.key` beside the database (`/data/secret.key`) from a
+backup, then start again. A store with no stored cookies (new, or every download
+finished), or whose cookies all decrypt, starts as usual.
+
 If the secret is gone for good, those cookies are gone with it. Clear them while
-Hoard is stopped, and Hoard then starts with a new secret (those downloads
-resume without cookies). Run the update inside the service, so it reaches the
+Hoard is stopped, and Hoard then starts with the secret it resolves (those
+downloads then have no cookies).
+
+**Warning: clearing cookies can cost the partial downloads.** A download that needs
+its cookies fails when it restarts without them, and Hoard then deletes its partial
+files and marks the job failed. If that partial progress matters, copy
+`/downloads/.hoard/partial` aside before you restart (it sits in the volume or host
+folder mounted at `/downloads`). With the default named volume, this copies it to
+`hoard-partial` in the current folder, for a volume or a host folder alike:
+
+```
+docker compose stop
+docker compose run --rm --no-deps --user root -v "$PWD":/backup --entrypoint sh hoard -c \
+  "cp -a /downloads/.hoard/partial /backup/hoard-partial && chown -R $(id -u):$(id -g) /backup/hoard-partial"
+```
+
+With a host folder (`HOARD_DOWNLOADS=/srv/hoard/downloads`, as below), you can also
+copy it straight from the host, with Hoard stopped:
+
+```
+sudo cp -a /srv/hoard/downloads/.hoard/partial ~/hoard-partial
+```
+
+Then clear the cookies. Run the update inside the service, so it reaches the
 database wherever you keep it (a volume or a host folder, mounted at `/data`):
 
 ```
