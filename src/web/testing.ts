@@ -1,0 +1,238 @@
+/** The real server app in memory, a cookie jar and fakes, for tests of the dashboard. */
+import { Database } from "bun:sqlite";
+import { tmpdir } from "node:os";
+
+import { treaty } from "@elysiajs/eden";
+import { Effect, Layer, ManagedRuntime, Schedule, Stream } from "effect";
+import { Router } from "effect/ui";
+import { TestHost } from "effect/ui/testing";
+
+import { ApiClient } from "../client/ApiClient.ts";
+import {
+  InvalidJobState,
+  type Job,
+  JobNotFound,
+  type JobState,
+  UrlRefused,
+} from "../domain/Job.ts";
+import { type App, createApp } from "../server/app.ts";
+import type { LoginLimiter } from "../server/auth/limits.ts";
+import { type Storage, storageContext } from "../server/db/index.ts";
+import { migrateDatabase } from "../server/db/migrate.ts";
+import { Jobs } from "../server/ports/Jobs.ts";
+import { SESSION_COOKIE } from "../server/routes/access.ts";
+import { memoryStorage, TEST_ADMIN, TEST_ORIGIN } from "../server/testing.ts";
+import { AppRoute } from "./routes.ts";
+import { Clipboard } from "./shared/CopyButton.ts";
+
+/** Ids of the keys every test database holds, in the order they were made. */
+export const LAPTOP_KEY_ID = 1;
+export const DESKTOP_KEY_ID = 2;
+
+/** A job with plain defaults; `id` and what the test cares about are given. */
+export const job = (fields: Partial<Job> & Pick<Job, "id">): Job => ({
+  url: `https://files.example.com/${fields.id}.iso`,
+  fileName: null,
+  state: "queued",
+  tags: [],
+  sizeBytes: null,
+  doneBytes: 0,
+  speedBps: 0,
+  error: null,
+  createdAt: "2026-12-20T10:00:00.000Z",
+  createdBy: "dashboard",
+  createdByKeyId: null,
+  ...fields,
+});
+
+/** One job in each state, newest first, with the creators the rows name. */
+export const EVERY_STATE: ReadonlyArray<Job> = [
+  job({
+    id: "downloading",
+    fileName: "ubuntu.iso",
+    state: "downloading",
+    sizeBytes: 4 * 1024 ** 3,
+    doneBytes: 1024 ** 3,
+    speedBps: 8 * 1024 ** 2,
+    createdBy: "laptop",
+    createdByKeyId: LAPTOP_KEY_ID,
+  }),
+  job({ id: "queued", fileName: "queued.zip", createdBy: "laptop", createdByKeyId: LAPTOP_KEY_ID }),
+  job({
+    id: "paused",
+    fileName: "paused.mkv",
+    state: "paused",
+    sizeBytes: 1000,
+    doneBytes: 250,
+    createdBy: "desktop",
+    createdByKeyId: DESKTOP_KEY_ID,
+  }),
+  job({ id: "done", fileName: "done.pdf", state: "done", sizeBytes: 2048, doneBytes: 2048 }),
+  job({
+    id: "failed",
+    fileName: "failed.bin",
+    state: "failed",
+    error: "The server answered 404",
+    createdBy: null,
+  }),
+  job({ id: "cancelled", fileName: "cancelled.tar", state: "cancelled" }),
+];
+
+/** Jobs over a map, seeded newest first, that move by the server's rules and download nothing. */
+const seededJobs = (seed: ReadonlyArray<Job>) =>
+  Layer.sync(Jobs, () => {
+    // Insertion order is oldest first, as the list's reverse expects.
+    const jobs = new Map<string, Job>([...seed].reverse().map((one) => [one.id, one]));
+    const get = (id: string) =>
+      Effect.suspend(() => {
+        const found = jobs.get(id);
+        return found ? Effect.succeed(found) : Effect.fail(new JobNotFound({ id }));
+      });
+    const move = (id: string, allowed: (state: JobState) => boolean, state: JobState) =>
+      get(id).pipe(
+        Effect.flatMap((found) => {
+          if (!allowed(found.state)) {
+            return Effect.fail(new InvalidJobState({ id, state: found.state }));
+          }
+          const next = { ...found, state, speedBps: 0 };
+          jobs.set(id, next);
+          return Effect.succeed(next);
+        }),
+      );
+    const unfinished = (state: JobState) =>
+      state !== "done" && state !== "failed" && state !== "cancelled";
+    return {
+      create: (input, creator) =>
+        Effect.suspend(() => {
+          const host = URL.parse(input.url)?.hostname ?? "";
+          if (host === "localhost" || host.startsWith("127.") || host.startsWith("192.168.")) {
+            return Effect.fail(new UrlRefused({ reason: `${host} is a private or local address` }));
+          }
+          const created: Job = job({
+            id: crypto.randomUUID(),
+            url: input.url,
+            fileName: input.fileName ?? null,
+            createdAt: new Date().toISOString(),
+            ...creator,
+          });
+          jobs.set(created.id, created);
+          return Effect.succeed(created);
+        }),
+      get,
+      list: Effect.sync(() => [...jobs.values()].reverse()),
+      pause: (id) => move(id, (state) => unfinished(state) && state !== "paused", "paused"),
+      resume: (id) => move(id, (state) => state === "paused", "queued"),
+      cancel: (id) => move(id, unfinished, "cancelled"),
+      watch: (id) => Stream.fromEffect(get(id)),
+    };
+  });
+
+/** Stores with no admin and no keys, as on a fresh install. */
+const emptyStorage: Layer.Layer<Storage> = Layer.effectContext(
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const sqlite = new Database(":memory:");
+      migrateDatabase(sqlite, tmpdir());
+      return sqlite;
+    }),
+    (sqlite) => Effect.sync(() => sqlite.close(true)),
+  ).pipe(Effect.map(storageContext)),
+);
+
+/** What a test server starts with. */
+export interface ServerSetup {
+  readonly jobs?: ReadonlyArray<Job>;
+  /** A fresh install: no admin and no keys. */
+  readonly fresh?: boolean;
+  readonly loginLimiter?: LoginLimiter;
+  /** Where the dashboard starts. */
+  readonly url?: string;
+}
+
+/**
+ * The real app in memory behind a browser-like fetch: it keeps the session
+ * cookie as a browser would, and sends this server's `Origin` with every
+ * request that changes something. Its `layer` provides what the entry module
+ * does, over `TestHost`.
+ */
+export const testServer = ({
+  jobs = [],
+  fresh = false,
+  loginLimiter,
+  url = "/",
+}: ServerSetup = {}) => {
+  const runtime = ManagedRuntime.make(
+    Layer.merge(seededJobs(jobs), fresh ? emptyStorage : memoryStorage),
+  );
+  const app = createApp(runtime, loginLimiter ? { loginLimiter } : {});
+  const state = {
+    cookie: null as string | null,
+    /** Every request, as `METHOD /path`. */
+    requests: [] as Array<string>,
+    /** What was copied. */
+    copied: [] as Array<string>,
+  };
+
+  const send = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const outgoing = new Request(input, init);
+    const headers = new Headers(outgoing.headers);
+    if (state.cookie !== null) headers.set("cookie", state.cookie);
+    if (outgoing.method !== "GET" && outgoing.method !== "HEAD") headers.set("origin", TEST_ORIGIN);
+    state.requests.push(`${outgoing.method} ${new URL(outgoing.url).pathname}`);
+    const response = await app.handle(new Request(outgoing, { headers }));
+    const setCookie = response.headers.get("set-cookie");
+    if (setCookie !== null) {
+      const token = new Bun.CookieMap(setCookie).get(SESSION_COOKIE);
+      state.cookie = token ? `${SESSION_COOKIE}=${token}` : null;
+    }
+    return response;
+  };
+  const fetcher = Object.assign(send, { preconnect: fetch.preconnect });
+
+  const client = treaty<App>(TEST_ORIGIN, { fetcher, parseDate: false });
+
+  const layer = Layer.mergeAll(
+    Layer.succeed(ApiClient, client),
+    Layer.succeed(Clipboard, {
+      write: (text) => Effect.sync(() => void state.copied.push(text)),
+    }),
+    Router.memory({ routes: AppRoute, url }),
+  ).pipe(Layer.provideMerge(TestHost.layer()));
+
+  /** Signs in as the test admin before the dashboard mounts. */
+  const signIn = async (): Promise<void> => {
+    const response = await send(`${TEST_ORIGIN}/api/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(TEST_ADMIN),
+    });
+    if (response.status !== 200) throw new Error(`Sign-in refused: ${response.status}`);
+  };
+
+  /** Revokes a key, as another tab would. */
+  const revoke = async (name: string): Promise<void> => {
+    const response = await send(`${TEST_ORIGIN}/api/keys/${name}`, { method: "DELETE" });
+    if (response.status !== 200) throw new Error(`Revoke refused: ${response.status}`);
+  };
+
+  /** Ends the session on the server only, as an expiry would; the page still holds its cookie. */
+  const expireSession = async (): Promise<void> => {
+    const cookie = state.cookie;
+    await send(`${TEST_ORIGIN}/api/logout`, { method: "POST" });
+    state.cookie = cookie;
+  };
+
+  return { app, runtime, state, layer, signIn, revoke, expireSession, requests: state.requests };
+};
+
+/**
+ * Retries a check until it passes, for up to five seconds. The server's
+ * answers arrive outside the app, after a step has settled: argon2 runs on
+ * its own thread, and polls run on the real clock.
+ */
+export const eventually = <E, R>(check: Effect.Effect<void, E, R>): Effect.Effect<void, E, R> =>
+  // A failed expectation throws, so it arrives as a defect; the last one is kept.
+  Effect.sandbox(check).pipe(
+    Effect.retry({ schedule: Schedule.spaced("25 millis"), times: 200 }),
+    Effect.catch(Effect.failCause),
+  );

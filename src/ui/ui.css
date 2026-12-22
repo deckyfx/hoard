@@ -1,0 +1,68 @@
+/*
+ * Shared look of Hoard's pages: the fonts and the icon-button tooltip.
+ * Import it after Tailwind. The fonts are bundled, never fetched from a CDN:
+ * the server is one executable, and extension pages may not load remote code.
+ * Latin only, to keep the files small; `swap` shows text at once.
+ */
+
+/* Inter (OFL-1.1), the variable weight axis. */
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* Geist Mono (OFL-1.1), for addresses, file names and keys. */
+@font-face {
+  font-family: "Geist Mono Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+
+:root {
+  /* A fallback font shown before the bundled one loads keeps Inter's x-height. */
+  font-size-adjust: from-font;
+  font-feature-settings: "cv11", "ss01";
+}
+
+/*
+ * An icon button's tooltip where the browser opens hints on interest. Placed
+ * above its button where anchor positioning exists; elsewhere the browser
+ * centres it, which still reads.
+ */
+.hint {
+  padding: 0.25rem 0.5rem;
+  border: 0;
+  border-radius: 0.375rem;
+  background: light-dark(#0f172a, #f1f5f9);
+  color: light-dark(#fff, #0f172a);
+  font-size: 0.75rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+@supports (position-area: block-start) {
+  .hint {
+    inset: auto;
+    margin: 0 0 0.375rem;
+    position-area: block-start;
+    position-try-fallbacks: flip-block;
+  }
+}

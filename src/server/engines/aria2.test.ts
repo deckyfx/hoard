@@ -26,7 +26,7 @@ import { Layer } from "effect";
 
 import { jobsLayerWith } from "../jobs/index.ts";
 import type { Lookup } from "../jobs/hostGuard.ts";
-import { cookie, memoryRepository, request, startJobs } from "../jobs/testKit.testing.ts";
+import { cookie, CREATOR, memoryRepository, request, startJobs } from "../jobs/testKit.testing.ts";
 import { content, startFixture, startTrap } from "./fixture.testing.ts";
 
 setDefaultTimeout(60_000);
@@ -127,7 +127,7 @@ const download = async (
   address: string,
   extra: Parameters<typeof request>[1] = {},
 ) => {
-  const job = await jobs.run((service) => service.create(request(address, extra)));
+  const job = await jobs.run((service) => service.create(request(address, extra), CREATOR));
   return jobs.until(job.id, (next) => next.state === "done" || next.state === "failed");
 };
 
@@ -176,7 +176,7 @@ describe("aria2 downloads", () => {
     writeFileSync(notes, "");
     const jobs = start();
     const created = await jobs.run((service) =>
-      service.create(request(url("/file/a.bin?size=1000"))),
+      service.create(request(url("/file/a.bin?size=1000")), CREATOR),
     );
 
     await jobs.until(created.id, (next) => next.state === "paused");
@@ -202,7 +202,7 @@ describe("aria2 downloads", () => {
     const { downloadDir, start, staging, file } = setup({ aria2cPath: fake });
     const jobs = start();
     const created = await jobs.run((service) =>
-      service.create(request(url("/file/a.bin?size=1000"))),
+      service.create(request(url("/file/a.bin?size=1000")), CREATOR),
     );
     while (!existsSync(join(staging(created.id), "done.bin"))) await Bun.sleep(10);
 
@@ -284,6 +284,7 @@ describe("cookies", () => {
           cookies: [cookie("a.test", "session", "cookie-secret")],
           referer: "http://a.test/referer-token",
         }),
+        CREATOR,
       ),
     );
     await jobs.until(job.id, (next) => next.doneBytes > 0);
@@ -475,7 +476,7 @@ describe("pause, restart and cancel", () => {
   /** Starts a slow download and waits until part of it has arrived. */
   const startSlow = async (options: ReturnType<typeof setup>, extra = "") => {
     const jobs = options.start();
-    const job = await jobs.run((service) => service.create(request(slow(extra))));
+    const job = await jobs.run((service) => service.create(request(slow(extra)), CREATOR));
     await jobs.until(job.id, (next) => next.doneBytes > 500_000);
     return { jobs, id: job.id };
   };

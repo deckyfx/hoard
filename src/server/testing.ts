@@ -1,35 +1,65 @@
+import { Database } from "bun:sqlite";
+import { tmpdir } from "node:os";
+
+import { drizzle } from "drizzle-orm/bun-sqlite";
 import { Effect, Layer, ManagedRuntime, Stream } from "effect";
 
-import { type ApiKeyInfo, Unauthorized } from "../domain/ApiKey.ts";
 import { InvalidJobState, type Job, JobNotFound, type JobState } from "../domain/Job.ts";
-import { ApiKeys } from "./ports/ApiKeys.ts";
+import { hashSecret } from "./auth/secret.ts";
+import { type Storage, storageContext } from "./db/index.ts";
+import { migrateDatabase } from "./db/migrate.ts";
+import { admins, apiKeys } from "./db/schema.ts";
 import { Jobs } from "./ports/Jobs.ts";
+import { SESSION_COOKIE } from "./routes/access.ts";
 
-/** Secrets the fake key store accepts. */
-export const TEST_ADMIN_KEY = "hk_test_admin";
-export const TEST_READ_KEY = "hk_test_read";
+/** A key every test database holds, named `laptop`. */
+export const TEST_KEY = "hk_test_laptop";
 
-const info = (name: string, scopes: ApiKeyInfo["scopes"]): ApiKeyInfo => ({
-  name,
-  scopes,
-  createdAt: "2026-01-01T00:00:00.000Z",
-  revokedAt: null,
-});
+/** A second key every test database holds, named `desktop`. */
+export const TEST_OTHER_KEY = "hk_test_desktop";
 
-const KEYS: Readonly<Record<string, ApiKeyInfo>> = {
-  [TEST_ADMIN_KEY]: info("admin", ["admin"]),
-  [TEST_READ_KEY]: info("reader", ["jobs:read"]),
+/** The admin every test database holds. */
+export const TEST_ADMIN = { username: "owner", password: "correct horse battery" } as const;
+
+/** Where test requests go, and the `Origin` a page of that server sends. */
+export const TEST_ORIGIN = "http://localhost";
+
+/** Hashed once per test process: argon2id is slow on purpose. */
+let adminHash: string | undefined;
+
+/** A migrated in-memory database with {@link TEST_KEY}, {@link TEST_OTHER_KEY} and {@link TEST_ADMIN}. */
+export const memoryDatabase = (): Database => {
+  const sqlite = new Database(":memory:");
+  migrateDatabase(sqlite, tmpdir());
+  const db = drizzle(sqlite);
+  const createdAt = "2026-01-01T00:00:00.000Z";
+  db.insert(apiKeys)
+    .values([
+      { name: "laptop", hash: hashSecret(TEST_KEY), createdAt },
+      { name: "desktop", hash: hashSecret(TEST_OTHER_KEY), createdAt },
+    ])
+    .run();
+  adminHash ??= Bun.password.hashSync(TEST_ADMIN.password, { algorithm: "argon2id" });
+  db.insert(admins)
+    .values({
+      username: TEST_ADMIN.username,
+      passwordHash: adminHash,
+      createdAt,
+      updatedAt: createdAt,
+    })
+    .run();
+  return sqlite;
 };
 
-const fakeApiKeys = Layer.succeed(ApiKeys, {
-  authenticate: (secret) => {
-    const key = KEYS[secret];
-    return key ? Effect.succeed(key) : Effect.fail(new Unauthorized());
-  },
-  create: (name, scopes) => Effect.succeed({ secret: `hk_test_${name}`, info: info(name, scopes) }),
-  list: Effect.succeed(Object.values(KEYS)),
-  revoke: () => Effect.succeed(false),
-});
+/**
+ * The real stores over {@link memoryDatabase}, closed with the Layer. Each
+ * runtime that builds it gets a database of its own.
+ */
+export const memoryStorage: Layer.Layer<Storage> = Layer.effectContext(
+  Effect.acquireRelease(Effect.sync(memoryDatabase), (sqlite) =>
+    Effect.sync(() => sqlite.close(true)),
+  ).pipe(Effect.map(storageContext)),
+);
 
 /** In-memory jobs that never download anything. */
 const fakeJobs = Layer.sync(Jobs, () => {
@@ -53,7 +83,7 @@ const fakeJobs = Layer.sync(Jobs, () => {
     );
 
   return {
-    create: (input) =>
+    create: (input, creator) =>
       Effect.sync(() => {
         const job: Job = {
           id: crypto.randomUUID(),
@@ -66,6 +96,7 @@ const fakeJobs = Layer.sync(Jobs, () => {
           speedBps: 0,
           error: null,
           createdAt: new Date().toISOString(),
+          ...creator,
         };
         jobs.set(job.id, job);
         return job;
@@ -80,5 +111,77 @@ const fakeJobs = Layer.sync(Jobs, () => {
   };
 });
 
-/** A runtime over the fakes, for tests of the routes and their clients. */
-export const testRuntime = () => ManagedRuntime.make(Layer.merge(fakeJobs, fakeApiKeys));
+/**
+ * A runtime over fake jobs and the real stores, for tests of the routes and
+ * their clients.
+ *
+ * @param storage - The stores; {@link memoryStorage} unless given.
+ */
+export const testRuntime = (storage: Layer.Layer<Storage> = memoryStorage) =>
+  ManagedRuntime.make(Layer.merge(fakeJobs, storage));
+
+/** Something that answers requests, such as the app. */
+interface Handler {
+  handle(request: Request): Promise<Response>;
+}
+
+/** What a test request carries. */
+export interface Call {
+  readonly method?: string;
+  /** Sent as `Authorization: Bearer …`. */
+  readonly key?: string;
+  /** The whole `Cookie` header, as {@link signIn} returns it. */
+  readonly cookie?: string;
+  readonly origin?: string;
+  /** Sent as JSON. */
+  readonly body?: object;
+  readonly headers?: Readonly<Record<string, string>>;
+  /** Scheme and host; {@link TEST_ORIGIN} unless given. */
+  readonly url?: string;
+}
+
+/** Sends one request to `app` in memory. */
+export const call = (app: Handler, path: string, options: Call = {}): Promise<Response> => {
+  const headers: Record<string, string> = { ...options.headers };
+  if (options.key) headers["authorization"] = `Bearer ${options.key}`;
+  if (options.cookie) headers["cookie"] = options.cookie;
+  if (options.origin) headers["origin"] = options.origin;
+  if (options.body) headers["content-type"] = "application/json";
+  return app.handle(
+    new Request(`${options.url ?? TEST_ORIGIN}${path}`, {
+      method: options.method ?? "GET",
+      headers,
+      ...(options.body ? { body: JSON.stringify(options.body) } : {}),
+    }),
+  );
+};
+
+/**
+ * Signs in as {@link TEST_ADMIN}, or as `credentials`, the way the dashboard
+ * does.
+ *
+ * @returns The `Cookie` header to send with later requests.
+ * @throws When the sign-in is refused.
+ */
+export const signIn = async (
+  app: Handler,
+  credentials: { readonly username: string; readonly password: string } = TEST_ADMIN,
+): Promise<string> => {
+  const response = await call(app, "/api/login", {
+    method: "POST",
+    origin: TEST_ORIGIN,
+    body: credentials,
+  });
+  if (response.status !== 200) throw new Error(`Sign-in refused: ${response.status}`);
+  const token = new Bun.CookieMap(response.headers.get("set-cookie") ?? "").get(SESSION_COOKIE);
+  if (!token) throw new Error("Sign-in set no cookie");
+  return `${SESSION_COOKIE}=${token}`;
+};
+
+/**
+ * What `console.error` calls printed, as text. Uses `Bun.inspect`, which shows an
+ * `Error`'s message, stack and cause; `JSON.stringify` drops them, so a secret in an
+ * error object would pass a "not logged" check unseen.
+ */
+export const logText = (calls: ReadonlyArray<ReadonlyArray<unknown>>): string =>
+  calls.map((args) => args.map((arg) => Bun.inspect(arg)).join(" ")).join("\n");

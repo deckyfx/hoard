@@ -1,33 +1,50 @@
 import { Schema } from "effect";
 
-/** What an API key may do. `admin` includes the others. */
-export const Scope = Schema.Literals(["jobs:add", "jobs:read", "admin"]);
+/** Letters, digits, `.`, `_` and `-`, so a name is safe to print and type. */
+export const NAME_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$";
 
-/** Decoded form of {@link Scope}. */
-export type Scope = typeof Scope.Type;
-
-/** A key as it can be listed: never the secret or its hash. */
+/**
+ * A key as it can be listed: never the secret or its hash. Every active key may
+ * use the jobs API and `GET /api/me`; managing keys needs the admin sign-in.
+ */
 export const ApiKeyInfo = Schema.Struct({
+  /** Stable across a reused name; jobs record it as `createdByKeyId`. */
+  id: Schema.Finite,
   name: Schema.String,
-  scopes: Schema.Array(Scope),
   /** ISO 8601. */
   createdAt: Schema.String,
   revokedAt: Schema.NullOr(Schema.String),
+  /** ISO 8601, updated at most once a minute; `null` if never used. */
+  lastUsedAt: Schema.NullOr(Schema.String),
 });
 
 /** Decoded form of {@link ApiKeyInfo}. */
 export type ApiKeyInfo = typeof ApiKeyInfo.Type;
 
-/** Whether a key may perform an action that needs `scope`. */
-export const allows = (key: ApiKeyInfo, scope: Scope): boolean =>
-  key.scopes.includes("admin") || key.scopes.includes(scope);
+/** A new key: the secret is in this answer only, the server keeps its hash. */
+export const CreatedApiKey = Schema.Struct({
+  secret: Schema.String,
+  key: ApiKeyInfo,
+});
 
-/** The request has no key, or an unknown or revoked one. */
-export class Unauthorized extends Schema.TaggedError<Unauthorized>()("Unauthorized", {}) {}
+/** Decoded form of {@link CreatedApiKey}. */
+export type CreatedApiKey = typeof CreatedApiKey.Type;
 
-/** The key is valid but lacks the scope. */
-export class Forbidden extends Schema.TaggedError<Forbidden>()("Forbidden", {
-  scope: Scope,
+/**
+ * Why a request has no caller.
+ * - `missing`: no key and no sign-in
+ * - `key`: an unknown or revoked key
+ * - `session`: an unknown or expired sign-in
+ * - `admin-only`: a key, on a route that needs the admin sign-in
+ */
+export const UnauthorizedReason = Schema.Literals(["missing", "key", "session", "admin-only"]);
+
+/** Decoded form of {@link UnauthorizedReason}. */
+export type UnauthorizedReason = typeof UnauthorizedReason.Type;
+
+/** The request has no valid caller for what it asks. */
+export class Unauthorized extends Schema.TaggedError<Unauthorized>()("Unauthorized", {
+  reason: UnauthorizedReason,
 }) {}
 
 /** A key with this name already exists. */
@@ -35,7 +52,12 @@ export class ApiKeyExists extends Schema.TaggedError<ApiKeyExists>()("ApiKeyExis
   keyName: Schema.String,
 }) {}
 
-/** The key already holds as many progress streams as it may. */
+/** No active key has this name. */
+export class ApiKeyNotFound extends Schema.TaggedError<ApiKeyNotFound>()("ApiKeyNotFound", {
+  keyName: Schema.String,
+}) {}
+
+/** The caller already holds as many progress streams as it may. */
 export class TooManyStreams extends Schema.TaggedError<TooManyStreams>()("TooManyStreams", {
   limit: Schema.Finite,
 }) {}

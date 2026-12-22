@@ -17,6 +17,8 @@ const downloading: Job = {
   speedBps: 1024 * 1024,
   error: null,
   createdAt: "2026-01-01T00:00:00.000Z",
+  createdBy: "laptop",
+  createdByKeyId: 1,
 };
 
 const role = HtmlLocator.role;

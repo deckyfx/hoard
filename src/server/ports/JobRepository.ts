@@ -15,8 +15,10 @@ export interface ListedJob extends Omit<JobRecord, "cookies"> {
   readonly hasCookies: boolean;
 }
 
-/** Fields that can change after a job is added. */
-export type JobPatch = Partial<Omit<JobRecord, "id" | "createdAt">>;
+/** Fields that can change after a job is added. Who added it never changes. */
+export type JobPatch = Partial<
+  Omit<JobRecord, "id" | "createdAt" | "createdBy" | "createdByKeyId">
+>;
 
 /** Persistent job storage. Storage failures are defects. */
 export class JobRepository extends Context.Service<

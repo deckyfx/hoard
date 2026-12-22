@@ -1,18 +1,34 @@
 import { Database } from "bun:sqlite";
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, readlinkSync, rmSync, statSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { drizzle } from "drizzle-orm/bun-sqlite";
+import { migrate } from "drizzle-orm/bun-sqlite/migrator";
 import { Effect, Logger, Option } from "effect";
+import { TestClock } from "effect/testing";
 
+import { LoginFailed } from "../../domain/Auth.ts";
+import { hashSecret } from "../auth/secret.ts";
+import { Admins } from "../ports/Admins.ts";
 import { ApiKeys } from "../ports/ApiKeys.ts";
 import { type JobRecord, JobRepository } from "../ports/JobRepository.ts";
 import { openDatabase } from "./database.ts";
-import { MANIFEST_PATH, renderManifest } from "./embed-migrations.ts";
-import { storageLayer } from "./index.ts";
+import { MANIFEST_PATH, MIGRATIONS_DIR, renderManifest } from "./embed-migrations.ts";
+import { type Storage, storageLayer } from "./index.ts";
 import { makeJobRepository } from "./job-repository.ts";
+import { logText } from "../testing.ts";
+import { bestEffort } from "./best-effort.ts";
 
 let directory: string;
 let databasePath: string;
@@ -26,7 +42,7 @@ beforeEach(() => {
 afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
 /** Opens storage, runs one program and closes it again. */
-const run = <A, E>(program: Effect.Effect<A, E, JobRepository | ApiKeys>): Promise<A> =>
+const run = <A, E>(program: Effect.Effect<A, E, Storage>): Promise<A> =>
   Effect.runPromise(program.pipe(Effect.provide(storageLayer(databasePath), { local: true })));
 
 /** A queued job with cookies, overridden by `fields`. */
@@ -44,6 +60,8 @@ const record = (id: string, fields: Partial<JobRecord> = {}): JobRecord => ({
   referer: "https://example.com/",
   userAgent: null,
   cookies: new TextEncoder().encode("sealed-cookie-marker"),
+  createdBy: "laptop",
+  createdByKeyId: 1,
   ...fields,
 });
 
@@ -95,18 +113,23 @@ describe("JobRepository", () => {
     expect(Option.getOrThrow(found).cookies).toBeNull();
   });
 
-  test("never changes id or creation time", async () => {
+  test("never changes id, creation time or creator", async () => {
     const updated = await run(
       Effect.gen(function* () {
         const jobs = yield* JobRepository;
         yield* jobs.insert(record("one"));
         // A whole record type-checks as a patch.
-        const other = record("two", { createdAt: "2030-01-01T00:00:00.000Z" });
+        const other = record("two", {
+          createdAt: "2030-01-01T00:00:00.000Z",
+          createdBy: "dashboard",
+          createdByKeyId: null,
+        });
         return yield* jobs.update("one", other);
       }),
     );
     expect(updated.id).toBe("one");
     expect(updated.createdAt).toBe("2026-01-01T00:00:00.000Z");
+    expect(updated).toMatchObject({ createdBy: "laptop", createdByKeyId: 1 });
     expect(updated.url).toBe("https://example.com/two");
   });
 
@@ -170,44 +193,314 @@ describe("JobRepository", () => {
 
 describe("ApiKeys", () => {
   test("creates a key that authenticates after reopen, storing no secret", async () => {
-    const { secret, info } = await run(
-      ApiKeys.use((keys) => keys.create("chrome", ["jobs:add", "jobs:read", "jobs:add"])),
-    );
+    const { secret, key } = await run(ApiKeys.use((keys) => keys.create("chrome")));
     expect(secret).toMatch(/^hk_[A-Za-z0-9_-]{43}$/);
-    expect(info.scopes).toEqual(["jobs:add", "jobs:read"]);
-    expect(info.revokedAt).toBeNull();
-    expect(await run(ApiKeys.use((keys) => keys.authenticate(secret)))).toEqual(info);
+    expect(key).toMatchObject({ name: "chrome", revokedAt: null, lastUsedAt: null });
+    const used = await run(ApiKeys.use((keys) => keys.authenticate(secret)));
+    expect(used).toEqual({ ...key, lastUsedAt: expect.any(String) });
     expect(await onDisk(secret.slice(3))).toBe(false);
+  });
+
+  test("records a use after a successful check, at most once a minute", async () => {
+    const { secret } = await run(ApiKeys.use((keys) => keys.create("chrome")));
+    const lastUsed = async (when: string) => {
+      await run(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(Date.parse(when));
+          yield* ApiKeys.use((keys) => keys.authenticate(secret));
+        }).pipe(Effect.provide(TestClock.layer())),
+      );
+      return (await run(ApiKeys.use((keys) => keys.list)))[0]?.lastUsedAt;
+    };
+    expect(await lastUsed("2026-03-01T00:00:00.000Z")).toBe("2026-03-01T00:00:00.000Z");
+    expect(await lastUsed("2026-03-01T00:00:59.000Z")).toBe("2026-03-01T00:00:00.000Z");
+    expect(await lastUsed("2026-03-01T00:01:00.000Z")).toBe("2026-03-01T00:01:00.000Z");
+  });
+
+  test("a failed use record never fails the check, and is logged without a secret", async () => {
+    const { secret } = await run(ApiKeys.use((keys) => keys.create("chrome")));
+    // Another connection makes the write fail while every read still works.
+    const sqlite = new Database(databasePath);
+    sqlite.run(
+      `CREATE TRIGGER no_touch BEFORE UPDATE OF last_used_at ON api_keys
+       BEGIN SELECT RAISE(ABORT, 'disk I/O error near ${secret}'); END`,
+    );
+    sqlite.close(true);
+    const logged: unknown[][] = [];
+    const error = spyOn(console, "error").mockImplementation((...args) => void logged.push(args));
+    try {
+      const info = await run(ApiKeys.use((keys) => keys.authenticate(secret)));
+      expect(info).toMatchObject({ name: "chrome", lastUsedAt: null });
+    } finally {
+      error.mockRestore();
+    }
+    expect(logText(logged)).toContain("Could not record the use of an API key");
+    expect(logText(logged)).not.toContain(secret);
+    expect(logText(logged)).not.toContain("disk I/O");
   });
 
   test("rejects unknown and malformed secrets", async () => {
     for (const secret of ["", "hk_", "hk_unknown", "unknown"]) {
       const error = await run(ApiKeys.use((keys) => keys.authenticate(secret)).pipe(Effect.flip));
-      expect(error._tag).toBe("Unauthorized");
+      expect(error).toMatchObject({ _tag: "Unauthorized", reason: "key" });
     }
   });
 
   test("never authenticates a revoked key, and frees its name", async () => {
-    const first = await run(ApiKeys.use((keys) => keys.create("chrome", ["admin"])));
-    const taken = await run(
-      ApiKeys.use((keys) => keys.create("chrome", ["admin"])).pipe(Effect.flip),
-    );
+    const first = await run(ApiKeys.use((keys) => keys.create("chrome")));
+    const taken = await run(ApiKeys.use((keys) => keys.create("chrome")).pipe(Effect.flip));
     expect(taken._tag).toBe("ApiKeyExists");
 
-    expect(await run(ApiKeys.use((keys) => keys.revoke("chrome")))).toBe(true);
-    expect(await run(ApiKeys.use((keys) => keys.revoke("chrome")))).toBe(false);
-    const second = await run(ApiKeys.use((keys) => keys.create("chrome", ["jobs:read"])));
+    const revoked = await run(ApiKeys.use((keys) => keys.revoke("chrome")));
+    expect(Option.getOrThrow(revoked)).toMatchObject({
+      id: first.key.id,
+      revokedAt: expect.any(String),
+    });
+    expect(Option.isNone(await run(ApiKeys.use((keys) => keys.revoke("chrome"))))).toBe(true);
+    const second = await run(ApiKeys.use((keys) => keys.create("chrome")));
+    expect(second.key.id).not.toBe(first.key.id);
 
-    const revoked = await run(
+    const refused = await run(
       ApiKeys.use((keys) => keys.authenticate(first.secret)).pipe(Effect.flip),
     );
-    expect(revoked._tag).toBe("Unauthorized");
+    expect(refused._tag).toBe("Unauthorized");
     expect((await run(ApiKeys.use((keys) => keys.authenticate(second.secret)))).name).toBe(
       "chrome",
     );
 
     const list = await run(ApiKeys.use((keys) => keys.list));
     expect(list.map((key) => key.revokedAt !== null)).toEqual([true, false]);
+  });
+});
+
+describe("Admins", () => {
+  const PASSWORD = "correct horse battery";
+
+  /** Signs in as `username`. */
+  const login = (username = "owner", password = PASSWORD) =>
+    Admins.use((admins) => admins.login(username, password));
+
+  test("lists no admin until one is set, and never the hash", async () => {
+    expect(await run(Admins.use((admins) => admins.configured))).toBe(false);
+    expect(await run(Admins.use((admins) => admins.set("owner", PASSWORD)))).toBe("created");
+    expect(await run(Admins.use((admins) => admins.configured))).toBe(true);
+    const [admin] = await run(Admins.use((admins) => admins.list));
+    expect(Object.keys(admin ?? {}).sort()).toEqual(["createdAt", "updatedAt", "username"]);
+    expect(await onDisk(PASSWORD)).toBe(false);
+  });
+
+  test("refuses a short or an oversized password", async () => {
+    for (const password of ["short", "é".repeat(513)]) {
+      const error = await run(
+        Admins.use((admins) => admins.set("owner", password)).pipe(Effect.flip),
+      );
+      expect(error._tag).toBe("InvalidPassword");
+    }
+    expect(await run(Admins.use((admins) => admins.configured))).toBe(false);
+  });
+
+  test("signs in with a token stored only as a hash, and signs out", async () => {
+    await run(Admins.use((admins) => admins.set("owner", PASSWORD)));
+    const session = await run(login());
+    expect(session.token).toMatch(/^hs_[A-Za-z0-9_-]{43}$/);
+    expect(await onDisk(session.token.slice(3))).toBe(false);
+
+    const checked = await run(Admins.use((admins) => admins.authenticate(session.token)));
+    expect(checked).toMatchObject({
+      username: "owner",
+      sessionId: session.sessionId,
+      renewed: false,
+    });
+
+    const ended = await run(Admins.use((admins) => admins.logout(session.token)));
+    expect(Option.getOrThrow(ended).sessionId).toBe(session.sessionId);
+    const after = await run(
+      Admins.use((admins) => admins.authenticate(session.token)).pipe(Effect.flip),
+    );
+    expect(after).toMatchObject({ _tag: "Unauthorized", reason: "session" });
+  });
+
+  test("gives the same answer for an unknown user and a wrong password", async () => {
+    await run(Admins.use((admins) => admins.set("owner", PASSWORD)));
+    for (const [username, password] of [
+      ["owner", "wrong password"],
+      ["nobody", PASSWORD],
+    ] as const) {
+      const error = await run(login(username, password).pipe(Effect.flip));
+      expect(error).toEqual(new LoginFailed());
+    }
+  });
+
+  test("a reset changes the password and ends that admin's sessions only", async () => {
+    await run(Admins.use((admins) => admins.set("owner", PASSWORD)));
+    await run(Admins.use((admins) => admins.set("helper", PASSWORD)));
+    const owner = await run(login());
+    const helper = await run(login("helper"));
+
+    expect(await run(Admins.use((admins) => admins.set("owner", "a new password")))).toBe("reset");
+    const ended = await run(
+      Admins.use((admins) => admins.authenticate(owner.token)).pipe(Effect.flip),
+    );
+    expect(ended._tag).toBe("Unauthorized");
+    expect((await run(Admins.use((admins) => admins.authenticate(helper.token)))).username).toBe(
+      "helper",
+    );
+    expect((await run(login().pipe(Effect.flip)))._tag).toBe("LoginFailed");
+    expect((await run(login("owner", "a new password"))).username).toBe("owner");
+  });
+
+  test("removes an admin with its sessions, but never the last one", async () => {
+    await run(Admins.use((admins) => admins.set("owner", PASSWORD)));
+    await run(Admins.use((admins) => admins.set("helper", PASSWORD)));
+    const helper = await run(login("helper"));
+
+    await run(Admins.use((admins) => admins.remove("helper")));
+    const ended = await run(
+      Admins.use((admins) => admins.authenticate(helper.token)).pipe(Effect.flip),
+    );
+    expect(ended._tag).toBe("Unauthorized");
+
+    const missing = await run(Admins.use((admins) => admins.remove("helper")).pipe(Effect.flip));
+    expect(missing._tag).toBe("AdminNotFound");
+    const last = await run(Admins.use((admins) => admins.remove("owner")).pipe(Effect.flip));
+    expect(last._tag).toBe("LastAdmin");
+    expect(await run(Admins.use((admins) => admins.configured))).toBe(true);
+  });
+
+  test("renews a session on use at most once a day, and ends it after 30 days unused", async () => {
+    await run(Admins.use((admins) => admins.set("owner", PASSWORD)));
+    const day = 24 * 60 * 60 * 1000;
+    const start = Date.parse("2026-03-01T00:00:00.000Z");
+    const { token } = await run(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        return yield* login();
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+    const checkAt = (millis: number) =>
+      run(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(millis);
+          return yield* Admins.use((admins) => admins.authenticate(token));
+        }).pipe(Effect.provide(TestClock.layer())),
+      );
+
+    expect((await checkAt(start + day - 1)).renewed).toBe(false);
+    const renewed = await checkAt(start + day);
+    expect(renewed.renewed).toBe(true);
+    expect(renewed.expiresAt).toBe(new Date(start + 31 * day).toISOString());
+    expect((await checkAt(start + day + 1000)).renewed).toBe(false);
+
+    const expired = await run(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start + 31 * day);
+        return yield* Admins.use((admins) => admins.authenticate(token));
+      }).pipe(Effect.provide(TestClock.layer()), Effect.flip),
+    );
+    expect(expired).toMatchObject({ _tag: "Unauthorized", reason: "session" });
+  });
+
+  test("a failed renewal never fails a valid session, and is logged without a secret", async () => {
+    await run(Admins.use((admins) => admins.set("owner", PASSWORD)));
+    const day = 24 * 60 * 60 * 1000;
+    const start = Date.parse("2026-03-01T00:00:00.000Z");
+    const { token } = await run(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        return yield* login();
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+    // Another connection makes the renewal write fail while every read still works.
+    const sqlite = new Database(databasePath);
+    sqlite.run(
+      `CREATE TRIGGER no_renew BEFORE UPDATE OF expires_at ON sessions
+       BEGIN SELECT RAISE(ABORT, 'disk I/O error near ${token}'); END`,
+    );
+    sqlite.close(true);
+    const logged: unknown[][] = [];
+    const error = spyOn(console, "error").mockImplementation((...args) => void logged.push(args));
+    try {
+      const session = await run(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(start + day);
+          return yield* Admins.use((admins) => admins.authenticate(token));
+        }).pipe(Effect.provide(TestClock.layer())),
+      );
+      expect(session).toMatchObject({ username: "owner", renewed: false });
+      expect(session.expiresAt).toBe(new Date(start + 30 * day).toISOString());
+    } finally {
+      error.mockRestore();
+    }
+    expect(logText(logged)).toContain("Could not renew an admin session");
+    expect(logText(logged)).not.toContain(token);
+    expect(logText(logged)).not.toContain("disk I/O");
+  });
+
+  test("reports each kind of write failure on its own, once a minute", async () => {
+    const logged: unknown[][] = [];
+    const error = spyOn(console, "error").mockImplementation((...args) => void logged.push(args));
+    try {
+      const failing = (message: string, code?: string) => () => {
+        throw Object.assign(new Error(message), code ? { code } : {});
+      };
+      await run(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(Date.parse("2026-03-01T00:00:00.000Z"));
+          yield* bestEffort("do a thing", failing("busy", "SQLITE_BUSY"));
+          yield* bestEffort("do a thing", failing("busy again", "SQLITE_BUSY"));
+          yield* bestEffort("do a thing", failing("full", "SQLITE_FULL"));
+          yield* TestClock.setTime(Date.parse("2026-03-01T00:01:00.000Z"));
+          yield* bestEffort("do a thing", failing("busy later", "SQLITE_BUSY"));
+        }).pipe(Effect.provide(TestClock.layer())),
+      );
+    } finally {
+      error.mockRestore();
+    }
+    const lines = logText(logged).split("\n");
+    expect(lines.filter((line) => line.includes("SQLITE_BUSY"))).toHaveLength(2);
+    expect(lines.filter((line) => line.includes("SQLITE_FULL"))).toHaveLength(1);
+    expect(logText(logged)).not.toMatch(/busy again|busy later|full\b(?!\))/);
+  });
+
+  test("checks a session without renewing it or deleting it", async () => {
+    await run(Admins.use((admins) => admins.set("owner", PASSWORD)));
+    const day = 24 * 60 * 60 * 1000;
+    const start = Date.parse("2026-03-01T00:00:00.000Z");
+    const { token } = await run(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        return yield* login();
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+    const checkAt = (millis: number) =>
+      run(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(millis);
+          return yield* Admins.use((admins) => admins.check(token));
+        }).pipe(Effect.provide(TestClock.layer()), Effect.result),
+      );
+    const original = new Date(start + 30 * day).toISOString();
+
+    // Past the renewal point, where `authenticate` would move the expiry on.
+    expect(await checkAt(start + 2 * day)).toMatchObject({
+      _tag: "Success",
+      success: { username: "owner", expiresAt: original },
+    });
+    expect(await checkAt(start + 30 * day)).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "Unauthorized", reason: "session" },
+    });
+    // The failed check deleted nothing, and the expiry never moved.
+    const kept = await run(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start + 2 * day);
+        return yield* Admins.use((admins) => admins.authenticate(token));
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+    expect(kept.expiresAt).toBe(new Date(start + 32 * day).toISOString());
+    expect(kept.renewed).toBe(true);
+    const unknown = await run(Admins.use((admins) => admins.check("hs_nope")).pipe(Effect.flip));
+    expect(unknown).toMatchObject({ _tag: "Unauthorized", reason: "session" });
   });
 });
 
@@ -222,6 +515,42 @@ describe("migrations", () => {
       [],
     );
     expect(statSync(databasePath).mode & 0o777).toBe(0o600);
+  });
+
+  test("bring a database from before admins up to date, keeping its keys and jobs", async () => {
+    // The first migration alone, as the previous release left it.
+    mkdirSync(dirname(databasePath), { recursive: true });
+    const folder = mkdtempSync(join(directory, "old-"));
+    mkdirSync(join(folder, "meta"));
+    const journal = await Bun.file(join(MIGRATIONS_DIR, "meta", "_journal.json")).json();
+    writeFileSync(
+      join(folder, "meta", "_journal.json"),
+      JSON.stringify({ ...journal, entries: journal.entries.slice(0, 1) }),
+    );
+    copyFileSync(join(MIGRATIONS_DIR, "0000_init.sql"), join(folder, "0000_init.sql"));
+    const old = new Database(databasePath);
+    migrate(drizzle(old), { migrationsFolder: folder });
+    const secret = "hk_from_the_previous_release";
+    old
+      .query("INSERT INTO api_keys (name, hash, scopes, created_at) VALUES (?, ?, ?, ?)")
+      .run("laptop", hashSecret(secret), '["jobs:add","jobs:read"]', "2026-01-01T00:00:00.000Z");
+    old
+      .query(
+        "INSERT INTO jobs (id, url, state, tags, done_bytes, speed_bps, created_at) VALUES (?, ?, ?, ?, 0, 0, ?)",
+      )
+      .run("old", "https://example.com/old", "paused", "[]", "2026-01-01T00:00:00.000Z");
+    old.close();
+
+    const key = await run(ApiKeys.use((keys) => keys.authenticate(secret)));
+    expect(key).toMatchObject({ name: "laptop", revokedAt: null });
+    const job = Option.getOrThrow(await run(JobRepository.use((jobs) => jobs.find("old"))));
+    expect(job).toMatchObject({ state: "paused", createdBy: null, createdByKeyId: null });
+    expect(await run(Admins.use((admins) => admins.configured))).toBe(false);
+
+    const sqlite = new Database(databasePath);
+    const columns = sqlite.query<{ name: string }, []>("PRAGMA table_info(api_keys)").all();
+    sqlite.close();
+    expect(columns.map((column) => column.name)).not.toContain("scopes");
   });
 
   test("refuse a database newer than the build", () => {
@@ -254,7 +583,9 @@ describe("migrations", () => {
     expect(results).toEqual(results.map(() => [0, ""]));
 
     const sqlite = new Database(databasePath);
-    expect(sqlite.query("SELECT count(*) AS n FROM __drizzle_migrations").get()).toEqual({ n: 1 });
+    expect(sqlite.query("SELECT count(*) AS n FROM __drizzle_migrations").get()).toEqual({
+      n: (await Bun.file(join(MIGRATIONS_DIR, "meta", "_journal.json")).json()).entries.length,
+    });
     sqlite.close();
   });
 });

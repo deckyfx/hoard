@@ -35,8 +35,8 @@ export const LIMITS = {
   unfinishedJobs: 500,
   /** Jobs returned by the list route, newest first. */
   listedJobs: 200,
-  /** Progress streams one API key may hold open at once. */
-  streamsPerKey: 32,
+  /** Progress streams one API key or one admin session may hold open at once. */
+  streamsPerCaller: 32,
 } as const;
 
 /** UTF-8 size of the text in a job's cookies, for {@link LIMITS}. */
@@ -62,6 +62,16 @@ export const Job = Schema.Struct({
   error: Schema.NullOr(Schema.String),
   /** ISO 8601. */
   createdAt: Schema.String,
+  /**
+   * Who added the job, for display only: a key name or `dashboard`; `null` for
+   * jobs from before this was recorded. The job does not depend on it.
+   */
+  createdBy: Schema.NullOr(Schema.String),
+  /**
+   * The id of the key that added it, so a revoked key's reused name is told
+   * apart: compare with `id` in `GET /api/keys`. `null` when no key did.
+   */
+  createdByKeyId: Schema.NullOr(Schema.Finite),
 });
 
 /** Decoded form of {@link Job}. */
@@ -95,6 +105,12 @@ export const CreateJob = Schema.Struct({
 
 /** Decoded form of {@link CreateJob}. */
 export type CreateJob = typeof CreateJob.Type;
+
+/** Who is adding a job, as recorded on it. */
+export type JobCreator = Pick<Job, "createdBy" | "createdByKeyId">;
+
+/** The label of jobs added by a signed-in admin. */
+export const DASHBOARD = "dashboard";
 
 /** No job has this id. */
 export class JobNotFound extends Schema.TaggedError<JobNotFound>()("JobNotFound", {

@@ -149,7 +149,10 @@ describe("DownloadWindow", () => {
         yield* Effect.promise(() =>
           runtime.runPromise(
             Jobs.use((jobs) =>
-              jobs.create({ url: "https://a.example/old.zip", tags: [], cookies: [] }),
+              jobs.create(
+                { url: "https://a.example/old.zip", tags: [], cookies: [] },
+                { createdBy: "laptop", createdByKeyId: 1 },
+              ),
             ),
           ),
         );

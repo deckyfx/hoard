@@ -3,7 +3,7 @@ import { Effect, Layer, Option, Redacted, type Scope } from "effect";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
-import { TEST_ADMIN_KEY, TEST_READ_KEY } from "../../../server/testing.ts";
+import { TEST_KEY, TEST_OTHER_KEY } from "../../../server/testing.ts";
 import { ALL_SITES } from "../../shared/url.ts";
 import { testBrowser, type Setup } from "../../testing.ts";
 import { OptionsPage } from "./OptionsPage.ts";
@@ -45,7 +45,7 @@ describe("OptionsPage", () => {
         const page = yield* HtmlPlay.make(OptionsPage, {});
         yield* page.expect(cookies).toBeChecked(false);
         yield* page.type(server, "https://hoard.example.com/ ");
-        yield* page.type(key, TEST_ADMIN_KEY);
+        yield* page.type(key, TEST_KEY);
         yield* page.click(save);
 
         yield* page.expect(status).toHaveText("Settings saved.");
@@ -60,14 +60,14 @@ describe("OptionsPage", () => {
         const page = yield* HtmlPlay.make(OptionsPage, {});
         yield* page.click(cookies);
         yield* page.type(server, "https://hoard.example.com/ ");
-        yield* page.type(key, TEST_ADMIN_KEY);
+        yield* page.type(key, TEST_KEY);
         yield* page.click(save);
 
         yield* page.expect(status).toHaveText("Settings saved.");
         expect(state.requested).toEqual([["https://hoard.example.com/*", ...ALL_SITES]]);
         const saved = Option.getOrThrow(state.settings);
         expect(saved.server).toBe("https://hoard.example.com");
-        expect(Redacted.value(saved.apiKey)).toBe(TEST_ADMIN_KEY);
+        expect(Redacted.value(saved.apiKey)).toBe(TEST_KEY);
         expect(saved.cookies).toBe(true);
       }),
     ));
@@ -134,7 +134,7 @@ describe("OptionsPage", () => {
       Effect.gen(function* () {
         const page = yield* HtmlPlay.make(OptionsPage, {});
         yield* page.type(server, "https://hoard.example.com");
-        yield* page.type(key, TEST_ADMIN_KEY);
+        yield* page.type(key, TEST_KEY);
         yield* page.click(save);
 
         yield* page.expect(status).toHaveText(/^Not saved/);
@@ -177,17 +177,17 @@ describe("OptionsPage", () => {
       Effect.gen(function* () {
         const page = yield* HtmlPlay.make(OptionsPage, {});
         yield* page.click(testButton);
-        yield* page.expect(status).toHaveText('Connected as key "admin" (admin).');
+        yield* page.expect(status).toHaveText('Connected as key "laptop".');
 
-        yield* page.type(key, TEST_READ_KEY);
+        yield* page.type(key, TEST_OTHER_KEY);
         yield* page.click(testButton);
-        yield* page.expect(status).toHaveText(/It lacks jobs:add/);
+        yield* page.expect(status).toHaveText('Connected as key "desktop".');
 
         yield* page.type(key, "hk_wrong");
         yield* page.click(testButton);
         yield* page.expect(status).toHaveText("Missing, unknown or revoked API key");
         // Testing saves nothing.
-        expect(Redacted.value(Option.getOrThrow(state.settings).apiKey)).toBe(TEST_ADMIN_KEY);
+        expect(Redacted.value(Option.getOrThrow(state.settings).apiKey)).toBe(TEST_KEY);
       }),
     ));
 
@@ -200,6 +200,20 @@ describe("OptionsPage", () => {
         yield* page.click(show);
         yield* page.expect(key).toHaveAttributes({ type: "text" });
         yield* page.expect(show).toHaveAttributes({ "aria-pressed": "true" });
+      }),
+    ));
+
+  test("links to the dashboard's API keys page on the server in the form", () =>
+    play(firstUse, () =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, {});
+        const link = role("link", { name: "API keys (opens in a new tab)" });
+        yield* page.expect(link).toBeAbsent();
+        yield* page.type(server, "https://hoard.example.com/?view=all#top ");
+        yield* page.expect(link).toHaveAttributes({
+          href: "https://hoard.example.com/keys",
+          target: "_blank",
+        });
       }),
     ));
 });

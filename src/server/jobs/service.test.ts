@@ -3,94 +3,22 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { Cause, Effect, Layer, Queue, Stream } from "effect";
+import { Effect, Layer, Stream } from "effect";
 
-import {
-  DownloadEngine,
-  EngineError,
-  type EngineProgress,
-  type EngineRequest,
-} from "../ports/DownloadEngine.ts";
 import { hostGuardLayer, type Lookup } from "./hostGuard.ts";
 import { jobCoreLayer } from "./service.ts";
-import { cookie, eventually, memoryRepository, request, startJobs } from "./testKit.testing.ts";
+import {
+  cookie,
+  CREATOR,
+  eventually,
+  fakeEngine,
+  memoryRepository,
+  request,
+  startJobs,
+} from "./testKit.testing.ts";
 
 const PUBLIC = "93.184.216.34";
 const SECRET = "test-secret-test-secret-test-secret";
-
-/** An engine whose downloads the test drives by hand. */
-const fakeEngine = () => {
-  const running = new Map<string, Queue.Queue<EngineProgress, EngineError | Cause.Done>>();
-  const started: EngineRequest[] = [];
-  const discarded: string[] = [];
-  /** Bytes each job last reported, which a publish reports again. */
-  const done = new Map<string, number>();
-  /** Jobs whose transfer finished and was not discarded since. */
-  const complete = new Set<string>();
-  /** Lets a test hold a publish open, or make it or `discard` fail. */
-  const control = {
-    publishing: false,
-    publishFails: false,
-    completedFails: false,
-    publishGate: Promise.resolve(),
-    discardFails: false,
-    onDiscard: (_jobId: string): void => {},
-  };
-  const layer = Layer.succeed(DownloadEngine, {
-    download: (job) =>
-      Stream.callback<EngineProgress, EngineError>((queue) =>
-        Effect.acquireRelease(
-          Effect.sync(() => {
-            started.push(job);
-            running.set(job.jobId, queue);
-          }),
-          () => Effect.sync(() => void running.delete(job.jobId)),
-        ),
-      ),
-    completed: (job) =>
-      Effect.sync(() => {
-        if (control.completedFails) throw new Error("Permission denied");
-        return complete.has(job.jobId);
-      }),
-    publish: (job) =>
-      Effect.gen(function* () {
-        control.publishing = true;
-        yield* Effect.promise(() => control.publishGate);
-        if (control.publishFails) return yield* new EngineError({ reason: "Disk is read only" });
-        const doneBytes = done.get(job.jobId) ?? 0;
-        return { fileName: null, sizeBytes: null, doneBytes, speedBps: 0 };
-      }),
-    discard: (job) =>
-      Effect.sync(() => {
-        control.onDiscard(job.jobId);
-        if (control.discardFails) throw new Error("Permission denied");
-        discarded.push(job.jobId);
-        complete.delete(job.jobId);
-      }),
-  });
-  const queueOf = (id: string) => {
-    const queue = running.get(id);
-    if (!queue) throw new Error(`Not running: ${id}`);
-    return queue;
-  };
-  return {
-    layer,
-    running,
-    started,
-    discarded,
-    control,
-    progress: (id: string, progress: EngineProgress) => {
-      done.set(id, progress.doneBytes);
-      return Queue.offerUnsafe(queueOf(id), progress);
-    },
-    complete: (id: string) => {
-      complete.add(id);
-      return Queue.endUnsafe(queueOf(id));
-    },
-    fail: (id: string, reason: string) =>
-      Queue.failCauseUnsafe(queueOf(id), Cause.fail(new EngineError({ reason }))),
-  };
-};
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -133,7 +61,7 @@ const setup = (options: { concurrency?: number; secret?: string } = {}) => {
     return jobs;
   };
   const create = (jobs: ReturnType<typeof start>, path: string, extra = {}) =>
-    jobs.run((service) => service.create(request(`http://files.example/${path}`, extra)));
+    jobs.run((service) => service.create(request(`http://files.example/${path}`, extra), CREATOR));
 
   return { repository, engine, names, start, create };
 };
@@ -152,6 +80,8 @@ describe("creating a job", () => {
 
     expect(Object.keys(job).sort()).toEqual([
       "createdAt",
+      "createdBy",
+      "createdByKeyId",
       "doneBytes",
       "error",
       "fileName",
@@ -197,7 +127,9 @@ describe("creating a job", () => {
   ])("refuses %p", async (url) => {
     const { repository, start } = setup();
     const jobs = start();
-    const error = await jobs.run((service) => service.create(request(url)).pipe(Effect.flip));
+    const error = await jobs.run((service) =>
+      service.create(request(url), CREATOR).pipe(Effect.flip),
+    );
     expect(error._tag).toBe("UrlRefused");
     expect(repository.records.size).toBe(0);
   });
@@ -205,7 +137,9 @@ describe("creating a job", () => {
   test("allows a private host that is allowlisted", async () => {
     const { start } = setup();
     const jobs = start();
-    const job = await jobs.run((service) => service.create(request("http://allowed.lan/a")));
+    const job = await jobs.run((service) =>
+      service.create(request("http://allowed.lan/a"), CREATOR),
+    );
     expect(job.state).toBe("queued");
   });
 
@@ -218,7 +152,7 @@ describe("creating a job", () => {
       { cookies: [cookie("files.example", "a", "b\tc")] },
     ]) {
       const error = await jobs.run((service) =>
-        service.create(request("http://files.example/a", extra)).pipe(Effect.flip),
+        service.create(request("http://files.example/a", extra), CREATOR).pipe(Effect.flip),
       );
       expect(error._tag).toBe("UrlRefused");
     }

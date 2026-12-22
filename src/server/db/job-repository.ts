@@ -18,8 +18,8 @@ const listed = {
 
 /**
  * The columns a patch sets; `undefined` leaves one unchanged. The type makes a
- * new `JobRecord` field a compile error here, and keeps `id` and `createdAt`
- * out even when a whole record is passed as a patch.
+ * new `JobRecord` field a compile error here, and keeps `id`, `createdAt` and
+ * the creator out even when a whole record is passed as a patch.
  */
 const toChanges = (
   patch: JobPatch,

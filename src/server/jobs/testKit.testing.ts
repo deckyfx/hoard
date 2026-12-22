@@ -1,8 +1,97 @@
-import { Effect, Layer, ManagedRuntime, Option, Stream } from "effect";
+import { Cause, Effect, Layer, ManagedRuntime, Option, Queue, Stream } from "effect";
 
-import { type Cookie, type CreateJob, type Job, JobNotFound } from "../../domain/Job.ts";
+import {
+  type Cookie,
+  type CreateJob,
+  type Job,
+  type JobCreator,
+  JobNotFound,
+} from "../../domain/Job.ts";
+import {
+  DownloadEngine,
+  EngineError,
+  type EngineProgress,
+  type EngineRequest,
+} from "../ports/DownloadEngine.ts";
 import { type JobRecord, JobRepository } from "../ports/JobRepository.ts";
 import { Jobs } from "../ports/Jobs.ts";
+
+/** Who adds the jobs of tests that do not care. */
+export const CREATOR: JobCreator = { createdBy: "test", createdByKeyId: null };
+
+/** An engine whose downloads the test drives by hand. */
+export const fakeEngine = () => {
+  const running = new Map<string, Queue.Queue<EngineProgress, EngineError | Cause.Done>>();
+  const started: EngineRequest[] = [];
+  const discarded: string[] = [];
+  /** Bytes each job last reported, which a publish reports again. */
+  const done = new Map<string, number>();
+  /** Jobs whose transfer finished and was not discarded since. */
+  const complete = new Set<string>();
+  /** Lets a test hold a publish open, or make it or `discard` fail. */
+  const control = {
+    publishing: false,
+    publishFails: false,
+    completedFails: false,
+    publishGate: Promise.resolve(),
+    discardFails: false,
+    onDiscard: (_jobId: string): void => {},
+  };
+  const layer = Layer.succeed(DownloadEngine, {
+    download: (job) =>
+      Stream.callback<EngineProgress, EngineError>((queue) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            started.push(job);
+            running.set(job.jobId, queue);
+          }),
+          () => Effect.sync(() => void running.delete(job.jobId)),
+        ),
+      ),
+    completed: (job) =>
+      Effect.sync(() => {
+        if (control.completedFails) throw new Error("Permission denied");
+        return complete.has(job.jobId);
+      }),
+    publish: (job) =>
+      Effect.gen(function* () {
+        control.publishing = true;
+        yield* Effect.promise(() => control.publishGate);
+        if (control.publishFails) return yield* new EngineError({ reason: "Disk is read only" });
+        const doneBytes = done.get(job.jobId) ?? 0;
+        return { fileName: null, sizeBytes: null, doneBytes, speedBps: 0 };
+      }),
+    discard: (job) =>
+      Effect.sync(() => {
+        control.onDiscard(job.jobId);
+        if (control.discardFails) throw new Error("Permission denied");
+        discarded.push(job.jobId);
+        complete.delete(job.jobId);
+      }),
+  });
+  const queueOf = (id: string) => {
+    const queue = running.get(id);
+    if (!queue) throw new Error(`Not running: ${id}`);
+    return queue;
+  };
+  return {
+    layer,
+    running,
+    started,
+    discarded,
+    control,
+    progress: (id: string, progress: EngineProgress) => {
+      done.set(id, progress.doneBytes);
+      return Queue.offerUnsafe(queueOf(id), progress);
+    },
+    complete: (id: string) => {
+      complete.add(id);
+      return Queue.endUnsafe(queueOf(id));
+    },
+    fail: (id: string, reason: string) =>
+      Queue.failCauseUnsafe(queueOf(id), Cause.fail(new EngineError({ reason }))),
+  };
+};
 
 /** A job repository in memory. `records` outlives a runtime, like a database. */
 export const memoryRepository = () => {
