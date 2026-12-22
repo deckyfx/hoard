@@ -67,6 +67,37 @@ describe("JobProgress", () => {
       }),
     ));
 
+  test("a moving bar of unknown size has no value, and a still one starts at 0", () =>
+    run(
+      Effect.gen(function* () {
+        const moving = yield* scene({ ...downloading, sizeBytes: null });
+        moving.expect(bar).toHaveAttributes({ value: false, "data-state": "downloading" });
+
+        const queued = yield* scene({ ...downloading, state: "queued", sizeBytes: null });
+        queued.expect(bar).toHaveAttributes({ value: "0", "data-state": "queued" });
+      }),
+    ));
+
+  test("the controls are icon buttons: named and explained by their label", () =>
+    run(
+      Effect.gen(function* () {
+        const running = yield* scene(downloading);
+        for (const name of ["Pause", "Cancel"]) {
+          running
+            .expect(button(name))
+            .toHaveAttributes({ title: name, type: "button" })
+            .expect(Locator.inside(button(name), Locator.tag("svg")))
+            .toExist();
+        }
+        const paused = yield* scene({ ...downloading, state: "paused" });
+        paused
+          .expect(button("Resume"))
+          .toHaveAttributes({ title: "Resume" })
+          .expect(Locator.inside(button("Resume"), Locator.tag("svg")))
+          .toExist();
+      }),
+    ));
+
   test("says why it polls", () =>
     run(
       Effect.gen(function* () {

@@ -4,8 +4,9 @@ import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { ExtensionPage } from "../../shared/Browser.ts";
+import { button } from "../../../ui/IconButton.ts";
 import { brandMark, STATE_BADGE, STATE_TONE, waiting } from "../../shared/parts.ts";
-import { BUTTON, FAILURE, HINT } from "../../shared/styles.ts";
+import { FAILURE, HINT } from "../../shared/styles.ts";
 import { ListJobs } from "../queries/ListJobs.ts";
 import { JobsApi } from "../services/JobsApi.ts";
 import { OpenSettings } from "./ConfirmDownload.ts";
@@ -56,19 +57,17 @@ export const RecentJobsNoDeps = Html.component({
   },
   view: (h) =>
     h.section.children(
-      h.div
-        .class("flex items-center gap-3")
-        .children(
-          brandMark(h),
-          h.h1
-            .class("min-w-0 flex-1 text-lg font-semibold tracking-tight")
-            .children("Recent downloads"),
-          h.button
-            .class(BUTTON)
-            .attr("type", "button")
-            .on("click", RecentMessage.ClickedOpenSettings())
-            .children("Settings"),
-        ),
+      h.div.class("flex items-center gap-3").children(
+        brandMark(h),
+        h.h1
+          .class("min-w-0 flex-1 text-lg font-semibold tracking-tight")
+          .children("Recent downloads"),
+        button(h, {
+          kind: "text",
+          label: "Settings",
+          onClick: RecentMessage.ClickedOpenSettings(),
+        }),
+      ),
       AsyncResult.match(h.queries.jobs, {
         onInitial: () => waiting(h, "Loading…"),
         onFailure: () =>
@@ -104,19 +103,21 @@ export const RecentJobsNoDeps = Html.component({
                           .class("min-w-0 space-y-1")
                           .children(
                             h.span
-                              .class("block truncate text-sm font-medium")
+                              .class("block truncate font-mono text-sm font-medium")
                               .attr("title", jobName(job))
                               .children(jobName(job)),
                             h.span
                               .class(`${STATE_BADGE} ${STATE_TONE[job.state]}`)
                               .children(STATE_LABEL[job.state]),
                           ),
-                        h.button
-                          .class(BUTTON)
-                          .attr("type", "button")
-                          .attr("aria-label", `Show ${jobName(job)}`)
-                          .on("click", RecentMessage.ClickedJob({ id: job.id }))
-                          .children("Show"),
+                        button(h, {
+                          kind: "icon",
+                          // Per job: the tooltip id is derived from the key, and every row has one.
+                          key: `show:${job.id}`,
+                          label: `Show ${jobName(job)}`,
+                          icon: "details",
+                          onClick: RecentMessage.ClickedJob({ id: job.id }),
+                        }),
                       ),
                   ),
                 ),
