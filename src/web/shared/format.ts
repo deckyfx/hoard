@@ -89,3 +89,41 @@ export const formatDateTime = (iso: string, locale?: string): string => {
     ? iso
     : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(at);
 };
+
+/**
+ * When something was added, short enough for a table column: `just now`,
+ * `5 min. ago` or `3 hr. ago` within the day, then the date, as `Dec 19`, with
+ * the year once it is another year's.
+ *
+ * @param locale - `undefined` for the reader's own.
+ */
+export const formatAdded = (iso: string, nowMs: number, locale?: string): string => {
+  const then = Date.parse(iso);
+  if (Number.isNaN(then)) return "";
+  const elapsed = (nowMs - then) / 1000;
+  if (elapsed < 45) return "just now";
+  const short = new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "short" });
+  if (elapsed < 45 * 60) return short.format(-Math.max(1, Math.round(elapsed / 60)), "minute");
+  if (elapsed < 22 * 3600) return short.format(-Math.round(elapsed / 3600), "hour");
+  const sameYear = new Date(then).getFullYear() === new Date(nowMs).getFullYear();
+  return new Intl.DateTimeFormat(locale, {
+    month: "short",
+    day: "numeric",
+    ...(sameYear ? {} : { year: "numeric" }),
+  }).format(then);
+};
+
+/**
+ * A time of day with seconds, such as `3:04:05 PM`, for when a list was
+ * last refreshed.
+ *
+ * @param locale - `undefined` for the reader's own.
+ */
+export const formatClock = (epochMs: number, locale?: string): string =>
+  new Intl.DateTimeFormat(locale, { timeStyle: "medium" }).format(epochMs);
+
+/** A rate split into its number and unit, such as `["1.5", "MiB/s"]`, to set the unit smaller. */
+export const speedParts = (bytesPerSecond: number): readonly [number: string, unit: string] => {
+  const [value = "0", unit = "B"] = formatBytes(bytesPerSecond).split(" ");
+  return [value, `${unit}/s`];
+};

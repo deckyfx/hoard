@@ -1,0 +1,169 @@
+import { describe, expect, test } from "bun:test";
+
+import type { JobState } from "../../domain/Job.ts";
+import { EVERY_STATE, job } from "../testing.ts";
+import {
+  allows,
+  countByView,
+  matchesSearch,
+  nextSort,
+  parseTags,
+  sortJobs,
+  summarize,
+  totalSpeed,
+} from "./list.ts";
+
+const STATES: ReadonlyArray<JobState> = [
+  "queued",
+  "resolving",
+  "downloading",
+  "post-processing",
+  "done",
+  "failed",
+  "paused",
+  "cancelled",
+];
+
+describe("views", () => {
+  test("count by the server's states", () => {
+    expect(countByView(STATES.map((state, index) => job({ id: String(index), state })))).toEqual({
+      all: 8,
+      unfinished: 5,
+      downloading: 3,
+      queued: 1,
+      paused: 1,
+      finished: 1,
+      failed: 1,
+      cancelled: 1,
+    });
+  });
+});
+
+describe("allows", () => {
+  test("follows the server's rules for each action", () => {
+    const allowed = (action: "pause" | "resume" | "cancel") =>
+      STATES.filter((state) => allows(action, state));
+    expect(allowed("pause")).toEqual(["queued", "resolving", "downloading", "post-processing"]);
+    expect(allowed("resume")).toEqual(["paused"]);
+    expect(allowed("cancel")).toEqual([
+      "queued",
+      "resolving",
+      "downloading",
+      "post-processing",
+      "paused",
+    ]);
+  });
+});
+
+describe("matchesSearch", () => {
+  const tagged = job({
+    id: "a",
+    url: "https://cdn.example.org/x/Song%20One.mp3",
+    tags: ["Music"],
+    createdBy: "laptop",
+  });
+  test("looks in the name, host, tags and creator, ignoring case, every word", () => {
+    expect(matchesSearch(tagged, "")).toBe(true);
+    expect(matchesSearch(tagged, "song one")).toBe(true);
+    expect(matchesSearch(tagged, "CDN.example")).toBe(true);
+    expect(matchesSearch(tagged, "music")).toBe(true);
+    expect(matchesSearch(tagged, "laptop song")).toBe(true);
+    expect(matchesSearch(tagged, "laptop video")).toBe(false);
+  });
+});
+
+describe("sorting", () => {
+  const ids = (jobs: ReadonlyArray<{ readonly id: string }>) => jobs.map((one) => one.id);
+
+  test("by name, in human order", () => {
+    const named = ["file10.iso", "File2.iso", "file1.iso"].map((name, index) =>
+      job({ id: String(index), fileName: name }),
+    );
+    expect(sortJobs(named, "name", "asc").map((one) => one.fileName)).toEqual([
+      "file1.iso",
+      "File2.iso",
+      "file10.iso",
+    ]);
+  });
+
+  test("by size, unknown sizes last when largest first", () => {
+    expect(ids(sortJobs(EVERY_STATE, "size", "desc"))).toEqual([
+      "downloading",
+      "done",
+      "paused",
+      "queued",
+      "failed",
+      "cancelled",
+    ]);
+  });
+
+  test("by size, unknown sizes last in both directions", () => {
+    const sized = [
+      job({ id: "unknown-a", sizeBytes: null }),
+      job({ id: "big", sizeBytes: 3000 }),
+      job({ id: "unknown-b", sizeBytes: null }),
+      job({ id: "small", sizeBytes: 10 }),
+      job({ id: "mid", sizeBytes: 500 }),
+    ];
+    expect(ids(sortJobs(sized, "size", "asc"))).toEqual([
+      "small",
+      "mid",
+      "big",
+      "unknown-a",
+      "unknown-b",
+    ]);
+    expect(ids(sortJobs(sized, "size", "desc"))).toEqual([
+      "big",
+      "mid",
+      "small",
+      "unknown-a",
+      "unknown-b",
+    ]);
+  });
+
+  test("by status, what needs attention first", () => {
+    expect(ids(sortJobs(EVERY_STATE, "status", "asc"))).toEqual([
+      "downloading",
+      "queued",
+      "paused",
+      "failed",
+      "done",
+      "cancelled",
+    ]);
+  });
+
+  test("by date added, newest first by default", () => {
+    const dated = [
+      job({ id: "old", createdAt: "2026-12-01T00:00:00.000Z" }),
+      job({ id: "new", createdAt: "2026-12-21T00:00:00.000Z" }),
+    ];
+    expect(ids(sortJobs(dated, "added", "desc"))).toEqual(["new", "old"]);
+    expect(ids(sortJobs(dated, "added", "asc"))).toEqual(["old", "new"]);
+  });
+
+  test("a click turns the same column around, and starts another afresh", () => {
+    expect(nextSort("added", "desc", "added")).toEqual({ sort: "added", dir: "asc" });
+    expect(nextSort("added", "desc", "name")).toEqual({ sort: "name", dir: "asc" });
+    expect(nextSort("name", "asc", "size")).toEqual({ sort: "size", dir: "desc" });
+  });
+});
+
+describe("summaries", () => {
+  test("count items, known sizes and what runs", () => {
+    expect(summarize(EVERY_STATE)).toBe("6 items · 4.0 GiB total · 1 downloading");
+    expect(summarize([job({ id: "a" })])).toBe("1 item");
+    expect(summarize([])).toBe("0 items");
+  });
+
+  test("sum the speed of what downloads", () => {
+    expect(totalSpeed(EVERY_STATE)).toBe(8 * 1024 ** 2);
+    expect(totalSpeed([job({ id: "a", state: "paused", speedBps: 100 })])).toBe(0);
+  });
+});
+
+describe("parseTags", () => {
+  test("splits on commas, trims, drops blanks and repeats", () => {
+    expect(parseTags(" linux, iso ,linux,, ")).toEqual(["linux", "iso"]);
+    expect(parseTags("")).toEqual([]);
+  });
+});

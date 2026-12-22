@@ -5,14 +5,15 @@ import type { ApiError } from "../../../domain/ApiError.ts";
 import type { Job } from "../../../domain/Job.ts";
 import { type Explain, request } from "../../shared/request.ts";
 
-/** A change of state the user can ask for. */
-export type JobAction = "pause" | "resume" | "cancel";
+export type { JobAction } from "../list.ts";
+import type { JobAction } from "../list.ts";
 
 /** What a new download from the dashboard carries. */
 export interface NewJob {
   readonly url: string;
   /** Blank lets the server pick the name. */
   readonly fileName: string;
+  readonly tags: ReadonlyArray<string>;
 }
 
 /** What a refused download means. */
@@ -52,13 +53,13 @@ export class JobsApi extends Context.Service<
       const client = yield* ApiClient;
       return {
         list: request(() => client.api.jobs.get()),
-        create: ({ url, fileName }) => {
+        create: ({ url, fileName, tags }) => {
           const name = fileName.trim();
           return request(
             () =>
               client.api.jobs.post({
                 url: url.trim(),
-                tags: [],
+                tags: [...tags],
                 cookies: [],
                 ...(name === "" ? {} : { fileName: name }),
               }),

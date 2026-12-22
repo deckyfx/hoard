@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { treaty } from "@elysiajs/eden";
 import { Effect, Layer, ManagedRuntime, Schedule, Stream } from "effect";
 import { Router } from "effect/ui";
+import { TestMediaQueries } from "effect/ui/html/testing";
 import { TestHost } from "effect/ui/testing";
 
 import { ApiClient } from "../client/ApiClient.ts";
@@ -26,6 +27,7 @@ import { memoryStorage, TEST_ADMIN, TEST_ORIGIN } from "../server/testing.ts";
 import { AppRoute } from "./routes.ts";
 import { ServerAddress } from "./setup/services/SetupApi.ts";
 import { Clipboard } from "./shared/CopyButton.ts";
+import { type Prefs, Preferences } from "./shell/Preferences.ts";
 
 /** Ids of the keys every test database holds, in the order they were made. */
 export const LAPTOP_KEY_ID = 1;
@@ -114,6 +116,7 @@ const seededJobs = (seed: ReadonlyArray<Job>) =>
             id: crypto.randomUUID(),
             url: input.url,
             fileName: input.fileName ?? null,
+            tags: [...input.tags],
             createdAt: new Date().toISOString(),
             ...creator,
           });
@@ -176,9 +179,14 @@ export const testServer = ({
     requests: [] as Array<string>,
     /** What was copied. */
     copied: [] as Array<string>,
+    /** Every save of the theme and sidebar choices, newest last. */
+    prefs: [] as Array<Prefs>,
+    /** While set, every request fails as if the server were down. */
+    offline: false,
   };
 
   const send = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    if (state.offline) throw new TypeError("Unable to connect");
     const outgoing = new Request(input, init);
     const headers = new Headers(outgoing.headers);
     if (state.cookie !== null) headers.set("cookie", state.cookie);
@@ -202,7 +210,9 @@ export const testServer = ({
     Layer.succeed(Clipboard, {
       write: (text) => Effect.sync(() => void state.copied.push(text)),
     }),
+    Preferences.layerMemory(state.prefs),
     Router.memory({ routes: AppRoute, url: typeof url === "function" ? url(setupKey) : url }),
+    TestMediaQueries.layer,
   ).pipe(Layer.provideMerge(TestHost.layer()));
 
   /** Signs in as the test admin before the dashboard mounts. */

@@ -10,6 +10,18 @@ const role = HtmlLocator.role;
 const button = (name: string) => role("button", { name });
 const keyRow = (name: string) => role("row", { name: new RegExp(`^${name}\\b`) });
 const nameField = role("textbox", { name: "Name" });
+const more = (name: string) => button(`More actions for ${name}`);
+const revokeItem = (name: string) => Locator.inside(keyRow(name), button("Revoke"));
+
+/** Opens a key's row menu and chooses Revoke. */
+const clickRevoke = (
+  page: { click: (target: Locator.Locator) => Effect.Effect<void, unknown> },
+  name: string,
+) =>
+  Effect.gen(function* () {
+    yield* page.click(more(name));
+    yield* page.click(revokeItem(name));
+  });
 
 /** Mounts the page. */
 const mount = HtmlPlay.make(Keys, {});
@@ -42,11 +54,12 @@ describe("Keys: the list", () => {
       Effect.gen(function* () {
         yield* page.expect(Locator.inside(keyRow("laptop"), Locator.text("Active"))).toExist();
         yield* page.expect(Locator.inside(keyRow("laptop"), Locator.text("Never"))).toExist();
-        yield* page.expect(button("Revoke laptop")).toExist();
+        yield* page.expect(more("laptop")).toExist();
         yield* page
           .expect(Locator.inside(keyRow("desktop"), Locator.text("Revoked")))
           .toHaveCount(2);
-        yield* page.expect(button("Revoke desktop")).toBeAbsent();
+        yield* page.expect(more("desktop")).toBeAbsent();
+        yield* page.expect(Locator.text("2 keys · 1 active")).toExist();
       }),
     ));
 });
@@ -56,6 +69,8 @@ describe("Keys: a new key", () => {
     play({}, (server, page) =>
       Effect.gen(function* () {
         const dialog = role("dialog", { name: "Key phone is ready" });
+        yield* page.click(button("New key"));
+        yield* page.expect(role("dialog", { name: "New key" })).toExist();
         yield* page.type(nameField, "phone");
         yield* page.click(button("Create key"));
         yield* eventually(page.expect(dialog).toExist());
@@ -74,14 +89,16 @@ describe("Keys: a new key", () => {
         yield* page.click(button("Done, I copied it"));
         yield* page.expect(dialog).toBeAbsent();
         yield* page.expect(Locator.text(copied!)).toBeAbsent();
+        yield* page.expect(role("dialog", { name: "New key" })).toBeAbsent();
         yield* page.expect(role("status")).toHaveText("Created key phone.");
-        yield* eventually(page.expect(button("Revoke phone")).toExist());
+        yield* eventually(page.expect(more("phone")).toExist());
       }),
     ));
 
   test("a taken name is refused in plain words", () =>
     play({}, (_, page) =>
       Effect.gen(function* () {
+        yield* page.click(button("New key"));
         yield* page.type(nameField, "laptop");
         yield* page.click(button("Create key"));
         yield* eventually(
@@ -95,6 +112,7 @@ describe("Keys: a new key", () => {
   test("a name the server would refuse is caught first, with the rule", () =>
     play({}, (server, page) =>
       Effect.gen(function* () {
+        yield* page.click(button("New key"));
         yield* page.type(nameField, "-my laptop");
         yield* page.click(button("Create key"));
         yield* page
@@ -114,7 +132,7 @@ describe("Keys: revoking", () => {
     play({ jobs: EVERY_STATE }, (server, page) =>
       Effect.gen(function* () {
         const dialog = role("dialog", { name: "Revoke laptop?" });
-        yield* page.click(button("Revoke laptop"));
+        yield* clickRevoke(page, "laptop");
         yield* page.expect(dialog).toExist();
         yield* eventually(
           page
@@ -130,12 +148,12 @@ describe("Keys: revoking", () => {
         yield* page.expect(dialog).toBeAbsent();
         expect(server.requests).not.toContain("DELETE /api/keys/laptop");
 
-        yield* page.click(button("Revoke laptop"));
+        yield* clickRevoke(page, "laptop");
         yield* page.click(button("Revoke key"));
         yield* eventually(
           page.expect(Locator.inside(keyRow("laptop"), Locator.text("Revoked"))).toHaveCount(2),
         );
-        yield* page.expect(button("Revoke laptop")).toBeAbsent();
+        yield* page.expect(more("laptop")).toBeAbsent();
         expect(server.requests).toContain("DELETE /api/keys/laptop");
       }),
     ));
@@ -143,7 +161,7 @@ describe("Keys: revoking", () => {
   test("says one unfinished download in the singular", () =>
     play({ jobs: EVERY_STATE }, (_, page) =>
       Effect.gen(function* () {
-        yield* page.click(button("Revoke desktop"));
+        yield* clickRevoke(page, "desktop");
         yield* eventually(
           page
             .expect(Locator.text("desktop has 1 unfinished download. It will keep running."))
@@ -155,7 +173,7 @@ describe("Keys: revoking", () => {
   test("gives no warning for a key with nothing running", () =>
     play({}, (_, page) =>
       Effect.gen(function* () {
-        yield* page.click(button("Revoke desktop"));
+        yield* clickRevoke(page, "desktop");
         yield* page.expect(role("dialog", { name: "Revoke desktop?" })).toExist();
         yield* page.expect(Locator.text("unfinished")).toBeAbsent();
       }),
@@ -174,6 +192,8 @@ describe("unfinishedBy", () => {
 describe("Keys: Back and forward", () => {
   const busy = {
     form: KeyValidation.change("name", "phone")(KeyValidation.init({ name: "" })),
+    naming: true,
+    menuFor: "laptop",
     creating: true,
     created: { name: "phone", secret: Redacted.make("hk_secret") },
     revoking: "laptop",
@@ -185,6 +205,8 @@ describe("Keys: Back and forward", () => {
     const restored = restoreKeys(busy);
     expect(restored).toMatchObject({
       form: busy.form,
+      naming: false,
+      menuFor: null,
       creating: false,
       created: null,
       revoking: null,

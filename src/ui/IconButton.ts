@@ -48,13 +48,25 @@ export interface ButtonOptions<M> {
   readonly key?: string;
   /** More classes, such as `w-full`. */
   readonly className?: string;
+  /**
+   * Disabled, but still focusable and announced as `aria-disabled`, as a
+   * toolbar's buttons are so the arrow keys still reach them. Clicks are
+   * dropped while it is set.
+   */
+  readonly softDisabled?: boolean;
+  /** Borderless, for a dense toolbar or a table row. Icon buttons only. */
+  readonly ghost?: boolean;
+  /** An icon button filled with its tone, for a main action that must fit a phone's top bar. */
+  readonly filled?: boolean;
+  /** More attributes, such as `popovertarget` or `aria-haspopup` for a menu button. */
+  readonly attrs?: Readonly<Record<string, string | undefined>>;
 }
 
 const FOCUS =
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 dark:focus-visible:outline-emerald-400";
 
 /** Shared by every kind: 40 px high, 44 px on touch screens. */
-const BASE = `inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors select-none pointer-coarse:min-h-11 disabled:cursor-not-allowed disabled:opacity-50 aria-busy:cursor-progress ${FOCUS}`;
+const BASE = `inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors select-none pointer-coarse:min-h-11 disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-busy:cursor-progress ${FOCUS}`;
 
 const SHAPE: Readonly<Record<ButtonKind, string>> = {
   icon: "size-10 pointer-coarse:size-11",
@@ -84,16 +96,33 @@ const TONE: Readonly<Record<ButtonTone, { readonly solid: string; readonly glyph
   },
 };
 
+/** A borderless icon button's colours, by tone. */
+const GHOST: Readonly<Record<ButtonTone, string>> = {
+  neutral:
+    "text-slate-600 hover:bg-slate-900/6 hover:text-slate-900 active:bg-slate-900/10  dark:text-slate-300 dark:hover:bg-white/8 dark:hover:text-white dark:active:bg-white/12",
+  primary:
+    "text-emerald-700 hover:bg-emerald-600/10 active:bg-emerald-600/15 dark:text-emerald-400 dark:hover:bg-emerald-400/10",
+  danger:
+    "text-red-700 hover:bg-red-600/10 active:bg-red-600/15 dark:text-red-400 dark:hover:bg-red-400/10",
+};
+
 /** The classes of a button, for a link or a label that must look like one. */
-export const buttonClass = (kind: ButtonKind, tone: ButtonTone = "neutral"): string =>
-  `${BASE} ${SHAPE[kind]} ${kind === "icon" ? TONE[tone].glyph : TONE[tone].solid}`;
+export const buttonClass = (
+  kind: ButtonKind,
+  tone: ButtonTone = "neutral",
+  ghost = false,
+  filled = false,
+): string =>
+  `${BASE} ${SHAPE[kind]} ${
+    kind === "icon" && !filled ? (ghost ? GHOST[tone] : TONE[tone].glyph) : TONE[tone].solid
+  }`;
 
 /**
  * Whether the browser shows hint popovers on interest (hover, focus, long
  * press) by itself. Asked per button, so a test can stand in a browser that
  * has it; outside a browser it is false.
  */
-const nativeHints = (): boolean =>
+export const nativeHints = (): boolean =>
   typeof HTMLButtonElement !== "undefined" && "interestForElement" in HTMLButtonElement.prototype;
 
 /**
@@ -113,9 +142,13 @@ export const button = <M>(h: Html.H<M>, options: ButtonOptions<M>) => {
         })
       : null;
   const text = busy && options.busyLabel !== undefined ? options.busyLabel : label;
+  const soft = options.softDisabled ?? false;
   const element = h.button
-    .class(`${buttonClass(kind, tone)} ${options.className ?? ""}`)
+    .class(
+      `${buttonClass(kind, tone, options.ghost ?? false, options.filled ?? false)} ${options.className ?? ""}`,
+    )
     .attrs({
+      ...options.attrs,
       type: options.type ?? "button",
       "aria-label": kind === "icon" ? label : undefined,
       title: kind === "icon" && hint === undefined ? label : undefined,
@@ -124,10 +157,12 @@ export const button = <M>(h: Html.H<M>, options: ButtonOptions<M>) => {
         options.pressed === undefined ? undefined : options.pressed ? "true" : "false",
       "aria-busy": busy ? "true" : undefined,
       autofocus: options.autofocus ? "" : undefined,
+      "aria-disabled": soft ? "true" : undefined,
     })
     .disabled((options.disabled ?? false) || busy)
     .children(kind === "text" ? null : glyph, kind === "icon" ? null : text);
-  const clickable = options.onClick === undefined ? element : element.on("click", options.onClick);
+  const clickable =
+    options.onClick === undefined || soft ? element : element.on("click", options.onClick);
   const shown =
     hint === undefined
       ? clickable

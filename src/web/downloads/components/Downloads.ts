@@ -1,149 +1,50 @@
 import { Clock, Effect, Layer, Option, Schedule, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Head, Subscription, UiSchema, Validation } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Command, Component, Head, Router, Subscription } from "effect/ui";
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import { FormFocusInvalid } from "effect/ui/kit";
 
-import type { ApiKeyInfo } from "../../../domain/ApiKey.ts";
-import { DASHBOARD, isFinished, type Job, type JobState, LIMITS } from "../../../domain/Job.ts";
+import { type Job, LIMITS } from "../../../domain/Job.ts";
 import { button } from "../../../ui/IconButton.ts";
 import { ListKeys } from "../../keys/queries/ListKeys.ts";
 import { KeysApi } from "../../keys/services/KeysApi.ts";
-import {
-  formatBytes,
-  formatDateTime,
-  formatEta,
-  formatRelative,
-  formatSpeed,
-} from "../../shared/format.ts";
-import { dialogTitle, failure, jobHost, jobName, statePill, waiting } from "../../shared/parts.ts";
+import { AppRoute, DownloadsRoute } from "../../routes.ts";
+import { Clipboard } from "../../shared/CopyButton.ts";
+import { formatClock } from "../../shared/format.ts";
+import { brandMark, dialogTitle, failure, jobName } from "../../shared/parts.ts";
 import { isSignedOut } from "../../shared/request.ts";
+import { DIALOG, WARNING } from "../../shared/styles.ts";
+import { panel, PHONE, searchField, statusBar, topBar, viewHeader } from "../../shell/Panel.ts";
 import {
-  CARD,
-  DIALOG,
-  ERROR,
-  FAILURE,
-  HINT,
-  INPUT,
-  LABEL,
-  SUCCESS,
-  WARNING,
-} from "../../shared/styles.ts";
+  countByView,
+  inView,
+  matchesSearch,
+  nextSort,
+  parseTags,
+  sortJobs,
+  summarize,
+  viewInfo,
+} from "../list.ts";
 import { ListJobs } from "../queries/ListJobs.ts";
 import { JobsApi } from "../services/JobsApi.ts";
+import { addDialog, AddFormRef } from "./AddDialog.ts";
+import { bulkActions, eligible, refreshButton, selectionBar } from "./BulkActions.ts";
+import {
+  Action,
+  AddValidation,
+  DownloadsEvents,
+  DownloadsMessage,
+  type H,
+  Model,
+  Notice,
+} from "./model.ts";
+import { emptyState, jobTable, skeletonTable } from "./Table.ts";
 
-/** Which jobs the list shows. */
-export const Filter = Schema.Literals(["all", "active", "paused", "done", "failed", "cancelled"]);
-
-/** Decoded form of {@link Filter}. */
-export type Filter = typeof Filter.Type;
-
-/** The filters in the order they are offered, with their labels. */
-const FILTERS: ReadonlyArray<readonly [Filter, string]> = [
-  ["all", "All"],
-  ["active", "Active"],
-  ["paused", "Paused"],
-  ["done", "Done"],
-  ["failed", "Failed"],
-  ["cancelled", "Cancelled"],
-];
-
-/** Whether a job in `state` shows under `filter`. Active is everything still moving. */
-export const shows = (filter: Filter, state: JobState): boolean => {
-  switch (filter) {
-    case "all":
-      return true;
-    case "active":
-      return !isFinished(state) && state !== "paused";
-    default:
-      return state === filter;
-  }
-};
-
-/** How many jobs each filter shows. */
-export const countByFilter = (jobs: ReadonlyArray<Job>): Readonly<Record<Filter, number>> => {
-  const counts: Record<Filter, number> = {
-    all: 0,
-    active: 0,
-    paused: 0,
-    done: 0,
-    failed: 0,
-    cancelled: 0,
-  };
-  for (const job of jobs) {
-    for (const [filter] of FILTERS) if (shows(filter, job.state)) counts[filter] += 1;
-  }
-  return counts;
-};
-
-/**
- * Who added a job, for its row: `from laptop`, `from laptop (revoked)` or
- * `from dashboard`; `null` for jobs from before this was recorded. A key is
- * matched by id, since a revoked key's name may be in use again.
- */
-export const sourceLabel = (job: Job, keys: ReadonlyArray<ApiKeyInfo>): string | null => {
-  if (job.createdBy === null) return null;
-  if (job.createdByKeyId === null) {
-    return job.createdBy === DASHBOARD ? "from dashboard" : `from ${job.createdBy}`;
-  }
-  const key = keys.find((candidate) => candidate.id === job.createdByKeyId);
-  return key?.revokedAt ? `from ${job.createdBy} (revoked)` : `from ${job.createdBy}`;
-};
-
-const Action = Schema.Literals(["pause", "resume", "cancel"]);
-
-/** Rules of the add form. */
-export const AddValidation = Validation.make(
-  {
-    url: {
-      required: "Enter the address of a file",
-      rules: [
-        [
-          (url) => /^https?:\/\/\S+$/i.test(url.trim()) && URL.canParse(url.trim()),
-          "Start with https:// or http://, such as https://example.com/file.iso",
-        ],
-      ],
-    },
-    fileName: {
-      rules: [
-        [
-          (name) => name.trim().length <= LIMITS.fileNameLength,
-          `At most ${LIMITS.fileNameLength} characters`,
-        ],
-      ],
-    },
-  },
-  { mode: "onBlur" },
-);
-
-const FieldName = Schema.Literals(["url", "fileName"]);
-
-/** Facts the downloads page reacts to. */
-export const DownloadsMessage = UiSchema.TaggedEnum({
-  ChangedUrl: { value: Schema.String },
-  ChangedFileName: { value: Schema.String },
-  LeftField: { name: FieldName },
-  SubmittedAddForm: {},
-  SucceededAddJob: { name: Schema.String },
-  FailedAddJob: { status: Schema.Finite, reason: Schema.String },
-  ChoseFilter: { filter: Filter },
-  ClickedControl: { id: Schema.String, action: Action },
-  ClickedCancel: { id: Schema.String, name: Schema.String },
-  ClosedCancelDialog: {},
-  ConfirmedCancel: {},
-  SucceededControlJob: {},
-  FailedControlJob: { status: Schema.Finite, reason: Schema.String },
-  ClickedRefresh: {},
-  LostSession: {},
-  Ticked: { now: Schema.Finite },
-});
-
-/** What the page tells its parent. */
-export const DownloadsEvents = UiSchema.TaggedEnum({ LostSession: {} });
+export { AddValidation, DownloadsEvents, DownloadsMessage } from "./model.ts";
 
 /** Adds a download. The list refetches after it. */
 export class AddJob extends Command.Service<AddJob>()("downloads/AddJob", {
-  args: { url: Schema.String, fileName: Schema.String },
+  args: { url: Schema.String, fileName: Schema.String, tags: Schema.Array(Schema.String) },
   success: DownloadsMessage,
   invalidates: () => [ListJobs],
 }) {
@@ -154,7 +55,7 @@ export class AddJob extends Command.Service<AddJob>()("downloads/AddJob", {
       return (input) =>
         api.create(input).pipe(
           Effect.match({
-            onSuccess: (job) => DownloadsMessage.SucceededAddJob({ name: jobName(job) }),
+            onSuccess: (job) => DownloadsMessage.SucceededAddJob({ job }),
             onFailure: ({ status, reason }) => DownloadsMessage.FailedAddJob({ status, reason }),
           }),
         );
@@ -193,288 +94,61 @@ export class RefreshJobs extends Command.Service<RefreshJobs>()("downloads/Refre
   static readonly layer = this.toLayer(() => Effect.void);
 }
 
-const Notice = UiSchema.TaggedEnum({
-  Idle: {},
-  Added: { name: Schema.String },
-  Refused: { reason: Schema.String },
-});
+/** How long a card is held before it counts as a long press. */
+export const HOLD = "500 millis";
 
-const Model = Schema.Struct({
-  form: AddValidation.State,
-  adding: Schema.Boolean,
-  notice: Notice,
-  filter: Filter,
-  /** The job whose cancel waits for a yes. */
-  confirming: Schema.NullOr(Schema.Struct({ id: Schema.String, name: Schema.String })),
-  actionError: Schema.NullOr(Schema.String),
-  /** Epoch milliseconds, for relative times; set by the clock subscription. */
-  now: Schema.Finite,
-});
+/** How far a finger may drift, in CSS pixels, and still hold a card. */
+const DRIFT = 10;
 
-/** Root of the add form, to focus its first invalid field. */
-const AddFormRef = Html.ref("AddForm", "form");
-
-const blank = AddValidation.init({ url: "", fileName: "" });
-
-/** Its own message, so the view's handlers stay typed. */
-type H = Html.H<typeof DownloadsMessage.Type>;
-
-/** Percent done, or `null` when the size is unknown. */
-const percentOf = ({ state, sizeBytes, doneBytes }: Job): number | null =>
-  state === "done"
-    ? 100
-    : sizeBytes === null || sizeBytes === 0
-      ? null
-      : Math.min(100, Math.floor((doneBytes / sizeBytes) * 100));
-
-/** The buttons a job's state allows, as the server's rules do. */
-const actions = (h: H, job: Job, name: string, busy: boolean) => {
-  if (isFinished(job.state)) return null;
-  const paused = job.state === "paused";
-  return h.div
-    .class("flex shrink-0 gap-2 @4xl:col-start-4 @4xl:row-start-1 @4xl:justify-end")
-    .children(
-      button(h, {
-        kind: "icon",
-        // Per job: the tooltip id is derived from the key, and every row has these buttons.
-        key: `${paused ? "resume" : "pause"}:${job.id}`,
-        label: `${paused ? "Resume" : "Pause"} ${name}`,
-        icon: paused ? "resume" : "pause",
-        tone: paused ? "primary" : "neutral",
-        busy,
-        onClick: DownloadsMessage.ClickedControl({
-          id: job.id,
-          action: paused ? "resume" : "pause",
-        }),
-      }),
-      button(h, {
-        kind: "icon",
-        key: `cancel:${job.id}`,
-        label: `Cancel ${name}`,
-        icon: "cancel",
-        tone: "danger",
-        onClick: DownloadsMessage.ClickedCancel({ id: job.id, name }),
-      }),
-    );
-};
-
-/** One job: name and origin, state, bar and numbers, actions. */
-const jobRow = (h: H, job: Job, source: string | null, now: number, busy: boolean) => {
-  const name = jobName(job);
-  const percent = percentOf(job);
-  const moving = job.state === "downloading";
-  const eta = moving ? formatEta(job.sizeBytes, job.doneBytes, job.speedBps) : null;
-  const size =
-    job.sizeBytes === null
-      ? formatBytes(job.doneBytes)
-      : `${formatBytes(job.doneBytes)} of ${formatBytes(job.sizeBytes)}`;
-
-  return h.li
-    .key(job.id)
-    .attr("aria-labelledby", h.id("job", job.id))
-    .class(
-      "grid grid-cols-1 gap-x-6 gap-y-3 px-4 py-4 sm:px-5 @4xl:grid-cols-[minmax(0,2fr)_7.5rem_minmax(14rem,1.6fr)_6rem] @4xl:items-center",
-    )
-    .children(
-      // Name and actions share the first line on a narrow screen; on a wide
-      // one the wrapper steps aside and each takes its own column.
-      h.div.class("flex items-start gap-3 @4xl:contents").children(
-        h.div.class("min-w-0 flex-1").children(
-          h.p
-            .class("truncate font-mono text-[0.9375rem] font-medium")
-            .attrs({ id: h.id("job", job.id), title: name })
-            .children(name),
-          h.p
-            .class(`mt-0.5 flex flex-wrap items-baseline gap-x-3 ${HINT}`)
-            .children(
-              h.span
-                .class("max-w-full truncate font-mono text-xs leading-5")
-                .attr("title", job.url)
-                .children(jobHost(job)),
-              source === null ? null : h.span.children(source),
-              h.span.children(
-                "added ",
-                h.time
-                  .attrs({ datetime: job.createdAt, title: formatDateTime(job.createdAt) })
-                  .children(formatRelative(job.createdAt, now)),
-              ),
-            ),
-        ),
-        actions(h, job, name, busy),
-      ),
-      h.div.class("@4xl:col-start-2 @4xl:row-start-1").children(statePill(h, job.state)),
-      // The bar and its numbers.
-      h.div.class("min-w-0 space-y-1.5 @4xl:col-start-3 @4xl:row-start-1").children(
-        // Without a value the bar moves, which only fits a transfer of unknown size.
-        // The host writes `value` as a property, and clearing it leaves 0, so
-        // the moving bar is its own element, made without one.
-        percent === null && moving
-          ? h.progress
-              .key("moving")
-              .class("meter")
-              .attrs({ "aria-label": `Progress of ${name}`, max: "100", "data-state": job.state })
-          : h.progress
-              .key("still")
-              .class("meter")
-              .attrs({
-                "aria-label": `Progress of ${name}`,
-                max: "100",
-                value: String(percent ?? 0),
-                "data-state": job.state,
-              }),
-        h.p
-          .class(`flex flex-wrap justify-between gap-x-3 tabular-nums ${HINT}`)
-          .children(
-            h.span.children(percent === null ? size : `${percent}% · ${size}`),
-            moving
-              ? h.span.children(
-                  eta === null
-                    ? formatSpeed(job.speedBps)
-                    : `${formatSpeed(job.speedBps)} · ${eta} left`,
-                )
-              : null,
-          ),
-      ),
-      job.error === null || job.state !== "failed"
-        ? null
-        : h.p.class(`${FAILURE} @4xl:col-span-4`).children(job.error),
-    );
-};
-
-/** The add form. */
-const addForm = (h: H, model: typeof Model.Type) => {
-  const { fields } = AddValidation.validate(model.form);
-  const field = (
-    name: typeof FieldName.Type,
-    label: string,
-    attributes: Readonly<Record<string, string | undefined>>,
-    onInput: (value: string) => typeof DownloadsMessage.Type,
-  ) => {
-    const state = fields[name];
-    return h.div.class("min-w-0 space-y-1.5").children(
-      h.label.class(LABEL).attr("for", h.id(name)).children(label),
-      h.input
-        .class(INPUT)
-        .attrs({
-          ...attributes,
-          id: h.id(name),
-          name,
-          readonly: model.adding ? "" : undefined,
-          "aria-invalid": state._tag === "Invalid" ? "true" : undefined,
-          "aria-describedby": h.id(`${name}-error`),
-        })
-        .value(state.value)
-        .on("input", ({ value }) => onInput(value))
-        .on("blur", DownloadsMessage.LeftField({ name })),
-      h.p
-        .class(ERROR)
-        .attr("id", h.id(`${name}-error`))
-        .children(state._tag === "Invalid" ? state.errors[0] : null),
-    );
-  };
-
-  return h.section
-    .class(`${CARD} p-4 sm:p-5`)
-    .attr("aria-labelledby", h.id("add-title"))
-    .children(
-      h.h2
-        .class("text-base font-semibold")
-        .attr("id", h.id("add-title"))
-        .children("Add a download"),
-      h.form
-        .ref(AddFormRef)
-        .class(
-          "mt-3 grid gap-x-4 gap-y-2 md:grid-cols-[minmax(0,3fr)_minmax(0,1.4fr)_auto] md:items-start",
-        )
-        .attrs({ novalidate: "", "aria-labelledby": h.id("add-title") })
-        .on("submit", DownloadsMessage.SubmittedAddForm())
-        .children(
-          field(
-            "url",
-            "Address",
-            {
-              type: "url",
-              required: "",
-              inputmode: "url",
-              autocomplete: "off",
-              spellcheck: "false",
-              autocapitalize: "none",
-              placeholder: "https://example.com/file.iso",
-            },
-            (value) => DownloadsMessage.ChangedUrl({ value }),
-          ),
-          field(
-            "fileName",
-            "File name (optional)",
-            {
-              type: "text",
-              autocomplete: "off",
-              spellcheck: "false",
-              maxlength: String(LIMITS.fileNameLength),
-              placeholder: "Picked from the address",
-            },
-            (value) => DownloadsMessage.ChangedFileName({ value }),
-          ),
-          button(h, {
-            kind: "icon-text",
-            tone: "primary",
-            type: "submit",
-            label: "Add download",
-            busyLabel: "Adding…",
-            icon: "add",
-            busy: model.adding,
-            className: "md:mt-6.5",
-          }),
-        ),
-      // Always in the page, so screen readers hear what appears in it.
-      h.div.attr("role", "status").children(
-        Notice.match(model.notice, {
-          Idle: () => null,
-          Added: ({ name }) => h.p.class(`mt-3 ${SUCCESS}`).children(`Added ${name}.`),
-          Refused: ({ reason }) => h.p.class(`mt-3 ${FAILURE}`).children(reason),
-        }),
-      ),
-    );
-};
-
-/** The filter: one radio per filter, drawn as a segmented control, with counts. */
-const filterBar = (h: H, model: typeof Model.Type, counts: Readonly<Record<Filter, number>>) =>
-  h.search.class("w-full min-w-0 sm:w-auto").children(
-    h.fieldset.class("min-w-0").children(
-      h.legend.class("sr-only").children("Show"),
-      h.div
-        .class(
-          "flex w-full gap-1 overflow-x-auto rounded-xl border border-slate-300 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-900 sm:w-fit",
-        )
-        .children(
-          FILTERS.map(([filter, label]) =>
-            h.label
-              .key(filter)
-              .class(
-                "relative flex shrink-0 cursor-pointer items-center gap-2 rounded-lg px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-white/70 has-checked:bg-white has-checked:text-slate-950 has-checked:shadow-sm has-focus-visible:outline-2 has-focus-visible:outline-emerald-600 dark:text-slate-300 dark:hover:bg-slate-800 dark:has-checked:bg-slate-700 dark:has-checked:text-white dark:has-focus-visible:outline-emerald-400",
-              )
-              .children(
-                h.input
-                  .class("sr-only")
-                  .attrs({ type: "radio", name: h.id("filter"), value: filter })
-                  .checked(model.filter === filter)
-                  .on("change", DownloadsMessage.ChoseFilter({ filter })),
-                label,
-                " ",
-                h.span
-                  .class(
-                    "min-w-6 rounded-full bg-slate-200 px-1.5 text-center text-xs tabular-nums dark:bg-slate-800",
-                  )
-                  .children(String(counts[filter])),
-              ),
-          ),
-        ),
-    ),
+/** Waits out a press; its result says the card was held, which `update` checks against the press. */
+export class HoldTimer extends Command.Service<HoldTimer>()("downloads/HoldTimer", {
+  args: { token: Schema.Finite },
+  success: DownloadsMessage,
+}) {
+  /** A sleep on the runtime's clock. */
+  static readonly layer = this.toLayer(({ token }) =>
+    Effect.sleep(HOLD).pipe(Effect.as(DownloadsMessage.HeldCard({ token }))),
   );
+}
 
-/** The question before a cancel: a native modal dialog. */
-const cancelDialog = (h: H, confirming: (typeof Model.Type)["confirming"], busy: boolean) =>
-  h.dialog
+/** Copies a job's address. */
+export class CopyLink extends Command.Service<CopyLink>()("downloads/CopyLink", {
+  args: { url: Schema.String, name: Schema.String },
+  success: DownloadsMessage,
+}) {
+  /** Runs through the {@link Clipboard} the entry module provides. */
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const clipboard = yield* Clipboard;
+      return ({ url, name }) =>
+        clipboard.write(url).pipe(
+          Effect.match({
+            onSuccess: () => DownloadsMessage.CopiedLink({ name }),
+            onFailure: () => DownloadsMessage.FailedCopyLink(),
+          }),
+        );
+    }),
+  );
+}
+
+/** The search field, for the `/` and Ctrl+K shortcuts. */
+const SearchRef = Html.ref("Search", "input");
+
+const blank = AddValidation.init({ url: "", fileName: "", tags: "" });
+
+/** Replaces the address's search part, reporting nothing back. */
+const patch = (
+  route: DownloadsRoute,
+  search: Partial<{
+    -readonly [K in keyof DownloadsRoute["search"]]: DownloadsRoute["search"][K] | undefined;
+  }>,
+) => Router.patchSearch(AppRoute, route, search).pipe(Command.asNoop);
+
+/** The question before a cancel, for one download or several. */
+const cancelDialog = (h: H, confirming: Model["confirming"]) => {
+  const count = confirming?.ids.length ?? 0;
+  const many = count > 1;
+  return h.dialog
     .class(DIALOG)
     .attr("aria-labelledby", h.id("cancel-title"))
     .modal(confirming !== null)
@@ -484,7 +158,7 @@ const cancelDialog = (h: H, confirming: (typeof Model.Type)["confirming"], busy:
       dialogTitle(
         h,
         h.id("cancel-title"),
-        "Cancel this download?",
+        many ? `Cancel ${count} downloads?` : "Cancel this download?",
         DownloadsMessage.ClosedCancelDialog(),
       ),
       h.p
@@ -492,16 +166,28 @@ const cancelDialog = (h: H, confirming: (typeof Model.Type)["confirming"], busy:
         .children(
           confirming === null
             ? null
-            : `${confirming.name} stops, and its partly downloaded file is deleted. This can't be undone.`,
+            : many
+              ? "They stop, and their partly downloaded files are deleted. This can't be undone."
+              : `${confirming.names[0] ?? ""} stops, and its partly downloaded file is deleted. This can't be undone.`,
         ),
-      h.div.class("mt-6 flex flex-wrap justify-end gap-2").children(
+      many && confirming !== null
+        ? h.ul
+            .class(
+              "mt-3 max-h-40 list-disc space-y-0.5 overflow-y-auto pl-5 text-sm text-slate-600 dark:text-slate-300",
+            )
+            .children(
+              confirming.names.map((name, index) =>
+                h.li.key(`${index}`).class("break-all").children(name),
+              ),
+            )
+        : null,
+      h.div.class("sheet-actions mt-6 flex flex-wrap justify-end gap-2").children(
         // The destructive answer first, so the safe one never moves under the pointer.
         button(h, {
           kind: "icon-text",
           tone: "danger",
-          label: "Cancel download",
+          label: many ? "Cancel downloads" : "Cancel download",
           icon: "cancel",
-          disabled: busy,
           onClick: DownloadsMessage.ConfirmedCancel(),
         }),
         button(h, {
@@ -512,10 +198,99 @@ const cancelDialog = (h: H, confirming: (typeof Model.Type)["confirming"], busy:
         }),
       ),
     );
+};
+
+/**
+ * The top bar after the drawer button. Wide: Add URL with its words, the bulk
+ * toolbar and the search field. Phone: Add as an icon, Refresh, and search as
+ * an icon that opens a field across the bar; bulk actions wait in the
+ * selection bar until rows are ticked.
+ */
+const topBarItems = (h: H, model: Model, ticked: ReadonlyArray<Job>) => {
+  const search = searchField(h, {
+    label: "Search downloads",
+    value: model.query,
+    onInput: (value) => DownloadsMessage.ChangedQuery({ value }),
+    ref: SearchRef,
+  });
+  const add = () =>
+    button(h, {
+      kind: "icon-text",
+      tone: "primary",
+      key: "add-url",
+      label: "Add URL",
+      icon: "add",
+      className: "add-url",
+      attrs: { "aria-keyshortcuts": "n", "aria-haspopup": "dialog" },
+      onClick: DownloadsMessage.ClickedAdd(),
+    });
+  if (!model.compact) {
+    return [add(), bulkActions(h, ticked, h.isRunning(RefreshJobs)), h.div.class("flex-1"), search];
+  }
+  if (model.searchOpen || model.query !== "") {
+    return [
+      h.div.class("search-open").children(search),
+      button(h, {
+        kind: "icon",
+        ghost: true,
+        key: "close-search",
+        label: "Close search",
+        icon: "close",
+        onClick: DownloadsMessage.ClosedSearch(),
+      }),
+    ];
+  }
+  // A phone: Add is the floating button; the bar keeps the mark, search, Select and Refresh.
+  return [
+    h.span
+      .class("flex min-w-0 flex-1 items-center gap-2")
+      .children(
+        brandMark(h, "size-7"),
+        h.span.class("text-base font-semibold tracking-tight").children("Hoard"),
+      ),
+    button(h, {
+      kind: "icon",
+      ghost: true,
+      key: "open-search",
+      label: "Search downloads",
+      icon: "search",
+      attrs: { "aria-keyshortcuts": "/ Control+K Meta+K" },
+      onClick: DownloadsMessage.ClickedSearch(),
+    }),
+    button(h, {
+      kind: "icon",
+      ghost: true,
+      key: "select",
+      label: "Select",
+      icon: "select",
+      pressed: model.selecting,
+      onClick: DownloadsMessage.ClickedSelect(),
+    }),
+    refreshButton(h, h.isRunning(RefreshJobs)),
+  ];
+};
+
+/**
+ * A phone's Add: a floating button at the bottom end, above the status bar
+ * and the home bar. It steps aside in selection mode and under a dialog.
+ */
+const addFab = (h: H) =>
+  button(h, {
+    kind: "icon",
+    filled: true,
+    tone: "primary",
+    key: "add-fab",
+    label: "Add URL",
+    icon: "add",
+    className: "fab",
+    attrs: { "aria-keyshortcuts": "n", "aria-haspopup": "dialog" },
+    onClick: DownloadsMessage.ClickedAdd(),
+  });
 
 /** The downloads page, without its Layers, for tests. */
 export const DownloadsNoDeps = Html.component({
   name: "Downloads",
+  props: Schema.Struct({ route: DownloadsRoute }),
   model: Model,
   message: DownloadsMessage,
   events: DownloadsEvents,
@@ -537,175 +312,381 @@ export const DownloadsNoDeps = Html.component({
           : undefined,
     },
   },
-  // Nothing in flight comes back with Back and forward.
-  restore: (model) => ({ ...model, adding: false, confirming: null, notice: Notice.Idle() }),
+  // Nothing in flight, and no dialog or menu, comes back with Back and forward.
+  restore: (model) => ({
+    ...model,
+    adding: false,
+    addOpen: false,
+    confirming: null,
+    menuFor: null,
+    notice: Notice.Idle(),
+    announcement: "",
+    pressing: null,
+  }),
 }).make({
   init: () => ({
     form: blank,
     adding: false,
+    addOpen: false,
     notice: Notice.Idle(),
-    filter: "all" as const,
+    selected: [],
     confirming: null,
     actionError: null,
+    announcement: "",
+    menuFor: null,
+    query: "",
+    highlight: null,
     now: 0,
+    compact: false,
+    searchOpen: false,
+    selecting: false,
+    pressing: null,
+    pressCount: 0,
   }),
   update: {
     ChangedUrl: ($, { value }) =>
       $.evolve({ form: AddValidation.change("url", value), notice: () => Notice.Idle() }),
     ChangedFileName: ($, { value }) =>
       $.evolve({ form: AddValidation.change("fileName", value), notice: () => Notice.Idle() }),
+    ChangedTags: ($, { value }) =>
+      $.evolve({ form: AddValidation.change("tags", value), notice: () => Notice.Idle() }),
     LeftField: ($, { name }) => $.evolve({ form: AddValidation.blur(name) }),
+    ClickedAdd: ($) => $.evolve({ addOpen: true, notice: () => Notice.Idle() }),
+    PressedAdd: ($) => $.evolve({ addOpen: true, notice: () => Notice.Idle() }),
+    // Closing keeps what was typed, unless it is being sent.
+    ClosedAddDialog: ($) =>
+      $.model.addOpen && !$.model.adding ? $.evolve({ addOpen: false }) : $.model,
     SubmittedAddForm: ($) => {
       const form = AddValidation.submit($.model.form);
       return Option.match(AddValidation.validate(form).value, {
         onNone: () =>
           $.evolve({ form: () => form }).run(FormFocusInvalid.make({ ref: AddFormRef })),
-        onSome: ({ url, fileName }) =>
+        onSome: ({ url, fileName, tags }) =>
           $.model.adding
             ? $.model
             : $.evolve({ form: () => form, adding: true, notice: () => Notice.Idle() }).run(
-                AddJob.make({ url, fileName: fileName ?? "" }),
+                AddJob.make({ url, fileName: fileName ?? "", tags: parseTags(tags ?? "") }),
               ),
       });
     },
-    SucceededAddJob: ($, { name }) =>
-      $.evolve({ form: () => blank, adding: false, notice: () => Notice.Added({ name }) }),
+    // The dialog closes and the new row lights up, in a view that shows it.
+    SucceededAddJob: ($, { job }) => {
+      const view = $.props.route.search.view;
+      const next = $.evolve({
+        form: () => blank,
+        adding: false,
+        addOpen: false,
+        highlight: job.id,
+        query: (query) => (matchesSearch(job, query) ? query : ""),
+        announcement: `Added ${jobName(job)}.`,
+      });
+      return inView(view, job.state) ? next : next.run(patch($.props.route, { view: undefined }));
+    },
     FailedAddJob: ($, { status, reason }) =>
       status === 401
         ? $.evolve({ adding: false }).emit(DownloadsEvents.LostSession())
         : $.evolve({ adding: false, notice: () => Notice.Refused({ reason }) }),
-    ChoseFilter: ($, { filter }) => $.evolve({ filter }),
     ClickedControl: ($, { id, action }) =>
-      $.evolve({ actionError: null }).run(ControlJob.make({ id, action })),
-    ClickedCancel: ($, { id, name }) => $.evolve({ confirming: { id, name }, actionError: null }),
+      $.evolve({ actionError: null, menuFor: null }).run(ControlJob.make({ id, action })),
+    ClickedBulk: ($, { action }) => {
+      const jobs = Option.getOrElse(AsyncResult.value($.queries.jobs), () => []);
+      const selected = new Set($.model.selected);
+      const view = $.props.route.search.view;
+      const ticked = jobs.filter(
+        (job) =>
+          selected.has(job.id) && inView(view, job.state) && matchesSearch(job, $.model.query),
+      );
+      const targets = eligible(action, ticked);
+      if (targets.length === 0) return $.model;
+      if (action === "cancel") {
+        return $.evolve({
+          confirming: { ids: targets.map((job) => job.id), names: targets.map(jobName) },
+          actionError: null,
+        });
+      }
+      return $.evolve({ actionError: null }).run(
+        ...targets.map((job) => ControlJob.make({ id: job.id, action })),
+      );
+    },
+    ClickedCancel: ($, { id, name }) =>
+      $.evolve({ confirming: { ids: [id], names: [name] }, actionError: null, menuFor: null }),
     ClosedCancelDialog: ($) =>
       $.model.confirming === null ? $.model : $.evolve({ confirming: null }),
     ConfirmedCancel: ($) =>
       $.model.confirming === null
         ? $.model
         : $.evolve({ confirming: null }).run(
-            ControlJob.make({ id: $.model.confirming.id, action: "cancel" }),
+            ...$.model.confirming.ids.map((id) => ControlJob.make({ id, action: "cancel" })),
           ),
     SucceededControlJob: ($) => $.model,
     FailedControlJob: ($, { status, reason }) =>
       status === 401 ? $.emit(DownloadsEvents.LostSession()) : $.evolve({ actionError: reason }),
     ClickedRefresh: ($) => $.run(RefreshJobs.make()),
+    // On a phone, unticking the last card leaves selection mode.
+    ToggledRow: ($, { id, checked }) => {
+      const selected = checked
+        ? [...new Set([...$.model.selected, id])]
+        : $.model.selected.filter((one) => one !== id);
+      return $.evolve({
+        selected: () => selected,
+        selecting: (selecting) => selecting && selected.length > 0,
+      });
+    },
+    ToggledAll: ($, { ids, checked }) =>
+      $.evolve({
+        selected: (selected) =>
+          checked
+            ? [...new Set([...selected, ...ids])]
+            : selected.filter((one) => !ids.includes(one)),
+      }),
+    ClickedSort: ($, { key }) => {
+      const { sort, dir } = $.props.route.search;
+      const next = nextSort(sort, dir, key);
+      const label = { name: "name", size: "size", status: "status", added: "date added" }[key];
+      return $.evolve({
+        announcement: `Sorted by ${label}, ${next.dir === "asc" ? "ascending" : "descending"}.`,
+      }).run(patch($.props.route, next));
+    },
+    ChangedQuery: ($, { value }) => $.evolve({ query: value }),
+    ClearedQuery: ($) =>
+      $.evolve({ query: "" }).run(
+        HtmlCommand.focus(SearchRef, () => DownloadsMessage.FocusedSearch()),
+      ),
+    // Selection mode is a phone's: a wide window always shows the tick boxes.
+    // A hold started on a phone layout ends with it: its late timer then finds no press.
+    ChangedLayout: ($, { compact }) =>
+      $.evolve({
+        compact,
+        searchOpen: false,
+        selecting: (selecting) => selecting && compact,
+        pressing: null,
+      }),
+    ClickedSelect: ($) =>
+      $.model.selecting
+        ? $.evolve({ selecting: false, selected: [] })
+        : $.evolve({ selecting: true, menuFor: null }),
+    PressedCard: ($, { id, x, y }) => {
+      if (!$.model.compact) return $.model;
+      const token = $.model.pressCount + 1;
+      return $.evolve({ pressCount: token, pressing: { id, token, x, y } }).run(
+        HoldTimer.make({ token }),
+      );
+    },
+    MovedPointer: ($, { x, y }) => {
+      const pressing = $.model.pressing;
+      if (pressing === null) return $.model;
+      return Math.hypot(x - pressing.x, y - pressing.y) > DRIFT
+        ? $.evolve({ pressing: null })
+        : $.model;
+    },
+    ReleasedCard: ($) => ($.model.pressing === null ? $.model : $.evolve({ pressing: null })),
+    HeldCard: ($, { token }) => {
+      const pressing = $.model.pressing;
+      if (pressing === null || pressing.token !== token) return $.model;
+      return $.evolve({
+        pressing: null,
+        selecting: true,
+        menuFor: null,
+        selected: (selected) => [...new Set([...selected, pressing.id])],
+      });
+    },
+    OpenedContextMenu: ($) => $.model,
+    ClickedSearch: ($) =>
+      $.evolve({ searchOpen: true }).run(
+        HtmlCommand.focus(SearchRef, () => DownloadsMessage.FocusedSearch()),
+      ),
+    ClosedSearch: ($) => $.evolve({ searchOpen: false, query: "" }),
+    ClearedSelection: ($) => $.evolve({ selected: [], selecting: false }),
+    PressedSearch: ($) =>
+      $.evolve({ searchOpen: $.model.compact }).run(
+        HtmlCommand.focus(SearchRef, () => DownloadsMessage.FocusedSearch()),
+      ),
+    FocusedSearch: ($) => $.model,
+    ToggledMenu: ($, { id, open }) =>
+      open
+        ? $.evolve({ menuFor: id })
+        : $.model.menuFor === id
+          ? $.evolve({ menuFor: null })
+          : $.model,
+    ClickedCopyLink: ($, { url, name }) =>
+      $.evolve({ menuFor: null, announcement: "" }).run(CopyLink.make({ url, name })),
+    CopiedLink: ($, { name }) => $.evolve({ announcement: `Copied the link of ${name}.` }),
+    FailedCopyLink: ($) =>
+      $.evolve({ announcement: "The browser refused the copy. Open the menu and try again." }),
+    ClickedOpenNavigation: ($) => $.emit(DownloadsEvents.OpenedNavigation()),
     LostSession: ($) => $.emit(DownloadsEvents.LostSession()),
     Ticked: ($, { now }) => $.evolve({ now }),
   },
-  // The relative times move on twice a minute.
-  subscriptions: () => [
+  subscriptions: ({ model }) => [
+    // The relative times move on twice a minute.
     Subscription.make(
       "clock",
       Stream.fromEffectSchedule(Clock.currentTimeMillis, Schedule.spaced("30 seconds")).pipe(
         Stream.map((now) => DownloadsMessage.Ticked({ now })),
       ),
     ),
+    // `n` adds, `/` and Ctrl+K (Cmd+K on a Mac) search. Typing in a field types.
+    HtmlSubscription.keySequences([
+      ...(model.addOpen ? [] : [{ key: "n", message: DownloadsMessage.PressedAdd() }]),
+      { key: "/", message: DownloadsMessage.PressedSearch() },
+      { key: "k", mod: true, whileTyping: true, message: DownloadsMessage.PressedSearch() },
+    ]),
+    HtmlSubscription.onMediaQuery(PHONE, (compact) => DownloadsMessage.ChangedLayout({ compact })),
   ],
-  head: () => [Head.title("Downloads")],
+  head: ($) => [Head.title(viewInfo($.props.route.search.view).title)],
   view: (h, model) => {
+    const route = h.props.route;
+    const { view, sort, dir } = route.search;
+    const info = viewInfo(view);
     const keys = Option.getOrElse(AsyncResult.value(h.queries.keys), () => []);
-    const jobs = AsyncResult.value(h.queries.jobs);
-    const unreachable = Option.exists(
-      AsyncResult.error(h.queries.jobs),
-      (error) => error.status === 0,
+    const result = h.queries.jobs;
+    const jobs = AsyncResult.value(result);
+    const unreachable = Option.exists(AsyncResult.error(result), (error) => error.status === 0);
+    const all = Option.getOrElse(jobs, () => []);
+    const inThisView = all.filter((job) => inView(view, job.state));
+    const shown = sortJobs(
+      inThisView.filter((job) => matchesSearch(job, model.query)),
+      sort,
+      dir,
     );
+    const selected = new Set(model.selected);
+    const ticked = shown.filter((job) => selected.has(job.id));
+    const counts = countByView(all);
+    // While the server is away, the time of the list still shown.
+    const fab = model.compact && !model.selecting && !model.addOpen && model.confirming === null;
+    const updatedAt = AsyncResult.isSuccess(result)
+      ? result.timestamp
+      : AsyncResult.isFailure(result)
+        ? Option.getOrNull(Option.map(result.previousSuccess, (success) => success.timestamp))
+        : null;
 
-    const list = Option.match(jobs, {
+    const content = Option.match(jobs, {
       onNone: () =>
-        AsyncResult.isFailure(h.queries.jobs)
-          ? failure(
-              h,
-              Option.match(AsyncResult.error(h.queries.jobs), {
-                onNone: () => "Can't list the downloads.",
-                onSome: ({ reason }) => reason,
-              }),
+        AsyncResult.isFailure(result)
+          ? h.div.class("p-4").children(
+              failure(
+                h,
+                Option.match(AsyncResult.error(result), {
+                  onNone: () => "Can't list the downloads.",
+                  onSome: ({ reason }) => reason,
+                }),
+              ),
             )
-          : waiting(h, "Loading downloads…"),
-      onSome: (all) => {
-        const counts = countByFilter(all);
-        const shown = all.filter((job) => shows(model.filter, job.state));
-        return h.div.class("space-y-4").children(
-          h.div.class("flex flex-wrap items-center justify-between gap-3").children(
-            filterBar(h, model, counts),
-            h.div.class("flex items-center gap-3").children(
-              h.p
-                .class(HINT)
-                .children(
-                  all.length >= LIMITS.listedJobs
-                    ? `Showing the newest ${LIMITS.listedJobs}.`
-                    : `${counts.active} active of ${counts.all}.`,
-                ),
-              button(h, {
-                kind: "icon",
-                label: "Refresh the list",
-                icon: "refresh",
-                onClick: DownloadsMessage.ClickedRefresh(),
-              }),
-            ),
-          ),
+          : skeletonTable(h),
+      onSome: () =>
+        all.length === 0
+          ? emptyState(
+              h,
+              "empty",
+              "No downloads yet.",
+              "Paste a link with Add URL, or right-click a link in Chrome and choose Download with Hoard.",
+              "add",
+            )
+          : inThisView.length === 0
+            ? emptyState(
+                h,
+                info.icon,
+                info.empty,
+                "Choose All to see every download, or add one.",
+                "add",
+              )
+            : shown.length === 0
+              ? emptyState(
+                  h,
+                  "noMatch",
+                  `No downloads match “${model.query.trim()}”.`,
+                  "Search looks in file names, hosts, tags and who added them.",
+                  "clear",
+                )
+              : jobTable(h, shown, model, route, keys, (id) => h.isRunning(ControlJob, { id })),
+    });
+
+    return panel(
+      h,
+      topBar(h, DownloadsMessage.ClickedOpenNavigation(), ...topBarItems(h, model, ticked)),
+      viewHeader(
+        h,
+        info.title,
+        Option.isNone(jobs)
+          ? "Loading…"
+          : model.query.trim() === ""
+            ? summarize(inThisView)
+            : `${summarize(shown)} matching “${model.query.trim()}”`,
+        ticked.length === 0 || model.compact
+          ? null
+          : h.p
+              .class("text-sm font-medium text-slate-600 tabular-nums dark:text-slate-300")
+              .children(`${ticked.length} selected`),
+      ),
+      h.div
+        .class("list-scroller", fab && "has-fab")
+        .attrs({
+          role: "region",
+          "aria-label": info.title,
+          tabindex: "0",
+          "aria-busy": Option.isNone(jobs) ? "true" : undefined,
+        })
+        .children(
+          // A hairline that shows under the header once the list has scrolled.
+          h.div.class("scroll-edge").attr("aria-hidden", "true"),
           unreachable
             ? h.p
-                .class(WARNING)
+                .class(`banner ${WARNING}`)
                 .attr("role", "status")
                 .children("Can't reach the server. These may be out of date; trying again…")
             : null,
-          model.actionError === null ? null : failure(h, model.actionError),
-          all.length === 0
-            ? h.div
-                .class(`${CARD} flex flex-col items-center gap-2 px-6 py-14 text-center`)
-                .children(
-                  h.p.class("text-base font-medium").children("No downloads yet."),
-                  h.p
-                    .class(HINT)
-                    .children(
-                      "Paste a link above, or right-click a link in Chrome and choose Download with Hoard.",
-                    ),
-                )
-            : shown.length === 0
-              ? h.p
-                  .class(`${CARD} px-6 py-10 text-center ${HINT}`)
-                  .children("Nothing here. Choose All to see every download.")
-              : h.div.class(`${CARD} @container overflow-hidden`).children(
-                  h.ul
-                    .class("divide-y divide-slate-200 dark:divide-slate-800")
-                    .attr("aria-label", "Downloads")
-                    .children(
-                      shown.map((job) =>
-                        jobRow(
-                          h,
-                          job,
-                          sourceLabel(job, keys),
-                          model.now,
-                          h.isRunning(ControlJob, { id: job.id }),
-                        ),
-                      ),
-                    ),
-                ),
-        );
-      },
-    });
-
-    // The dialog stays outside the spaced column, whose margins would pin it to the top.
-    return h.div.children(
-      h.div
-        .class("space-y-6")
-        .children(
-          h.h1.class("text-2xl font-semibold tracking-tight").children("Downloads"),
-          addForm(h, model),
-          list,
+          model.actionError === null
+            ? null
+            : h.div.class("banner").children(failure(h, model.actionError)),
+          content,
         ),
-      cancelDialog(h, model.confirming, false),
+      model.compact && (model.selecting || ticked.length > 0)
+        ? selectionBar(h, ticked)
+        : statusBar(
+            h,
+            [
+              h.span.children(
+                `${counts.downloading} downloading · ${counts.queued} queued · ${counts.paused} paused`,
+              ),
+              updatedAt === null
+                ? null
+                : h.span.children(
+                    "Updated ",
+                    h.time
+                      .attr("datetime", new Date(updatedAt).toISOString())
+                      .children(formatClock(updatedAt)),
+                  ),
+            ],
+            [
+              all.length >= LIMITS.listedJobs
+                ? h.span.children(`Showing the newest ${LIMITS.listedJobs}.`)
+                : null,
+            ],
+          ),
+      // One live region for the page: a copy, a sort, a new download. Loading has its own words.
+      h.p
+        .class("sr-only")
+        .attr("role", "status")
+        .children(
+          Option.isNone(jobs) && !AsyncResult.isFailure(result)
+            ? "Loading downloads…"
+            : model.announcement,
+        ),
+      fab ? addFab(h) : null,
+      addDialog(h, model),
+      cancelDialog(h, model.confirming),
     );
   },
 });
 
-/** The downloads page with its Layers. The root provides the Eden client. */
+/** The downloads page with its Layers. The root provides the Eden client, Router and clipboard. */
 export const Downloads = DownloadsNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(ListJobs.layer, AddJob.layer, ControlJob.layer, RefreshJobs.layer).pipe(
       Layer.provide(JobsApi.layer),
       Layer.merge(ListKeys.layer.pipe(Layer.provide(KeysApi.layer))),
+      Layer.merge(CopyLink.layer),
+      Layer.merge(HoldTimer.layer),
     ),
   ),
 );

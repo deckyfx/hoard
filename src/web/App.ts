@@ -9,6 +9,7 @@ import { GetSession, RecheckSession } from "./session/queries/GetSession.ts";
 import { SessionApi, SessionState } from "./session/services/SessionApi.ts";
 import { Setup } from "./setup/components/Setup.ts";
 import { Shell } from "./Shell.ts";
+import { Prefs } from "./shell/Preferences.ts";
 import { brandMark, waiting } from "./shared/parts.ts";
 import { FAILURE } from "./shared/styles.ts";
 import { button } from "../ui/IconButton.ts";
@@ -64,7 +65,11 @@ const bare = <M, R>(h: Html.H<M>, ...children: ReadonlyArray<View.Input<M, R>>) 
  */
 export const AppNoDeps = Html.component({
   name: "App",
-  props: Schema.Struct({ route: AppRoute }),
+  props: Schema.Struct({
+    route: AppRoute,
+    /** The choices stored in this browser, read by the entry module before the first paint. */
+    prefs: Schema.optional(Prefs),
+  }),
   model: Schema.Struct({
     route: AppRoute,
     /** A sign-in ended under the user: the form says so. */
@@ -174,6 +179,7 @@ export const AppNoDeps = Html.component({
                   props: {
                     username,
                     route: model.route._tag === "Setup" ? AppRoute.Downloads() : model.route,
+                    ...(h.props.prefs === undefined ? {} : { initialPrefs: h.props.prefs }),
                   },
                   onEmit: { LostSession: () => AppMessage.LostSession() },
                 }),
