@@ -11,6 +11,8 @@ import { jobRoutes } from "./routes/jobs.ts";
 /** Settings of the app; tests shorten the timings. */
 export interface AppOptions extends RouteOptions {
   readonly loginLimiter?: LoginLimiter;
+  /** The cap on password hashes for setups that presented the right key; apart from the login cap. */
+  readonly setupChecks?: LoginLimiter;
   /** The key that guards `POST /api/setup`; without one, no key ever matches. */
   readonly setupKey?: SetupKey;
 }
@@ -18,13 +20,13 @@ export interface AppOptions extends RouteOptions {
 /** Builds the HTTP app without listening, so tests can call it in memory. */
 export const createApp = (
   runtime: ApiRuntime,
-  { loginLimiter, setupKey, ...options }: AppOptions = {},
+  { loginLimiter, setupChecks, setupKey, ...options }: AppOptions = {},
 ) => {
   const access = makeAccess(runtime, options);
   return (
     new Elysia()
       .get("/api/health", (): Health => ({ status: "ok", name: "hoard" }))
-      .use(sessionRoutes(access, loginLimiter, setupKey))
+      .use(sessionRoutes(access, loginLimiter, setupKey, setupChecks))
       .use(accountRoutes(access))
       .use(jobRoutes(access))
       // Unknown API paths must not fall through to the web page.

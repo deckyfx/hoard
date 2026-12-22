@@ -239,6 +239,53 @@ describe("Setup wizard: refusals", () => {
       }),
     ));
 
+  test("a session lost during the wizard: sign in again lands on the dashboard, not a new wizard", () =>
+    play({ fresh: true, url: "/setup" }, (server, page) =>
+      Effect.gen(function* () {
+        yield* enterKey(page, server.setupKey);
+        yield* createAccount(page);
+        yield* eventually(page.expect(heading("A key for your browser")).toExist());
+        // The session ends on the server, as an expiry would; the page still holds its cookie.
+        yield* Effect.promise(() => server.expireSession());
+        yield* page.click(button("Make key"));
+        yield* eventually(page.expect(heading("Sign in")).toExist());
+        yield* page.expect(heading("Set up Hoard")).toBeAbsent();
+
+        yield* page.type(username, ADMIN.username);
+        yield* page.type(HtmlLocator.label("Password"), ADMIN.password);
+        yield* page.click(button("Sign in"));
+        yield* eventually(page.expect(heading("Downloads")).toExist());
+        yield* page.expect(heading("Set up Hoard")).toBeAbsent();
+        yield* page.expect(heading("Create the admin account")).toBeAbsent();
+        expect(yield* address).toBe("/");
+      }),
+    ));
+
+  test("after a refused key the field is invalid and described by the server's message too", () =>
+    play({ fresh: true, url: "/setup" }, (server, page) =>
+      Effect.gen(function* () {
+        yield* eventually(page.expect(heading("Set up Hoard")).toExist());
+        // Before any refusal: the hint and the field's own error, not a server message.
+        yield* page.expect(keyField).toHaveAttribute("aria-describedby", /setup_19_key_19_error$/);
+        yield* enterKey(page, "not-the-key");
+        yield* createAccount(page);
+        yield* eventually(page.expect(alert).toHaveText(/not the setup key/));
+        yield* page.expect(keyField).toHaveAttribute("aria-invalid", "true");
+        // The alert has an id, and the field names it (the Html layer escapes `-` in ids as `_19_`).
+        yield* page.expect(alert).toHaveAttribute("id", /setup_19_key_19_server_19_error$/);
+        yield* page
+          .expect(keyField)
+          .toHaveAttribute(
+            "aria-describedby",
+            /setup_19_key_19_hint \S*setup_19_key_19_error \S*setup_19_key_19_server_19_error$/,
+          );
+        // The right key clears the refusal, and with it the reference.
+        yield* page.type(keyField, server.setupKey);
+        yield* page.click(button("Next: admin account"));
+        yield* eventually(page.expect(heading("Create the admin account")).toExist());
+      }),
+    ));
+
   test("an admin made elsewhere meanwhile: says so, then shows the sign-in form", () =>
     play({ fresh: true, url: "/setup" }, (server, page) =>
       Effect.gen(function* () {

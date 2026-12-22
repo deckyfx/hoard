@@ -31,7 +31,7 @@ const main = async (args: ReadonlyArray<string>): Promise<void> => {
   const runtime = ManagedRuntime.make(
     jobsLayer({
       downloadDir: envConfig.DOWNLOAD_DIR,
-      secret: resolveSecret(envConfig.HOARD_SECRET, dataDir),
+      secret: resolveSecret(envConfig.HOARD_SECRET, dataDir, envConfig.DATABASE_PATH),
       aria2cPath: envConfig.ARIA2C_PATH,
       allowedHosts: envConfig.ALLOWED_HOSTS,
       concurrency: envConfig.MAX_CONCURRENT,

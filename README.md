@@ -24,7 +24,7 @@ its owner only). Open `/setup` in a browser, paste the key, choose a username an
 password, and optionally make the first API key for the extension. With Docker that
 is `docker compose up -d`, `docker compose logs hoard`, then `/setup`; see
 `deploy/README.md`. The secret that encrypts stored cookies is made on first start
-too, in `data/secret.key` (set `HOARD_SECRET` to bring your own, 32 characters or more).
+too, in `data/secret.key` (set `HOARD_SECRET` to bring your own, 32 characters or more). Keep it with the database: Hoard refuses to start, and says why, when stored cookies exist but their secret does not (see `deploy/README.md`). Wrong setup keys get no back-off by design: the key's 192 random bits are the protection.
 
 The dashboard signs in with a username and password; the extension and scripts
 use API keys, made on the dashboard. The command line stays for recovery and

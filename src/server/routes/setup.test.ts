@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { PASSWORD, usernameProblem } from "../../domain/Auth.ts";
+import { PASSWORD } from "../../domain/Auth.ts";
 import { createApp } from "../app.ts";
 import { LOGIN_LIMITS, LoginLimiter } from "../auth/limits.ts";
 import { SETUP_KEY_FILE, SetupKey } from "../auth/setup-key.ts";
@@ -31,14 +31,15 @@ afterEach(async () => {
 const ACCOUNT = { username: "owner", password: "correct horse battery" } as const;
 
 /** A server with no admin, its setup key issued into a folder of its own. */
-const fresh = (limiter?: LoginLimiter) => {
+const fresh = (limits: { loginLimiter?: LoginLimiter; setupChecks?: LoginLimiter } = {}) => {
   const folder = mkdtempSync(join(tmpdir(), "hoard-setup-"));
   const runtime = testRuntime(storageLayer(join(folder, "hoard.db")));
   const setup = new SetupKey(folder);
   const key = setup.issue();
   const app = createApp(runtime, {
     setupKey: setup,
-    ...(limiter ? { loginLimiter: limiter } : {}),
+    ...(limits.loginLimiter ? { loginLimiter: limits.loginLimiter } : {}),
+    ...(limits.setupChecks ? { setupChecks: limits.setupChecks } : {}),
   });
   cleanups.push(async () => {
     await runtime.dispose();
@@ -179,24 +180,34 @@ describe("POST /api/setup", () => {
     expect((await post({ setupKey: key, ...ACCOUNT })).status).toBe(200);
   });
 
-  test("wrong keys back off like wrong passwords, under a name no username can have", async () => {
-    const counted: string[] = [];
-    class Recording extends LoginLimiter {
-      override failed(name: string): void {
-        counted.push(name);
-        super.failed(name);
-      }
+  test("a flood of wrong keys and failed logins never blocks the right key", async () => {
+    const limiter = new LoginLimiter();
+    const { app, post, key, admins } = fresh({ loginLimiter: limiter });
+    const floods = LOGIN_LIMITS.freeFailures * 6;
+    // Wrong keys are answered at once, every time, whatever came before.
+    for (let attempt = 0; attempt < floods; attempt += 1) {
+      const wrong = await post({ setupKey: `not-it-${attempt}`, ...ACCOUNT });
+      expect(wrong.status).toBe(403);
+      expect(wrong.headers.get("retry-after")).toBeNull();
     }
-    const { post, key } = fresh(new Recording());
-    for (let attempt = 0; attempt < LOGIN_LIMITS.freeFailures; attempt += 1) {
-      expect((await post({ setupKey: "zzz-not-it", ...ACCOUNT })).status).toBe(403);
+    // Failed logins fill the login counters, global one included, until they throttle.
+    const answers: number[] = [];
+    for (let attempt = 0; attempt < floods; attempt += 1) {
+      const login = await call(app, "/api/login", {
+        method: "POST",
+        origin: TEST_ORIGIN,
+        body: { username: `nobody${attempt}`, password: "wrong password" },
+      });
+      answers.push(login.status);
     }
-    const throttled = await post({ setupKey: key, ...ACCOUNT });
-    expect(throttled.status).toBe(429);
-    expect(Number(throttled.headers.get("retry-after"))).toBeGreaterThan(0);
-    expect(counted).toHaveLength(LOGIN_LIMITS.freeFailures);
-    // Every username the admin command takes is valid; this name is not, so it never collides.
-    for (const name of counted) expect(usernameProblem(name)).not.toBeNull();
+    expect(answers).toContain(401);
+    expect(answers).toContain(429);
+    expect(limiter.waitSeconds("owner")).toBeGreaterThan(0);
+    // None of it touches what the key holder sees.
+    expect((await post({ setupKey: "still-not-it", ...ACCOUNT })).status).toBe(403);
+    const right = await post({ setupKey: key, ...ACCOUNT });
+    expect(right.status).toBe(200);
+    expect((await admins()).map((admin) => admin.username)).toEqual([ACCOUNT.username]);
   });
 
   test("a setup is turned away when the password checks are all busy", async () => {
@@ -205,9 +216,18 @@ describe("POST /api/setup", () => {
         return false;
       }
     }
-    const { post, key, admins } = fresh(new Busy());
+    const { post, key, admins } = fresh({ setupChecks: new Busy() });
     expect((await post({ setupKey: key, ...ACCOUNT })).status).toBe(429);
     expect(await admins()).toEqual([]);
+  });
+
+  test("a flood of logins holding every login slot does not turn the key holder away", async () => {
+    const limiter = new LoginLimiter();
+    while (limiter.begin()) {
+      // Fill the login cap: setups have a cap of their own.
+    }
+    const { post, key } = fresh({ loginLimiter: limiter });
+    expect((await post({ setupKey: key, ...ACCOUNT })).status).toBe(200);
   });
 
   test("the key is in the file with mode 0600, and the file goes with the setup", async () => {

@@ -22,7 +22,9 @@ The log may have rotated by the time you need it: the same key is in
 `/data/setup-key` (`docker compose exec hoard cat /data/setup-key`), readable by
 its owner only. A key from an earlier start never works. Until setup is
 finished, anyone who can reach the server and has the key can make the admin, so
-do it before you expose the port.
+do it before you expose the port. The key has 192 random bits and that strength is
+its protection: a wrong key is refused at once, and there is deliberately no
+back-off on it, so nobody without the key can ever delay the person who has it.
 
 An optional `.env` beside `compose.yaml` changes the port (`HOARD_PORT`), the
 hosts that may be private (`ALLOWED_HOSTS`) and the concurrency
@@ -39,6 +41,32 @@ either: on its first start Hoard makes `secret.key` (32 random bytes as hex,
 readable by its owner only) in the data folder and keeps using it. Back it up
 with the database; without it those cookies cannot be read. To bring your own,
 set `HOARD_SECRET` to at least 32 characters; it then wins and no file is made.
+
+#### Forgot HOARD_SECRET / lost secret.key
+
+Hoard never makes a new secret over stored cookies. If the database holds the
+cookies of unfinished downloads and neither `HOARD_SECRET` nor `secret.key` is
+there, it refuses to start and says how many downloads are affected, because a
+new secret could not read them and they would be lost for good. Either set
+`HOARD_SECRET` to the value it had, or restore `secret.key` beside the database
+(`/data/secret.key`) from a backup, then start again. A store with no stored
+cookies (new, or every download finished) starts and makes a secret as usual.
+If the secret is gone for good, those cookies are gone with it. Clear them while
+Hoard is stopped, and Hoard then starts with a new secret (those downloads
+resume without cookies). Run the update inside the service, so it reaches the
+database wherever you keep it (a volume or a host folder, mounted at `/data`):
+
+```
+docker compose stop
+docker compose run --rm --no-deps --user root --entrypoint sh hoard -c \
+  'apt-get update -qq && apt-get install -y -qq sqlite3 \
+   && sqlite3 /data/hoard.db "UPDATE jobs SET cookies = NULL"'
+docker compose up -d
+```
+
+(The image has no `sqlite3`, so the command installs it in that one throwaway
+container. If you changed `DATABASE_PATH`, use that path instead of
+`/data/hoard.db`.)
 
 ### Use a folder on the host for downloads
 

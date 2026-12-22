@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import nodeCrypto from "node:crypto";
 import {
@@ -15,7 +16,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { envConfig } from "../../env-config.ts";
-import { resolveSecret, SECRET_FILE } from "./secret-file.ts";
+import { closeDatabase, openDatabase } from "../db/database.ts";
+import { resolveSecret, SECRET_FILE, storedCookieCount } from "./secret-file.ts";
 import { SETUP_KEY_FILE, SetupKey, settleSetupKey } from "./setup-key.ts";
 
 const folders: string[] = [];
@@ -170,22 +172,22 @@ describe("the secret without a .env", () => {
     "is made on first use as 32 random bytes of hex, mode 0600, and reused",
     async () => {
       const dir = join(folder(), "data");
-      const first = resolveSecret(undefined, dir);
+      const first = resolveSecret(undefined, dir, join(dir, "hoard.db"));
       expect(first).toMatch(/^[0-9a-f]{64}$/);
       const path = join(dir, SECRET_FILE);
       expect(mode(path)).toBe(0o600);
       expect(await Bun.file(path).text()).toBe(`${first}\n`);
-      expect(resolveSecret(undefined, dir)).toBe(first);
+      expect(resolveSecret(undefined, dir, join(dir, "hoard.db"))).toBe(first);
     },
   );
 
   test("HOARD_SECRET wins and makes no file", () => {
     const dir = folder();
-    const fromFile = resolveSecret(undefined, dir);
-    expect(resolveSecret("e".repeat(40), dir)).toBe("e".repeat(40));
-    expect(resolveSecret("e".repeat(40), dir)).not.toBe(fromFile);
+    const fromFile = resolveSecret(undefined, dir, join(dir, "hoard.db"));
+    expect(resolveSecret("e".repeat(40), dir, join(dir, "hoard.db"))).toBe("e".repeat(40));
+    expect(resolveSecret("e".repeat(40), dir, join(dir, "hoard.db"))).not.toBe(fromFile);
     const other = folder();
-    resolveSecret("e".repeat(40), other);
+    resolveSecret("e".repeat(40), other, join(other, "hoard.db"));
     expect(readdirSync(other)).toEqual([]);
   });
 
@@ -193,7 +195,9 @@ describe("the secret without a .env", () => {
     const dir = folder();
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, SECRET_FILE), "short\n");
-    expect(() => resolveSecret(undefined, dir)).toThrow(/at least 32 characters/);
+    expect(() => resolveSecret(undefined, dir, join(dir, "hoard.db"))).toThrow(
+      /at least 32 characters/,
+    );
     expect(Bun.file(join(dir, SECRET_FILE)).size).toBe(6);
   });
 
@@ -214,19 +218,167 @@ describe("the secret without a .env", () => {
   });
 });
 
+/**
+ * A real database in `dir` with one job per entry of `cookies`: `true` holds
+ * stored cookies, `false` has none (a finished job).
+ */
+const storeWith = (dir: string, cookies: ReadonlyArray<boolean>): string => {
+  const path = join(dir, "hoard.db");
+  const sqlite = openDatabase(path);
+  try {
+    cookies.forEach((held, index) => {
+      sqlite
+        .query(
+          `INSERT INTO jobs (id, url, state, tags, done_bytes, speed_bps, created_at, cookies)
+           VALUES (?, 'https://example.com/f', 'queued', '[]', 0, 0, '2026-01-01T00:00:00.000Z', ?)`,
+        )
+        .run(`job-${index}`, held ? new Uint8Array([1, 2, 3]) : null);
+    });
+  } finally {
+    closeDatabase(sqlite);
+  }
+  return path;
+};
+
+describe("the secret and the stored cookies", () => {
+  test("a new store, with no file or an empty one, gets a new secret", () => {
+    const missing = folder();
+    expect(resolveSecret(undefined, missing, join(missing, "hoard.db"))).toMatch(/^[0-9a-f]{64}$/);
+    const empty = folder();
+    writeFileSync(join(empty, "hoard.db"), "");
+    expect(resolveSecret(undefined, empty, join(empty, "hoard.db"))).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  test("a store whose jobs hold no cookies gets a new secret", () => {
+    const dir = folder();
+    const path = storeWith(dir, [false, false]);
+    expect(resolveSecret(undefined, dir, path)).toMatch(/^[0-9a-f]{64}$/);
+    expect(existsSync(join(dir, SECRET_FILE))).toBe(true);
+  });
+
+  test("cookies and no secret: refuses, naming the count and both remedies, and changes nothing", () => {
+    const dir = folder();
+    const path = storeWith(dir, [true, false, true]);
+    // SQLite's own -wal and -shm files may appear beside any database that is read.
+    const files = () => readdirSync(dir).filter((name) => !/-(wal|shm)$/.test(name));
+    const before = files().sort();
+    let message = "";
+    try {
+      resolveSecret(undefined, dir, path);
+    } catch (error) {
+      message = error instanceof Error ? error.message : "";
+    }
+    expect(message).toContain("2 jobs");
+    expect(message).toContain("HOARD_SECRET");
+    expect(message).toContain(SECRET_FILE);
+    expect(existsSync(join(dir, SECRET_FILE))).toBe(false);
+    // Nothing made, nothing changed: the cookies are still there for the right secret.
+    expect(files().sort()).toEqual(before);
+    expect(storedCookieCount(path)).toBe(2);
+  });
+
+  test("one job is named in the singular", () => {
+    const dir = folder();
+    const path = storeWith(dir, [true]);
+    expect(() => resolveSecret(undefined, dir, path)).toThrow(/cookies of 1 job,/);
+  });
+
+  test("the same store starts with its secret.key, which is kept as it is", () => {
+    const dir = folder();
+    const path = storeWith(dir, [true]);
+    writeFileSync(join(dir, SECRET_FILE), `${"k".repeat(40)}\n`);
+    expect(resolveSecret(undefined, dir, path)).toBe("k".repeat(40));
+    expect(readFileSync(join(dir, SECRET_FILE), "utf8")).toBe(`${"k".repeat(40)}\n`);
+  });
+
+  test("the same store starts with HOARD_SECRET, and makes no file", () => {
+    const dir = folder();
+    const path = storeWith(dir, [true]);
+    expect(resolveSecret("e".repeat(40), dir, path)).toBe("e".repeat(40));
+    expect(existsSync(join(dir, SECRET_FILE))).toBe(false);
+  });
+
+  test("a store of an older layout, with no cookies column, counts none", () => {
+    const dir = folder();
+    const path = join(dir, "hoard.db");
+    const sqlite = new Database(path);
+    sqlite.run("CREATE TABLE jobs (id text)");
+    sqlite.close();
+    expect(storedCookieCount(path)).toBe(0);
+  });
+});
+
+/**
+ * Starts the server entry as its own process, away from the project's files: Bun
+ * reads `.env` from the working directory, and the owner's `.env` holds a
+ * `HOARD_SECRET`, which would hide the very absence these tests need. So it runs in a
+ * folder of its own and is told not to read env files at all.
+ */
+const spawnHoard = (
+  args: ReadonlyArray<string>,
+  env: Record<string, string>,
+  cwd: string,
+  extra: { readonly timeout?: number } = {},
+) =>
+  Bun.spawn(["bun", "--no-env-file", resolve(import.meta.dir, "../index.ts"), ...args], {
+    env,
+    cwd,
+    stdout: "pipe",
+    stderr: "pipe",
+    ...extra,
+  });
+
 describe("the command line without a secret", () => {
   test("admin and key commands run and make neither a secret nor a setup key", async () => {
     const dir = folder();
-    const entry = resolve(import.meta.dir, "../index.ts");
     const env = { PATH: Bun.env["PATH"] ?? "", DATABASE_PATH: join(dir, "hoard.db") };
     for (const args of [
       ["admin", "list"],
       ["key", "list"],
     ]) {
-      const run = Bun.spawn(["bun", entry, ...args], { env, stdout: "pipe", stderr: "pipe" });
+      const run = spawnHoard(args, env, dir);
       expect(await run.exited).toBe(0);
     }
     expect(existsSync(join(dir, SECRET_FILE))).toBe(false);
     expect(existsSync(join(dir, SETUP_KEY_FILE))).toBe(false);
+  });
+
+  test("serving a store with stored cookies and no secret stops; the commands still run", async () => {
+    const dir = folder();
+    const path = storeWith(dir, [true]);
+    const env = {
+      PATH: Bun.env["PATH"] ?? "",
+      DATABASE_PATH: path,
+      DOWNLOAD_DIR: join(dir, "downloads"),
+      SERVER_PORT: "0",
+    };
+    // A start that is not refused would listen for ever: the timeout ends it, and fails the test.
+    const serve = spawnHoard([], env, dir, { timeout: 20_000 });
+    expect(await serve.exited).toBe(1);
+    const said = await new Response(serve.stderr).text();
+    expect(said).toContain("1 job");
+    expect(said).toContain("HOARD_SECRET");
+    expect(existsSync(join(dir, SECRET_FILE))).toBe(false);
+    expect(existsSync(join(dir, SETUP_KEY_FILE))).toBe(false);
+    const list = spawnHoard(["key", "list"], env, dir);
+    expect(await list.exited).toBe(0);
+    expect(existsSync(join(dir, SECRET_FILE))).toBe(false);
+  });
+
+  test("a HOARD_SECRET in an .env file of the working directory does not count", async () => {
+    const dir = folder();
+    const decoy = folder();
+    // What the owner's own project folder has: a valid secret in `.env`.
+    writeFileSync(join(decoy, ".env"), `HOARD_SECRET=${"s".repeat(40)}\n`);
+    const env = {
+      PATH: Bun.env["PATH"] ?? "",
+      DATABASE_PATH: storeWith(dir, [true]),
+      DOWNLOAD_DIR: join(dir, "downloads"),
+      SERVER_PORT: "0",
+    };
+    const serve = spawnHoard([], env, decoy, { timeout: 20_000 });
+    expect(await serve.exited).toBe(1);
+    expect(await new Response(serve.stderr).text()).toContain("HOARD_SECRET");
+    expect(existsSync(join(dir, SECRET_FILE))).toBe(false);
   });
 });

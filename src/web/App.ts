@@ -98,7 +98,8 @@ export const AppNoDeps = Html.component({
         : null;
       return target === null ? $.model : $.run(replaceWith(target));
     },
-    LostSession: ($) => $.evolve({ expired: true }).run(RecheckSession.make()),
+    // Also ends the wizard: a person signing in again has an admin, so lands on the dashboard.
+    LostSession: ($) => $.evolve({ expired: true, settingUp: false }).run(RecheckSession.make()),
     SignedIn: ($) => $.evolve({ expired: false }),
     ClickedRetry: ($) => $.run(RecheckSession.make()),
     // Nothing refetches the session between making the account and finishing the wizard

@@ -320,7 +320,10 @@ const keyStep = (h: H, model: typeof Model.Type) => {
       ),
     model.keyError === null
       ? null
-      : h.p.class(`mt-4 ${FAILURE}`).attr("role", "alert").children(model.keyError),
+      : h.p
+          .class(`mt-4 ${FAILURE}`)
+          .attrs({ id: h.id("setup-key-server-error"), role: "alert" })
+          .children(model.keyError),
     h.div
       .class("mt-4 space-y-2 text-sm")
       .children(
@@ -353,7 +356,12 @@ const keyStep = (h: H, model: typeof Model.Type) => {
               enterkeyhint: "next",
               "aria-invalid":
                 field._tag === "Invalid" || model.keyError !== null ? "true" : undefined,
-              "aria-describedby": `${h.id("setup-key-hint")} ${h.id("setup-key-error")}`,
+              // The server's refusal is named too, so the field says why it is invalid.
+              "aria-describedby": [
+                h.id("setup-key-hint"),
+                h.id("setup-key-error"),
+                ...(model.keyError === null ? [] : [h.id("setup-key-server-error")]),
+              ].join(" "),
             })
             .value(Redacted.value(field.value))
             .on("input", ({ value }) => SetupMessage.ChangedKey({ value: Redacted.make(value) }))

@@ -11,12 +11,12 @@ reviews:
     or ownership, or operators racing each other as risks. Authentication bypass, leaked
     keys, passwords or cookies, and requests to internal hosts still count.
 
-    Callers: an admin (password, session cookie) does everything; an API key may use only the
-    jobs API and GET /api/me. Every caller controls every job by design. A job never depends on its caller; the
-    path instructions list what is accepted.
+    Callers: an admin does everything; an API key may use only the
+    jobs API and GET /api/me. Every caller controls every job by design. A job never depends on its caller.
 
-    Until the first admin exists, the setup key (logged at start, in a 0600 file) alone guards POST /api/setup; a reachable server not yet set up is exposed until
-    setup finishes, as documented. Pre-1.0 breaking changes are accepted.
+    Until the first admin exists, the setup key (logged at start, 0600 file) alone guards
+    POST /api/setup; its 192 random bits are why wrong keys get no back-off, by design. A server
+    reachable before setup is exposed until then, as documented. Pre-1.0 breaking changes are accepted.
 
     The owner accepts these limits, so do not report them: a finished file is downloaded again
     if Hoard cannot write its note under .hoard/finished and restarts before the job resumes;
@@ -75,7 +75,7 @@ reviews:
         /data and /downloads owned by uid 1000 and a new named volume copies that ownership
         (checked with a real zero-config run); `HOARD_SECRET` is resolved once, at boot, in
         src/server/index.ts (`resolveSecret`: the environment value, else `secret.key` beside
-        the database, made once and reused) and the command line never reads it; the wizard
+        the database, made once and reused, and only made when no job holds stored cookies) and the command line never reads it; the wizard
         is not replaced by the dashboard early, because nothing refetches the session between
         making the account and the last step; Hoard runs on Linux (the Docker image) and
         macOS, not Windows, so file-mode tests are POSIX-only.
@@ -177,13 +177,20 @@ reviews:
         makes an account, and the setup key is its only guard. The key is 24 random bytes, issued
         at every start while no admin exists, kept in memory and in <data folder>/setup-key (mode
         0600, replaced at every start, removed once an admin exists), logged once as a warning at
-        start and never in an API answer. It is compared in constant time. Wrong keys feed the
-        login limiter under a reserved name, so a flood can delay the owner's setup until a restart:
-        accepted. A finished setup answers 409 before any hashing, and the first admin and its
+        start and never in an API answer. It is compared in constant time. A wrong or missing key
+        gets 403 at once and touches no counter: the key's 192 random bits are the protection,
+        and there is deliberately no back-off on it, so nothing a caller without the key does can
+        change what the key holder sees (the login limiter is never consulted by setup; only
+        requests with the right key spend the separate cap on password hashing). A finished setup
+        answers 409 before any hashing, and the first admin and its
         session are made in one immediate transaction that inserts only into an empty table. A
         server that others can reach before setup finishes is exposed until then: documented,
         accepted. HOARD_SECRET is optional; without it <data folder>/secret.key (hex, mode 0600)
-        is made on first start, reused, and never printed. This is pre-1.0: breaking changes to the
+        is made on first start, reused, and never printed. A new secret is made only when the
+        database holds no stored cookies (checked read-only before the job runtime starts): with
+        stored cookies and no secret the server refuses to start, naming both remedies and the
+        count, since a new secret would orphan them for good; the command line never reads or
+        makes the secret. This is pre-1.0: breaking changes to the
         database, the API or the setup flow are accepted, with no migration path.
 
         Accepted for now, so do not report them: the login backoff (after 5 failures in a row,
