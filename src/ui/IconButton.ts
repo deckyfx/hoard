@@ -10,6 +10,7 @@
  * - `text`: `label` alone, for a way out of a dialog or a choice among named
  *   options.
  */
+import type { Renderer } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
 import { icon, type IconName } from "./icons.ts";
@@ -60,6 +61,8 @@ export interface ButtonOptions<M> {
   readonly filled?: boolean;
   /** More attributes, such as `popovertarget` or `aria-haspopup` for a menu button. */
   readonly attrs?: Readonly<Record<string, string | undefined>>;
+  /** Names the button, so a Command can focus it, as when a dialog it opened closes. */
+  readonly ref?: Renderer.Ref<HTMLButtonElement>;
 }
 
 const FOCUS =
@@ -161,8 +164,9 @@ export const button = <M>(h: Html.H<M>, options: ButtonOptions<M>) => {
     })
     .disabled((options.disabled ?? false) || busy)
     .children(kind === "text" ? null : glyph, kind === "icon" ? null : text);
+  const named = options.ref === undefined ? element : element.ref(options.ref);
   const clickable =
-    options.onClick === undefined || soft ? element : element.on("click", options.onClick);
+    options.onClick === undefined || soft ? named : named.on("click", options.onClick);
   const shown =
     hint === undefined
       ? clickable

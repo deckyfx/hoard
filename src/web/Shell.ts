@@ -40,8 +40,14 @@ export const ShellMessage = UiSchema.TaggedEnum({
   ChangedWidth: { narrow: Schema.Boolean },
 });
 
-/** What the shell tells the root: a call found the sign-in gone. */
-export const ShellEvents = UiSchema.TaggedEnum({ LostSession: {} });
+/**
+ * What the shell tells the root: a call found the sign-in gone, or the
+ * person changed a stored choice, which a later shell starts from.
+ */
+export const ShellEvents = UiSchema.TaggedEnum({
+  LostSession: {},
+  ChangedPrefs: { theme: Theme, collapsed: Schema.Boolean },
+});
 
 /** Signs out. A success stores the signed-out state, which shows the sign-in form. */
 export class SignOut extends Command.Service<SignOut>()("session/SignOut", {
@@ -138,9 +144,9 @@ export const ShellNoDeps = Html.component({
     LostSession: ($) => $.emit(ShellEvents.LostSession()),
     ClickedCollapse: ($) => {
       const collapsed = !$.model.collapsed;
-      return $.evolve({ collapsed, openMenu: null }).run(
-        SavePrefs.make({ theme: $.model.theme, collapsed }),
-      );
+      return $.evolve({ collapsed, openMenu: null })
+        .run(SavePrefs.make({ theme: $.model.theme, collapsed }))
+        .emit(ShellEvents.ChangedPrefs({ theme: $.model.theme, collapsed }));
     },
     OpenedDrawer: ($) => $.evolve({ drawer: true }),
     ClosedDrawer: ($) => ($.model.drawer ? $.evolve({ drawer: false, openMenu: null }) : $.model),
@@ -151,9 +157,9 @@ export const ShellNoDeps = Html.component({
           ? $.evolve({ openMenu: null })
           : $.model,
     ChoseTheme: ($, { theme }) =>
-      $.evolve({ theme, openMenu: null }).run(
-        SavePrefs.make({ theme, collapsed: $.model.collapsed }),
-      ),
+      $.evolve({ theme, openMenu: null })
+        .run(SavePrefs.make({ theme, collapsed: $.model.collapsed }))
+        .emit(ShellEvents.ChangedPrefs({ theme, collapsed: $.model.collapsed })),
     Sampled: ($) =>
       Option.match(AsyncResult.value($.queries.jobs), {
         onNone: () => $.model,

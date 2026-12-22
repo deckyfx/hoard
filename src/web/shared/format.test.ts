@@ -9,8 +9,15 @@ import {
   speedParts,
 } from "./format.ts";
 
-const NOW = Date.parse("2026-12-21T12:00:00.000Z");
+/**
+ * A fixed "now" at noon on a local calendar day, and dates built from local
+ * calendar days: the formatter shows the reader's own dates, so the fixtures
+ * are the same days in every timezone.
+ */
+const NOW = new Date(2026, 11, 21, 12).getTime();
 const ago = (seconds: number) => new Date(NOW - seconds * 1000).toISOString();
+const localNoon = (year: number, month: number, day: number) =>
+  new Date(year, month, day, 12).toISOString();
 
 describe("format", () => {
   test("sizes in binary units", () => {
@@ -46,8 +53,8 @@ describe("format", () => {
     expect(formatAdded(ago(10), NOW, "en")).toBe("just now");
     expect(formatAdded(ago(120), NOW, "en")).toBe("2 min. ago");
     expect(formatAdded(ago(3 * 3600), NOW, "en")).toBe("3 hr. ago");
-    expect(formatAdded("2026-12-19T08:00:00.000Z", NOW, "en")).toBe("Dec 19");
-    expect(formatAdded("2025-03-02T08:00:00.000Z", NOW, "en")).toBe("Mar 2, 2025");
+    expect(formatAdded(localNoon(2026, 11, 19), NOW, "en")).toBe("Dec 19");
+    expect(formatAdded(localNoon(2025, 2, 2), NOW, "en")).toBe("Mar 2, 2025");
   });
 
   test("a speed split into number and unit", () => {

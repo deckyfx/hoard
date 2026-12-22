@@ -67,7 +67,7 @@ const play = <E>(
 const mountApp = HtmlPlay.make(App, Router.props(AppRoute));
 
 const playApp = <E>(
-  setup: ServerSetup,
+  setup: ServerSetup & { readonly phone?: boolean },
   program: (
     server: Server,
     page: Effect.Success<typeof mountApp>,
@@ -77,6 +77,7 @@ const playApp = <E>(
   return Effect.runPromise(
     Effect.gen(function* () {
       yield* Effect.promise(() => server.signIn());
+      if (setup.phone) yield* TestMediaQueries.set(PHONE, true);
       const page = yield* mountApp;
       yield* eventually(page.expect(jobRows).toExist());
       yield* program(server, page);
@@ -845,6 +846,225 @@ describe("Downloads: quiet rows", () => {
             .expect(meta("failed.bin"))
             .toHaveText("files.example.com · The server answered 404");
         }),
+    ));
+});
+
+describe("Downloads: focus after the add dialog", () => {
+  const fab = Locator.and(Locator.className("fab"), role("button", { name: "Add URL" }));
+
+  test("Cancel, and the n key's dialog too, give focus back to Add URL", () =>
+    play({ jobs: EVERY_STATE }, (_, page) =>
+      Effect.gen(function* () {
+        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        yield* page.click(button("Add URL"));
+        yield* page.click(button("Cancel"));
+        yield* page.expect(addDialog).toBeAbsent();
+        yield* page.expect(button("Add URL")).toBeFocused();
+        yield* page.blur(button("Add URL"));
+        yield* page.press("n");
+        yield* page.expect(addDialog).toExist();
+        yield* page.click(button("Cancel"));
+        yield* page.expect(button("Add URL")).toBeFocused();
+      }),
+    ));
+
+  test("on a phone, the floating button comes back with focus, after Cancel or an add", () =>
+    play({ jobs: EVERY_STATE, phone: true }, (_, page) =>
+      Effect.gen(function* () {
+        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        yield* page.click(fab);
+        yield* page.click(button("Cancel"));
+        yield* page.expect(fab).toBeFocused();
+        yield* page.click(fab);
+        yield* page.type(address, "https://example.com/files/new.iso");
+        yield* page.click(button("Add download"));
+        yield* eventually(page.expect(addDialog).toBeAbsent());
+        yield* page.expect(fab).toBeFocused();
+      }),
+    ));
+});
+
+describe("Downloads: long press only on the card itself", () => {
+  test("holding a button, the menu or the tick box doesn't select; holding the card does", () =>
+    play({ jobs: EVERY_STATE, phone: true }, (_, page) =>
+      Effect.gen(function* () {
+        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        const wait = Effect.promise(() => Bun.sleep(700));
+        const selectionBar = Locator.className("selection-bar");
+        for (const control of [button("Pause queued.zip"), button("More actions for queued.zip")]) {
+          yield* page.fire(control, "pointerdown", { x: 20, y: 20 });
+          // The control's cell takes the press, and nothing happens.
+          yield* page.expectIgnored();
+          yield* page.expect(row("queued.zip")).toHaveAttribute("data-pressing", false);
+          yield* wait;
+          yield* page.expect(selectionBar).toBeAbsent();
+        }
+        // The card's own text is the card.
+        yield* page.fire(inRow("queued.zip", Locator.className("job-name")), "pointerdown", {
+          x: 20,
+          y: 20,
+        });
+        yield* wait;
+        yield* eventually(
+          page.expect(Locator.inside(selectionBar, Locator.text("1 selected"))).toExist(),
+        );
+      }),
+    ));
+});
+
+describe("Downloads: sorting the cards", () => {
+  test("the view header's Sort menu picks the column and direction, in the address", () =>
+    playApp({ jobs: EVERY_STATE, phone: true }, (_, page) =>
+      Effect.gen(function* () {
+        const sortButton = button("Sort: Added");
+        yield* page.expect(Locator.inside(Locator.className("compact-sort"), sortButton)).toExist();
+        yield* page.click(sortButton);
+        yield* page
+          .expect(role("menuitemradio", { name: "Added" }))
+          .toHaveAttribute("aria-checked", "true");
+        yield* page
+          .expect(role("menuitemradio", { name: "Descending" }))
+          .toHaveAttribute("aria-checked", "true");
+        yield* page.click(role("menuitemradio", { name: "Name" }));
+        yield* eventually(page.expect(button("Sort: Name")).toExist());
+        expect(order(page)).toEqual([
+          "cancelled",
+          "done",
+          "failed",
+          "paused",
+          "queued",
+          "downloading",
+        ]);
+        const byName = yield* currentRoute;
+        expect(byName._tag === "Downloads" && byName.search).toEqual({
+          view: "all",
+          sort: "name",
+          dir: "asc",
+        });
+        yield* page.expect(Locator.text("Sorted by name, ascending.")).toExist();
+
+        yield* page.click(button("Sort: Name"));
+        yield* page.click(role("menuitemradio", { name: "Descending" }));
+        yield* eventually(
+          Effect.sync(() =>
+            expect(order(page)).toEqual([
+              "downloading",
+              "queued",
+              "paused",
+              "failed",
+              "done",
+              "cancelled",
+            ]),
+          ),
+        );
+      }),
+    ));
+
+  test("shows only while the list is cards", async () => {
+    // The test host draws no CSS: the stylesheet keeps the control hidden but in the card width.
+    const css = await Bun.file(new URL("../../styles.css", import.meta.url)).text();
+    expect(css).toMatch(/\.compact-sort \{\s*display: none;\s*\}/);
+    expect(css).toMatch(
+      /@container panel \(width < 47\.5rem\) \{\s*\.compact-sort \{\s*display: block;/,
+    );
+    // With it in the header, the header's own width must not widen the page on a phone.
+    expect(css).toMatch(/\.panel-body \{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
+  });
+});
+
+describe("Downloads: each target of a bulk action answers for itself", () => {
+  test("a mixed cancel says which were refused and which got no answer; they stay ticked", () =>
+    play({ jobs: EVERY_STATE }, (server, page) =>
+      Effect.gen(function* () {
+        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        server.state.refuse.set("/api/jobs/queued/cancel", {
+          error: "InvalidJobState",
+          detail: "Job queued is done",
+        });
+        server.state.drop.add("/api/jobs/paused/cancel");
+        yield* page.click(tickAll);
+        yield* page.click(inToolbar("Cancel 3 downloads"));
+        yield* page.click(button("Cancel downloads"));
+        const report = Locator.attr("data-report");
+        yield* eventually(
+          page
+            .expect(report)
+            .toHaveText(
+              "Cancelled 1 of 3. Not cancelled: queued.zip (refused: Job queued is done. The list shows its state now), paused.mkv (no answer: it may or may not have been cancelled).",
+            ),
+        );
+        yield* page.expect(report).toHaveAttribute("data-report", "partial");
+        yield* page.expect(tick("queued.zip")).toBeChecked(true);
+        yield* page.expect(tick("paused.mkv")).toBeChecked(true);
+        server.state.refuse.clear();
+        server.state.drop.clear();
+      }),
+    ));
+
+  test("a single row's cancel during a bulk pause reports alone; the batch still reports", () =>
+    play({ jobs: EVERY_STATE }, (server, page) =>
+      Effect.gen(function* () {
+        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        for (const id of ["downloading", "queued"]) {
+          server.state.slow.set(`/api/jobs/${id}/pause`, 800);
+        }
+        yield* page.click(tick("ubuntu.iso"));
+        yield* page.click(tick("queued.zip"));
+        yield* page.click(inToolbar("Pause 2 downloads"));
+        yield* page.expect(Locator.attr("data-pending")).toExist();
+
+        // A second bulk action waits: the toolbar's buttons are disabled, and say why.
+        yield* page.expect(inToolbar("Pause 2 downloads")).toHaveAttribute("aria-disabled", "true");
+        yield* page
+          .expect(Locator.attr("data-pending"))
+          .toHaveText("Waiting for 2 answers; the next bulk action can start after.");
+
+        // Meanwhile a single row's cancel goes through and reports on its own.
+        yield* page.click(more("paused.mkv"));
+        yield* page.click(menuItem("paused.mkv", "Cancel"));
+        yield* page.click(button("Cancel download"));
+        yield* eventually(page.expect(inRow("paused.mkv", Locator.text("Cancelled"))).toExist());
+        yield* page.expect(Locator.attr("data-report")).toBeAbsent();
+
+        // The batch's own answers still make its report.
+        yield* eventually(
+          page.expect(Locator.attr("data-report", "success")).toHaveText("Paused 2 downloads."),
+        );
+        yield* page.expect(Locator.attr("data-pending")).toBeAbsent();
+        server.state.slow.clear();
+      }),
+    ));
+
+  test("all done is a short status", () =>
+    play({ jobs: EVERY_STATE }, (_, page) =>
+      Effect.gen(function* () {
+        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        yield* page.click(tick("ubuntu.iso"));
+        yield* page.click(tick("queued.zip"));
+        yield* page.click(inToolbar("Pause 2 downloads"));
+        yield* eventually(
+          page.expect(Locator.attr("data-report", "success")).toHaveText("Paused 2 downloads."),
+        );
+      }),
+    ));
+
+  test("a single row's failure keeps its own banner", () =>
+    play({ jobs: EVERY_STATE }, (server, page) =>
+      Effect.gen(function* () {
+        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        server.state.refuse.set("/api/jobs/downloading/pause", {
+          error: "InvalidJobState",
+          detail: "Job downloading is done",
+        });
+        yield* page.click(button("Pause ubuntu.iso"));
+        yield* eventually(
+          page
+            .expect(role("alert"))
+            .toHaveText("Job downloading is done. The list shows its state now."),
+        );
+        yield* page.expect(Locator.attr("data-report")).toBeAbsent();
+        server.state.refuse.clear();
+      }),
     ));
 });
 

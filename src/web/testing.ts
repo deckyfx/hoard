@@ -183,11 +183,26 @@ export const testServer = ({
     prefs: [] as Array<Prefs>,
     /** While set, every request fails as if the server were down. */
     offline: false,
+    /** Paths, such as `/api/jobs/queued/cancel`, whose requests get no answer. */
+    drop: new Set<string>(),
+    /** Paths whose answers come this many milliseconds late. */
+    slow: new Map<string, number>(),
+    /** Paths the server refuses, with the `{ error, detail }` it answers 409 with. */
+    refuse: new Map<string, { readonly error: string; readonly detail: string }>(),
   };
 
   const send = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     if (state.offline) throw new TypeError("Unable to connect");
     const outgoing = new Request(input, init);
+    const path = new URL(outgoing.url).pathname;
+    const late = state.slow.get(path);
+    if (late !== undefined) await Bun.sleep(late);
+    if (state.drop.has(path)) throw new TypeError("The connection was reset");
+    const refusal = state.refuse.get(path);
+    if (refusal !== undefined) {
+      state.requests.push(`${outgoing.method} ${path}`);
+      return Response.json(refusal, { status: 409 });
+    }
     const headers = new Headers(outgoing.headers);
     if (state.cookie !== null) headers.set("cookie", state.cookie);
     if (outgoing.method !== "GET" && outgoing.method !== "HEAD") headers.set("origin", TEST_ORIGIN);

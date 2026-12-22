@@ -8,7 +8,7 @@ import { UiSchema, Validation } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
 import { Job, LIMITS } from "../../../domain/Job.ts";
-import { parseTags, SortKey } from "../list.ts";
+import { parseTags, SortDirection, SortKey } from "../list.ts";
 
 /** Rules of the add form. */
 export const AddValidation = Validation.make(
@@ -49,6 +49,33 @@ export const FieldName = Schema.Literals(["url", "fileName", "tags"]);
 /** A change of state the user can ask for. */
 export const Action = Schema.Literals(["pause", "resume", "cancel"]);
 
+/** One target of a bulk action. */
+export const Target = Schema.Struct({ id: Schema.String, name: Schema.String });
+
+/**
+ * How one request of a bulk action ended: done; refused by the server, with
+ * its reason; or unconfirmed, when no answer came and the job may or may not
+ * have changed.
+ */
+export const Outcome = Schema.Struct({
+  id: Schema.String,
+  outcome: Schema.Literals(["done", "refused", "unconfirmed"]),
+  reason: Schema.String,
+});
+
+/** A bulk action in flight. */
+export const Batch = Schema.Struct({
+  action: Action,
+  targets: Schema.Array(Target),
+  results: Schema.Array(Outcome),
+});
+
+/** What a finished bulk action says, and how it is coloured. */
+export const BatchReport = Schema.Struct({
+  tone: Schema.Literals(["success", "partial", "failure"]),
+  text: Schema.String,
+});
+
 /** Facts the downloads page reacts to. */
 export const DownloadsMessage = UiSchema.TaggedEnum({
   ChangedUrl: { value: Schema.String },
@@ -65,17 +92,20 @@ export const DownloadsMessage = UiSchema.TaggedEnum({
   ClickedCancel: { id: Schema.String, name: Schema.String },
   ClosedCancelDialog: {},
   ConfirmedCancel: {},
-  SucceededControlJob: {},
-  FailedControlJob: { status: Schema.Finite, reason: Schema.String },
+  SucceededControlJob: { id: Schema.String },
+  FailedControlJob: { id: Schema.String, status: Schema.Finite, reason: Schema.String },
   ClickedRefresh: {},
   ToggledRow: { id: Schema.String, checked: Schema.Boolean },
   ToggledAll: { ids: Schema.Array(Schema.String), checked: Schema.Boolean },
   ClickedSort: { key: SortKey },
+  /** The card layout's sort control: a column, or a direction, chosen from its menu. */
+  ChoseSort: { key: SortKey, dir: SortDirection },
   ChangedQuery: { value: Schema.String },
   ClearedQuery: {},
   PressedSearch: {},
   PressedAdd: {},
   FocusedSearch: {},
+  FocusedAdd: {},
   ToggledMenu: { id: Schema.String, open: Schema.Boolean },
   ClickedCopyLink: { url: Schema.String, name: Schema.String },
   CopiedLink: { name: Schema.String },
@@ -122,8 +152,17 @@ export const Model = Schema.Struct({
   selected: Schema.Array(Schema.String),
   /** The jobs whose cancel waits for a yes, with their names for the question. */
   confirming: Schema.NullOr(
-    Schema.Struct({ ids: Schema.Array(Schema.String), names: Schema.Array(Schema.String) }),
+    Schema.Struct({
+      ids: Schema.Array(Schema.String),
+      names: Schema.Array(Schema.String),
+      /** Asked from the bulk toolbar: its outcome is reported as a batch. */
+      bulk: Schema.Boolean,
+    }),
   ),
+  /** A bulk action in flight: its targets, and each result as it comes back. */
+  batch: Schema.NullOr(Batch),
+  /** What the last bulk action came to, until the next action. */
+  report: Schema.NullOr(BatchReport),
   actionError: Schema.NullOr(Schema.String),
   /** Said once by the page's live region: a copy, a sort. */
   announcement: Schema.String,
