@@ -1,11 +1,24 @@
+import { Effect, Schema } from "effect";
 import { Route } from "effect/ui";
+
+import { DownloadsView, SortDirection, SortKey } from "./downloads/list.ts";
 
 /**
  * The dashboard's pages. The server answers every path outside `/api` with
  * the page, so these are plain paths. The extension links to `/keys`.
+ *
+ * The downloads page keeps its view and its sort in the address, so a link
+ * or a reload shows the same list. Each has a default that the address
+ * leaves out: `/` is every download, newest first.
  */
 export const AppRoute = Route.union({
-  Downloads: Route.make("/"),
+  Downloads: Route.make("/", {
+    search: {
+      view: DownloadsView.pipe(Schema.withDecodingDefaultKey(Effect.succeed("all" as const))),
+      sort: SortKey.pipe(Schema.withDecodingDefaultKey(Effect.succeed("added" as const))),
+      dir: SortDirection.pipe(Schema.withDecodingDefaultKey(Effect.succeed("desc" as const))),
+    },
+  }),
   Keys: Route.make("/keys"),
   Setup: Route.make("/setup"),
   NotFound: Route.make("/*"),
@@ -13,6 +26,12 @@ export const AppRoute = Route.union({
 
 /** Decoded form of {@link AppRoute}. */
 export type AppRoute = typeof AppRoute.Type;
+
+/** The downloads page's route alone, for its props. */
+export const DownloadsRoute = AppRoute.subset(["Downloads"]);
+
+/** Decoded form of {@link DownloadsRoute}. */
+export type DownloadsRoute = typeof DownloadsRoute.Type;
 
 /** The path of the API keys page, for links from elsewhere. */
 export const KEYS_PATH = "/keys";

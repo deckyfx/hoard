@@ -107,10 +107,10 @@ describe("Setup wizard: the steps", () => {
         yield* page.expect(Locator.text("browser")).toExist();
 
         yield* page.click(button("Open the dashboard"));
-        yield* eventually(page.expect(heading("Downloads")).toExist());
+        yield* eventually(page.expect(heading("All downloads")).toExist());
         expect(yield* address).toBe("/");
-        // Signed in by the wizard's own session.
-        yield* page.expect(Locator.text("Signed in as")).toExist();
+        // Signed in by the wizard's own session: the account menu names the admin.
+        yield* page.expect(role("button", { name: "owner" })).toExist();
       }),
     ));
 
@@ -254,7 +254,7 @@ describe("Setup wizard: refusals", () => {
         yield* page.type(username, ADMIN.username);
         yield* page.type(HtmlLocator.label("Password"), ADMIN.password);
         yield* page.click(button("Sign in"));
-        yield* eventually(page.expect(heading("Downloads")).toExist());
+        yield* eventually(page.expect(heading("All downloads")).toExist());
         yield* page.expect(heading("Set up Hoard")).toBeAbsent();
         yield* page.expect(heading("Create the admin account")).toBeAbsent();
         expect(yield* address).toBe("/");
@@ -332,7 +332,7 @@ describe("Setup wizard: which page shows", () => {
     await Effect.runPromise(
       Effect.gen(function* () {
         const page = yield* mount;
-        yield* eventually(page.expect(heading("Downloads")).toExist());
+        yield* eventually(page.expect(heading("All downloads")).toExist());
         yield* eventually(
           Effect.gen(function* () {
             expect(yield* address).toBe("/");

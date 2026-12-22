@@ -10,11 +10,12 @@ import { ListJobs } from "../../downloads/queries/ListJobs.ts";
 import { JobsApi } from "../../downloads/services/JobsApi.ts";
 import { button } from "../../../ui/IconButton.ts";
 import { CopyButton } from "../../shared/CopyButton.ts";
+import { plural } from "../../downloads/list.ts";
 import { formatDateTime, formatRelative } from "../../shared/format.ts";
-import { dialogTitle, failure, keyPill, waiting } from "../../shared/parts.ts";
+import { menu } from "../../shared/Menu.ts";
+import { dialogTitle, failure, waiting } from "../../shared/parts.ts";
 import { isSignedOut } from "../../shared/request.ts";
 import {
-  CARD,
   DIALOG,
   ERROR,
   FAILURE,
@@ -24,6 +25,8 @@ import {
   SUCCESS,
   WARNING,
 } from "../../shared/styles.ts";
+import { panel, statusBar, topBar, viewHeader } from "../../shell/Panel.ts";
+import { icon } from "../../../ui/icons.ts";
 import { ListKeys } from "../queries/ListKeys.ts";
 import { KeysApi } from "../services/KeysApi.ts";
 
@@ -71,10 +74,14 @@ export const KeysMessage = UiSchema.TaggedEnum({
   FailedRevokeKey: { status: Schema.Finite, reason: Schema.String },
   LostSession: {},
   Ticked: { now: Schema.Finite },
+  ClickedNewKey: {},
+  ClosedNewKeyDialog: {},
+  ToggledMenu: { name: Schema.String, open: Schema.Boolean },
+  ClickedOpenNavigation: {},
 });
 
 /** What the page tells its parent. */
-export const KeysEvents = UiSchema.TaggedEnum({ LostSession: {} });
+export const KeysEvents = UiSchema.TaggedEnum({ LostSession: {}, OpenedNavigation: {} });
 
 /** Makes a key. Its secret comes back once, in the message only. */
 export class CreateKey extends Command.Service<CreateKey>()("keys/CreateKey", {
@@ -127,6 +134,10 @@ const Notice = UiSchema.TaggedEnum({
 
 const Model = Schema.Struct({
   form: KeyValidation.State,
+  /** The new key dialog is open. */
+  naming: Schema.Boolean,
+  /** The key whose row menu is open. */
+  menuFor: Schema.NullOr(Schema.String),
   creating: Schema.Boolean,
   /** A new key, until its dialog is closed: the only time its secret is shown. */
   created: Schema.NullOr(Schema.Struct({ name: Schema.String, secret: Secret })),
@@ -148,6 +159,8 @@ const blank = KeyValidation.init({ name: "" });
  */
 export const restoreKeys = (model: typeof Model.Type): typeof Model.Type => ({
   ...model,
+  naming: false,
+  menuFor: null,
   creating: false,
   created: null,
   revoking: null,
@@ -164,26 +177,30 @@ const when = (h: H, iso: string | null, now: number) =>
         .attrs({ datetime: iso, title: formatDateTime(iso) })
         .children(formatRelative(iso, now));
 
-/** The new key form. */
-const keyForm = (h: H, model: typeof Model.Type) => {
+/** The new key dialog: a name, and the server's refusal if any. */
+const newKeyDialog = (h: H, model: typeof Model.Type) => {
   const field = KeyValidation.validate(model.form).fields.name;
-  return h.section
-    .class(`${CARD} p-4 sm:p-5`)
-    .attr("aria-labelledby", h.id("new-title"))
+  return h.dialog
+    .class(DIALOG)
+    .attrs({ "aria-labelledby": h.id("new-title"), "aria-describedby": h.id("new-note") })
+    .modal(model.naming)
+    .on("cancel", KeysMessage.ClosedNewKeyDialog())
+    .on("close", KeysMessage.ClosedNewKeyDialog())
     .children(
-      h.h2.class("text-base font-semibold").attr("id", h.id("new-title")).children("New key"),
+      dialogTitle(h, h.id("new-title"), "New key", KeysMessage.ClosedNewKeyDialog()),
       h.p
         .class(`mt-1 ${HINT}`)
+        .attr("id", h.id("new-note"))
         .children(
           "One key per browser or script, so each can be revoked alone. Name it after where it is used.",
         ),
       h.form
         .ref(KeyFormRef)
-        .class("mt-3 flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-4")
+        .class("mt-4 space-y-4")
         .attrs({ novalidate: "", "aria-labelledby": h.id("new-title") })
         .on("submit", KeysMessage.SubmittedNewKey())
         .children(
-          h.div.class("min-w-0 flex-1 space-y-1.5 sm:max-w-md").children(
+          h.div.class("space-y-1.5").children(
             h.label.class(LABEL).attr("for", h.id("name")).children("Name"),
             h.input
               .class(`${INPUT} font-mono`)
@@ -196,6 +213,8 @@ const keyForm = (h: H, model: typeof Model.Type) => {
                 autocomplete: "off",
                 autocapitalize: "none",
                 autocorrect: "off",
+                enterkeyhint: "done",
+                autofocus: "",
                 spellcheck: "false",
                 placeholder: "laptop",
                 readonly: model.creating ? "" : undefined,
@@ -206,7 +225,7 @@ const keyForm = (h: H, model: typeof Model.Type) => {
               .on("input", ({ value }) => KeysMessage.ChangedName({ value }))
               .on("blur", KeysMessage.LeftName()),
             h.p
-              .class(HINT)
+              .class(`text-xs ${HINT}`)
               .attr("id", h.id("name-hint"))
               .children("Up to 64 letters, digits, dots, dashes or underscores."),
             h.p
@@ -214,92 +233,141 @@ const keyForm = (h: H, model: typeof Model.Type) => {
               .attr("id", h.id("name-error"))
               .children(field._tag === "Invalid" ? field.errors[0] : null),
           ),
-          button(h, {
-            kind: "icon-text",
-            tone: "primary",
-            type: "submit",
-            label: "Create key",
-            busyLabel: "Creating…",
-            icon: "key",
-            busy: model.creating,
-            className: "sm:mt-6.5",
-          }),
+          // Always in the dialog, so screen readers hear a refusal as it appears.
+          h.div
+            .attr("role", "status")
+            .children(
+              model.notice._tag === "Refused"
+                ? h.p.class(FAILURE).children(model.notice.reason)
+                : null,
+            ),
+          h.div.class("sheet-actions flex flex-wrap justify-end gap-2 pt-2").children(
+            button(h, {
+              kind: "text",
+              label: "Cancel",
+              onClick: KeysMessage.ClosedNewKeyDialog(),
+            }),
+            button(h, {
+              kind: "icon-text",
+              tone: "primary",
+              type: "submit",
+              label: "Create key",
+              busyLabel: "Creating…",
+              icon: "key",
+              busy: model.creating,
+            }),
+          ),
         ),
     );
 };
 
-/** The table of keys; a card per key on narrow screens. */
-const keyTable = (h: H, keys: ReadonlyArray<ApiKeyInfo>, now: number) => {
+/** A key's state as an icon and a word, as the downloads' status column draws it. */
+const keyStatus = (h: H, revoked: boolean) =>
+  h.span
+    .class(
+      `inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap ${
+        revoked ? "text-slate-500 dark:text-slate-400" : "text-emerald-700 dark:text-emerald-400"
+      }`,
+    )
+    .children(
+      icon(h, revoked ? "revoke" : "done", { size: "size-4" }),
+      revoked ? "Revoked" : "Active",
+    );
+
+/** The table of keys, in the downloads table's style; stacked rows when narrow. */
+const keyTable = (h: H, keys: ReadonlyArray<ApiKeyInfo>, model: typeof Model.Type) => {
   // Active keys first, newest first; revoked keys after them.
   const sorted = [...keys].sort(
     (a, b) =>
       Number(a.revokedAt !== null) - Number(b.revokedAt !== null) ||
       b.createdAt.localeCompare(a.createdAt),
   );
-  return h.div
-    .class(`${CARD} keys @container overflow-x-auto`)
-    .attrs({ role: "region", "aria-labelledby": h.id("keys-caption"), tabindex: "0" })
-    .children(
-      h.table.class("w-full text-left text-sm").children(
-        h.caption.class("sr-only").attr("id", h.id("keys-caption")).children("API keys"),
-        h.thead
-          .class(
-            "border-b border-slate-200 text-xs tracking-wide text-slate-600 uppercase dark:border-slate-800 dark:text-slate-400",
-          )
-          .children(
-            h.tr.children(
-              h.th.class("px-5 py-3 font-medium").attr("scope", "col").children("Name"),
-              h.th.class("px-5 py-3 font-medium").attr("scope", "col").children("Status"),
-              h.th.class("px-5 py-3 font-medium").attr("scope", "col").children("Made"),
-              h.th.class("px-5 py-3 font-medium").attr("scope", "col").children("Last used"),
-              h.th
-                .class("px-5 py-3 font-medium")
-                .attr("scope", "col")
-                .children(h.span.class("sr-only").children("Actions")),
-            ),
-          ),
-        h.tbody.class("divide-y divide-slate-200 dark:divide-slate-800").children(
-          sorted.map((key) =>
-            h.tr.key(String(key.id)).children(
-              h.th
-                .class("px-5 py-3 font-mono font-medium break-all")
-                .attr("scope", "row")
-                .children(key.name),
-              h.td
-                .class("px-5 py-3")
-                .attr("data-label", "Status")
-                .children(keyPill(h, key.revokedAt !== null)),
-              h.td
-                .class("px-5 py-3")
-                .attr("data-label", "Made")
-                .children(when(h, key.createdAt, now)),
-              h.td
-                .class("px-5 py-3")
-                .attr("data-label", "Last used")
-                .children(when(h, key.lastUsedAt, now)),
-              h.td.class("px-5 py-3 text-right").children(
-                key.revokedAt === null
-                  ? button(h, {
-                      kind: "icon",
-                      tone: "danger",
-                      label: `Revoke ${key.name}`,
-                      icon: "revoke",
-                      onClick: KeysMessage.ClickedRevoke({ name: key.name }),
-                    })
-                  : h.span
-                      .class(HINT)
-                      .children(
-                        "Revoked ",
-                        h.time
-                          .attrs({ datetime: key.revokedAt, title: formatDateTime(key.revokedAt) })
-                          .children(formatRelative(key.revokedAt, now)),
-                      ),
-              ),
-            ),
-          ),
-        ),
+  return h.table.class("data-table keys").children(
+    h.caption.class("sr-only").children("API keys"),
+    h.thead.children(
+      h.tr.children(
+        h.th
+          .class("c-tile")
+          .attr("scope", "col")
+          .children(h.span.class("sr-only").children("Type")),
+        h.th.class("c-name").attr("scope", "col").children("Name"),
+        h.th.class("c-status").attr("scope", "col").children("Status"),
+        h.th.class("c-made").attr("scope", "col").children("Made"),
+        h.th.class("c-used").attr("scope", "col").children("Last used"),
+        h.th
+          .class("c-actions")
+          .attr("scope", "col")
+          .children(h.span.class("sr-only").children("Actions")),
       ),
-    );
+    ),
+    h.tbody.children(
+      sorted.map((key) => {
+        const revoked = key.revokedAt !== null;
+        return h.tr
+          .key(String(key.id))
+          .attr("data-state", revoked ? "revoked" : "active")
+          .children(
+            h.td.class("c-tile").children(
+              h.span
+                .class(
+                  `file-tile ring-1 ring-inset ${
+                    revoked
+                      ? "bg-slate-100 text-slate-500 ring-slate-200 dark:bg-slate-400/12 dark:text-slate-400 dark:ring-slate-400/20"
+                      : "bg-emerald-100 text-emerald-700 ring-emerald-200 dark:bg-emerald-400/12 dark:text-emerald-300 dark:ring-emerald-400/20"
+                  }`,
+                )
+                .attr("aria-hidden", "true")
+                .children(icon(h, "key", { size: "size-4.5" })),
+            ),
+            h.th
+              .class("c-name font-mono text-[0.9375rem] font-medium break-all")
+              .attr("scope", "row")
+              .children(key.name),
+            h.td.class("c-status").attr("data-label", "Status").children(keyStatus(h, revoked)),
+            h.td
+              .class("c-made")
+              .attr("data-label", "Made")
+              .children(when(h, key.createdAt, model.now)),
+            h.td
+              .class("c-used")
+              .attr("data-label", "Last used")
+              .children(when(h, key.lastUsedAt, model.now)),
+            h.td.class("c-actions").children(
+              key.revokedAt === null
+                ? h.div.class("flex justify-end").children(
+                    menu(h, {
+                      id: `key:${key.id}`,
+                      open: model.menuFor === key.name,
+                      onToggle: (open) => KeysMessage.ToggledMenu({ name: key.name, open }),
+                      trigger: {
+                        kind: "icon",
+                        ghost: true,
+                        label: `More actions for ${key.name}`,
+                        icon: "more",
+                      },
+                      items: [
+                        {
+                          label: "Revoke",
+                          icon: "revoke",
+                          tone: "danger",
+                          onClick: KeysMessage.ClickedRevoke({ name: key.name }),
+                        },
+                      ],
+                    }),
+                  )
+                : h.span
+                    .class("text-sm whitespace-nowrap text-slate-500 dark:text-slate-400")
+                    .children(
+                      "Revoked ",
+                      h.time
+                        .attrs({ datetime: key.revokedAt, title: formatDateTime(key.revokedAt) })
+                        .children(formatRelative(key.revokedAt, model.now)),
+                    ),
+            ),
+          );
+      }),
+    ),
+  );
 };
 
 /** The new key's secret, shown once. Closed only by its button, so it is not lost to a stray Escape. */
@@ -333,7 +401,7 @@ const secretDialog = (h: H, created: (typeof Model.Type)["created"]) =>
                   .children(Redacted.value(created.secret)),
                 CopyButton(h, { props: { text: created.secret, what: "API key" } }),
               ),
-            h.div.class("mt-6 flex justify-end").children(
+            h.div.class("sheet-actions mt-6 flex justify-end").children(
               button(h, {
                 kind: "icon-text",
                 tone: "primary",
@@ -374,7 +442,7 @@ const revokeDialog = (h: H, name: string | null, unfinished: number | null) =>
               } will keep running.`,
             )
         : null,
-      h.div.class("mt-6 flex flex-wrap justify-end gap-2").children(
+      h.div.class("sheet-actions mt-6 flex flex-wrap justify-end gap-2").children(
         button(h, {
           kind: "icon-text",
           tone: "danger",
@@ -419,6 +487,8 @@ export const KeysNoDeps = Html.component({
 }).make({
   init: () => ({
     form: blank,
+    naming: false,
+    menuFor: null,
     creating: false,
     created: null,
     revoking: null,
@@ -442,8 +512,14 @@ export const KeysNoDeps = Html.component({
               ),
       });
     },
+    // The name dialog gives way to the secret's.
     SucceededCreateKey: ($, { name, secret }) =>
-      $.evolve({ form: () => blank, creating: false, created: () => ({ name, secret }) }),
+      $.evolve({
+        form: () => blank,
+        creating: false,
+        naming: false,
+        created: () => ({ name, secret }),
+      }),
     FailedCreateKey: ($, { status, reason }) =>
       status === 401
         ? $.evolve({ creating: false }).emit(KeysEvents.LostSession())
@@ -456,7 +532,8 @@ export const KeysNoDeps = Html.component({
             notice: () => Notice.Done({ text: `Created key ${$.model.created?.name ?? ""}.` }),
             created: () => null,
           }),
-    ClickedRevoke: ($, { name }) => $.evolve({ revoking: name, notice: () => Notice.Idle() }),
+    ClickedRevoke: ($, { name }) =>
+      $.evolve({ revoking: name, menuFor: null, notice: () => Notice.Idle() }),
     ClosedRevokeDialog: ($) => ($.model.revoking === null ? $.model : $.evolve({ revoking: null })),
     ConfirmedRevoke: ($) =>
       $.model.revoking === null
@@ -475,6 +552,17 @@ export const KeysNoDeps = Html.component({
         : $.evolve({ notice: () => Notice.Refused({ reason }) }),
     LostSession: ($) => $.emit(KeysEvents.LostSession()),
     Ticked: ($, { now }) => $.evolve({ now }),
+    ClickedNewKey: ($) => $.evolve({ naming: true, notice: () => Notice.Idle() }),
+    // Closing keeps the typed name, unless it is being sent.
+    ClosedNewKeyDialog: ($) =>
+      $.model.naming && !$.model.creating ? $.evolve({ naming: false }) : $.model,
+    ToggledMenu: ($, { name, open }) =>
+      open
+        ? $.evolve({ menuFor: name })
+        : $.model.menuFor === name
+          ? $.evolve({ menuFor: null })
+          : $.model,
+    ClickedOpenNavigation: ($) => $.emit(KeysEvents.OpenedNavigation()),
   },
   subscriptions: () => [
     Subscription.make(
@@ -499,44 +587,85 @@ export const KeysNoDeps = Html.component({
             ),
           );
 
-    // The dialogs stay outside the spaced column, whose margins would pin them to the top.
-    return h.div.children(
-      h.div.class("space-y-6").children(
-        h.div.children(
-          h.h1.class("text-2xl font-semibold tracking-tight").children("API keys"),
+    const all = Option.getOrElse(keys, () => []);
+    const active = all.filter((key) => key.revokedAt === null).length;
+
+    return panel(
+      h,
+      topBar(
+        h,
+        KeysMessage.ClickedOpenNavigation(),
+        button(h, {
+          kind: "icon-text",
+          tone: "primary",
+          label: "New key",
+          icon: "add",
+          attrs: { "aria-haspopup": "dialog" },
+          onClick: KeysMessage.ClickedNewKey(),
+        }),
+      ),
+      viewHeader(
+        h,
+        "API keys",
+        Option.isNone(keys) ? "Loading…" : `${plural(all.length, "key")} · ${active} active`,
+      ),
+      h.div
+        .class("list-scroller")
+        .attrs({ role: "region", "aria-label": "API keys", tabindex: "0" })
+        .children(
           h.p
-            .class(`mt-1 max-w-3xl ${HINT}`)
+            .class(`px-5 pt-3 pb-1 max-w-3xl ${HINT}`)
             .children(
               "The Chrome extension and scripts use a key to add and control downloads. Managing keys needs this sign-in.",
             ),
-        ),
-        keyForm(h, model),
-        h.div.attr("role", "status").children(
-          Notice.match(model.notice, {
-            Idle: () => null,
-            Done: ({ text }) => h.p.class(SUCCESS).children(text),
-            Refused: ({ reason }) => h.p.class(FAILURE).children(reason),
+          // Inert while a dialog is open, so the dialog's own status is the one heard.
+          h.div
+            .class("banner")
+            .attr("role", "status")
+            .children(
+              Notice.match(model.notice, {
+                Idle: () => null,
+                Done: ({ text }) => h.p.class(SUCCESS).children(text),
+                // A refusal of a new key shows in its dialog.
+                Refused: ({ reason }) =>
+                  model.naming ? null : h.p.class(FAILURE).children(reason),
+              }),
+            ),
+          Option.match(keys, {
+            onNone: () =>
+              AsyncResult.isFailure(h.queries.keys)
+                ? h.div.class("p-4").children(
+                    failure(
+                      h,
+                      Option.match(AsyncResult.error(h.queries.keys), {
+                        onNone: () => "Can't list the keys.",
+                        onSome: ({ reason }) => reason,
+                      }),
+                    ),
+                  )
+                : h.div.class("px-5").children(waiting(h, "Loading keys…")),
+            onSome: (list) =>
+              list.length === 0
+                ? h.div
+                    .class("empty-state")
+                    .children(
+                      h.span.class("empty-icon").children(icon(h, "key", { size: "size-6" })),
+                      h.p
+                        .class("text-base font-semibold text-slate-900 dark:text-slate-100")
+                        .children("No keys yet."),
+                      h.p
+                        .class("max-w-sm text-sm text-slate-500 dark:text-slate-400")
+                        .children("Make one with New key for the Chrome extension."),
+                    )
+                : keyTable(h, list, model),
           }),
         ),
-        Option.match(keys, {
-          onNone: () =>
-            AsyncResult.isFailure(h.queries.keys)
-              ? failure(
-                  h,
-                  Option.match(AsyncResult.error(h.queries.keys), {
-                    onNone: () => "Can't list the keys.",
-                    onSome: ({ reason }) => reason,
-                  }),
-                )
-              : waiting(h, "Loading keys…"),
-          onSome: (all) =>
-            all.length === 0
-              ? h.p
-                  .class(`${CARD} px-6 py-10 text-center ${HINT}`)
-                  .children("No keys yet. Make one above for the Chrome extension.")
-              : keyTable(h, all, model.now),
-        }),
-      ),
+      statusBar(h, [
+        h.span.children(
+          Option.isNone(keys) ? "…" : `${active} active · ${all.length - active} revoked`,
+        ),
+      ]),
+      newKeyDialog(h, model),
       secretDialog(h, model.created),
       revokeDialog(h, model.revoking, revoking === null ? null : unfinishedBy(revoking, jobs)),
     );

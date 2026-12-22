@@ -1,20 +1,28 @@
-import { Effect, Layer, Schema } from "effect";
+import { Clock, Effect, Layer, Option, Schedule, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Html, HtmlSubscription } from "effect/ui/html";
 
-import type { ApiError } from "../domain/ApiError.ts";
-import { button } from "../ui/IconButton.ts";
-import type { Health } from "../domain/Health.ts";
 import { Downloads } from "./downloads/components/Downloads.ts";
+import { countByView, totalSpeed } from "./downloads/list.ts";
+import { ListJobs, POLL_INTERVAL } from "./downloads/queries/ListJobs.ts";
+import { JobsApi } from "./downloads/services/JobsApi.ts";
 import { GetHealth } from "./health/queries/GetHealth.ts";
 import { HealthApi } from "./health/services/HealthApi.ts";
 import { Keys } from "./keys/components/Keys.ts";
+import { ListKeys } from "./keys/queries/ListKeys.ts";
+import { KeysApi } from "./keys/services/KeysApi.ts";
 import { AppRoute } from "./routes.ts";
 import { GetSession } from "./session/queries/GetSession.ts";
 import { SessionApi, SessionState } from "./session/services/SessionApi.ts";
-import { brandMark } from "./shared/parts.ts";
-import { FAILURE, FOCUS, HINT } from "./shared/styles.ts";
+import { pushSample } from "./shared/Sparkline.ts";
+import { FAILURE, FOCUS } from "./shared/styles.ts";
+import { panel, topBar, viewHeader } from "./shell/Panel.ts";
+import { DEFAULT_PREFS, Prefs, SavePrefs, Theme } from "./shell/Preferences.ts";
+import { navSections, sidebar, type SpeedFacts } from "./shell/Sidebar.ts";
+
+/** Below this width the sidebar is a drawer; `styles.css` uses the same width. */
+export const NARROW = "(width < 56.25rem)";
 
 /** Facts the app shell reacts to. */
 export const ShellMessage = UiSchema.TaggedEnum({
@@ -22,6 +30,14 @@ export const ShellMessage = UiSchema.TaggedEnum({
   SucceededSignOut: {},
   FailedSignOut: { reason: Schema.String },
   LostSession: {},
+  ClickedCollapse: {},
+  OpenedDrawer: {},
+  ClosedDrawer: {},
+  ToggledMenu: { menu: Schema.String, open: Schema.Boolean },
+  ChoseTheme: { theme: Theme },
+  /** A poll's worth of time passed: the speed card takes a sample. */
+  Sampled: {},
+  ChangedWidth: { narrow: Schema.Boolean },
 });
 
 /** What the shell tells the root: a call found the sign-in gone. */
@@ -49,156 +65,203 @@ export class SignOut extends Command.Service<SignOut>()("session/SignOut", {
   );
 }
 
+const Model = Schema.Struct({
+  theme: Theme,
+  collapsed: Schema.Boolean,
+  drawer: Schema.Boolean,
+  /** The open menu of the sidebar, by id, or `null`. */
+  openMenu: Schema.NullOr(Schema.String),
+  /** Total speed, one sample per poll, newest last. */
+  samples: Schema.Array(Schema.Finite),
+  error: Schema.NullOr(Schema.String),
+});
+
 type H = Html.H<typeof ShellMessage.Type>;
 
-/** A section link; the current one is marked by an underline as well as colour. */
-const sectionLink = (h: H, href: string, label: string, current: boolean) =>
-  h.li.children(
-    h.a
-      .class(
-        `-mb-px inline-flex min-h-11 items-center border-b-2 px-1 text-sm font-medium ${FOCUS} ${
-          current
-            ? "border-emerald-600 text-slate-950 dark:border-emerald-400 dark:text-white"
-            : "border-transparent text-slate-600 hover:border-slate-400 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
-        }`,
-      )
-      .attrs({ href, "aria-current": current ? "page" : undefined })
-      .children(label),
+/** The page that isn't there. */
+const notFound = (h: H) =>
+  panel(
+    h,
+    topBar(h, ShellMessage.OpenedDrawer()),
+    viewHeader(h, "Page not found", "This address shows nothing."),
+    h.div
+      .class("px-6 py-4")
+      .children(
+        h.a
+          .class(`font-medium text-emerald-700 underline dark:text-emerald-400 ${FOCUS}`)
+          .attr("href", AppRoute.Downloads.href())
+          .children("Go to the downloads"),
+      ),
   );
 
-/** Whether the server answers: a dot and a word, never colour alone. */
-const health = (h: H, result: AsyncResult.AsyncResult<Health, ApiError>) => {
-  const [tone, text] = AsyncResult.match(result, {
-    onInitial: () => ["bg-slate-400", "Checking server"] as const,
-    onFailure: () => ["bg-red-600 dark:bg-red-400", "Server unreachable"] as const,
-    onSuccess: () => ["bg-emerald-600 dark:bg-emerald-400", "Server up"] as const,
-  });
-  return h.span
-    .class(`flex items-center gap-2 ${HINT}`)
-    .attr("title", text)
-    .children(
-      h.span.class(`size-2.5 rounded-full ${tone}`).attr("aria-hidden", "true"),
-      h.span.class("sr-only sm:not-sr-only").children(text),
-    );
-};
-
-/** The signed-in frame: header, sections and the current page. Without its Layers, for tests. */
+/**
+ * The signed-in frame, without its Layers, for tests: the sidebar on the
+ * page background and the current page in a raised panel beside it. Below
+ * {@link NARROW} the sidebar is a drawer opened from the page's top bar.
+ */
 export const ShellNoDeps = Html.component({
   name: "Shell",
-  props: Schema.Struct({ username: Schema.String, route: AppRoute }),
-  model: Schema.Struct({ error: Schema.NullOr(Schema.String) }),
+  props: Schema.Struct({
+    username: Schema.String,
+    route: AppRoute,
+    /** The choices stored in this browser; read once, as the shell mounts. */
+    initialPrefs: Schema.optional(Prefs),
+  }),
+  model: Model,
   message: ShellMessage,
   events: ShellEvents,
   queries: {
     health: { query: GetHealth, args: () => ({}) },
+    jobs: { query: ListJobs, args: () => ({}) },
+    keys: { query: ListKeys, args: () => ({}) },
   },
+  // A drawer or menu left open doesn't come back with Back and forward.
+  restore: (model) => ({ ...model, drawer: false, openMenu: null }),
 }).make({
-  init: () => ({ error: null }),
+  init: ($) => {
+    const prefs = $.props.initialPrefs ?? DEFAULT_PREFS;
+    return {
+      theme: prefs.theme,
+      collapsed: prefs.collapsed,
+      drawer: false,
+      openMenu: null,
+      samples: [],
+      error: null,
+    };
+  },
   update: {
-    ClickedSignOut: ($) => $.evolve({ error: null }).run(SignOut.make()),
+    // The drawer closes first, so a failure shows in the page rather than behind the modal.
+    ClickedSignOut: ($) =>
+      $.evolve({ error: null, openMenu: null, drawer: false }).run(SignOut.make()),
     SucceededSignOut: ($) => $.model,
     FailedSignOut: ($, { reason }) => $.evolve({ error: reason }),
     LostSession: ($) => $.emit(ShellEvents.LostSession()),
+    ClickedCollapse: ($) => {
+      const collapsed = !$.model.collapsed;
+      return $.evolve({ collapsed, openMenu: null }).run(
+        SavePrefs.make({ theme: $.model.theme, collapsed }),
+      );
+    },
+    OpenedDrawer: ($) => $.evolve({ drawer: true }),
+    ClosedDrawer: ($) => ($.model.drawer ? $.evolve({ drawer: false, openMenu: null }) : $.model),
+    ToggledMenu: ($, { menu, open }) =>
+      open
+        ? $.evolve({ openMenu: menu })
+        : $.model.openMenu === menu
+          ? $.evolve({ openMenu: null })
+          : $.model,
+    ChoseTheme: ($, { theme }) =>
+      $.evolve({ theme, openMenu: null }).run(
+        SavePrefs.make({ theme, collapsed: $.model.collapsed }),
+      ),
+    Sampled: ($) =>
+      Option.match(AsyncResult.value($.queries.jobs), {
+        onNone: () => $.model,
+        onSome: (jobs) => $.evolve({ samples: (samples) => pushSample(samples, totalSpeed(jobs)) }),
+      }),
+    // A drawer has no place on a wide screen, where the sidebar shows.
+    ChangedWidth: ($, { narrow }) =>
+      !narrow && $.model.drawer ? $.evolve({ drawer: false }) : $.model,
   },
+  subscriptions: () => [
+    Subscription.make(
+      "sampler",
+      Stream.fromEffectSchedule(Clock.currentTimeMillis, Schedule.spaced(POLL_INTERVAL)).pipe(
+        Stream.map(() => ShellMessage.Sampled()),
+      ),
+    ),
+    HtmlSubscription.onMediaQuery(NARROW, (narrow) => ShellMessage.ChangedWidth({ narrow })),
+  ],
   view: (h, model) => {
     const { route, username } = h.props;
-    return h.div.class("flex min-h-dvh w-full flex-col").children(
-      h.a
-        .class(
-          `sr-only z-50 rounded-lg bg-white px-4 py-2 text-sm font-medium shadow focus:not-sr-only focus:fixed focus:top-2 focus:left-2 dark:bg-slate-900 ${FOCUS}`,
-        )
-        .attr("href", "#content")
-        .children("Skip to content"),
-      h.header
-        .class(
-          "sticky top-0 z-10 border-b border-slate-300 bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95",
-        )
-        .children(
-          h.div.class("flex w-full items-center gap-3 px-4 pt-3 sm:px-6 lg:px-8").children(
-            h.a
-              .class(`flex items-center gap-2.5 rounded-md ${FOCUS}`)
-              .attr("href", AppRoute.Downloads.href())
-              .children(
-                brandMark(h, "size-8"),
-                h.span.class("text-lg font-semibold tracking-tight").children("Hoard"),
-              ),
-            h.div.class("ml-auto flex min-w-0 items-center gap-3 sm:gap-5").children(
-              health(h, h.queries.health),
-              h.span
-                .class("min-w-0 truncate text-sm")
-                .children(
-                  h.span.class(`hidden md:inline ${HINT}`).children("Signed in as "),
-                  h.strong.class("font-medium").children(username),
-                ),
-              button(h, {
-                kind: "icon",
-                label: "Sign out",
-                icon: "signOut",
-                busy: h.isRunning(SignOut),
-                onClick: ShellMessage.ClickedSignOut(),
-              }),
-            ),
-          ),
-          h.nav
-            .class("w-full px-4 sm:px-6 lg:px-8")
-            .attr("aria-label", "Sections")
-            .children(
-              h.ul
-                .class("flex gap-6")
-                .children(
-                  sectionLink(
-                    h,
-                    AppRoute.Downloads.href(),
-                    "Downloads",
-                    route._tag === "Downloads",
-                  ),
-                  sectionLink(h, AppRoute.Keys.href(), "API keys", route._tag === "Keys"),
-                ),
-            ),
-        ),
-      h.main
-        .class("w-full flex-1 px-4 py-6 sm:px-6 lg:px-8")
-        .attrs({ id: "content", tabindex: "-1" })
-        .children(
-          model.error === null
-            ? null
-            : h.p.class(`mb-4 ${FAILURE}`).attr("role", "alert").children(model.error),
-          AppRoute.match(route, {
-            Downloads: () =>
-              Downloads(h, {
-                key: "downloads",
-                onEmit: { LostSession: () => ShellMessage.LostSession() },
-              }),
-            Keys: () =>
-              Keys(h, { key: "keys", onEmit: { LostSession: () => ShellMessage.LostSession() } }),
-            // The app shows the wizard before it ever draws the shell for this route.
-            Setup: () => null,
-            NotFound: () =>
-              h.div
-                .class("space-y-3")
-                .children(
-                  h.h1.class("text-2xl font-semibold tracking-tight").children("Page not found"),
-                  h.p.children(
-                    h.a
-                      .class(
-                        `font-medium text-emerald-700 underline dark:text-emerald-400 ${FOCUS}`,
-                      )
-                      .attr("href", AppRoute.Downloads.href())
-                      .children("Go to the downloads"),
-                  ),
-                ),
-          }),
-        ),
+    const jobs = AsyncResult.value(h.queries.jobs);
+    const keys = AsyncResult.value(h.queries.keys);
+    const sections = navSections(route, {
+      views: Option.getOrNull(Option.map(jobs, countByView)),
+      activeKeys: Option.getOrNull(
+        Option.map(keys, (all) => all.filter((key) => key.revokedAt === null).length),
+      ),
+    });
+    const speed: SpeedFacts | null = Option.getOrNull(
+      Option.map(jobs, (all) => ({
+        samples: model.samples,
+        bps: totalSpeed(all),
+        downloading: all.filter((job) => job.state === "downloading").length,
+        queued: all.filter((job) => job.state === "queued").length,
+      })),
     );
+    const side = (inDrawer: boolean) =>
+      sidebar(h, {
+        sections,
+        collapsed: model.collapsed,
+        inDrawer,
+        speed,
+        health: h.queries.health,
+        theme: model.theme,
+        username,
+        openMenu: model.openMenu,
+        signingOut: h.isRunning(SignOut),
+        onToggleCollapse: ShellMessage.ClickedCollapse(),
+        onCloseDrawer: ShellMessage.ClosedDrawer(),
+        onFollowLink: inDrawer ? ShellMessage.ClosedDrawer() : null,
+        onToggleMenu: (menu, open) => ShellMessage.ToggledMenu({ menu, open }),
+        onChooseTheme: (theme) => ShellMessage.ChoseTheme({ theme }),
+        onSignOut: ShellMessage.ClickedSignOut(),
+      });
+    const pageEvents = {
+      LostSession: () => ShellMessage.LostSession(),
+      OpenedNavigation: () => ShellMessage.OpenedDrawer(),
+    };
+
+    return h.div
+      .class("shell")
+      .attr("data-collapsed", model.collapsed ? "" : undefined)
+      .children(
+        h.a
+          .class(
+            `sr-only z-50 rounded-lg bg-white px-4 py-2 text-sm font-medium shadow focus:not-sr-only focus:fixed focus:top-2 focus:left-2 dark:bg-slate-900 ${FOCUS}`,
+          )
+          .attr("href", "#content")
+          .children("Skip to content"),
+        h.aside.class("sidebar").attr("id", "sidebar").children(side(false)),
+        h.main
+          .class("panel")
+          .attrs({ id: "content", tabindex: "-1" })
+          .children(
+            model.error === null
+              ? null
+              : h.p.class(`m-3 ${FAILURE}`).attr("role", "alert").children(model.error),
+            AppRoute.match(route, {
+              Downloads: (downloads) =>
+                Downloads(h, { key: "downloads", props: { route: downloads }, onEmit: pageEvents }),
+              Keys: () => Keys(h, { key: "keys", onEmit: pageEvents }),
+              // The app shows the wizard before it ever draws the shell for this route.
+              Setup: () => null,
+              NotFound: () => notFound(h),
+            }),
+          ),
+        // The narrow screen's navigation: the same sidebar in a modal drawer.
+        h.dialog
+          .class("drawer")
+          .attr("aria-label", "Navigation")
+          .attr("closedby", "any")
+          .modal(model.drawer)
+          .on("cancel", ShellMessage.ClosedDrawer())
+          .on("close", ShellMessage.ClosedDrawer())
+          .children(model.drawer ? h.div.class("drawer-sheet").children(side(true)) : null),
+      );
   },
 });
 
-/** The shell with its Layers. The root provides the Eden client and clipboard. */
+/** The shell with its Layers. The root provides the Eden client, clipboard and preferences. */
 export const Shell = ShellNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(
       SignOut.layer.pipe(Layer.provide(SessionApi.layer)),
       GetHealth.layer.pipe(Layer.provide(HealthApi.layer)),
+      ListJobs.layer.pipe(Layer.provide(JobsApi.layer)),
+      ListKeys.layer.pipe(Layer.provide(KeysApi.layer)),
+      SavePrefs.layer,
     ),
   ),
 );

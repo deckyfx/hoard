@@ -46,6 +46,13 @@ const signInWith = (page: Effect.Success<typeof mount>, user: string, secret: st
     yield* page.click(signIn);
   });
 
+/** Signs out from the account menu at the foot of the sidebar. */
+const signOut = (page: Effect.Success<typeof mount>) =>
+  Effect.gen(function* () {
+    yield* page.click(role("button", { name: TEST_ADMIN.username }));
+    yield* page.click(role("button", { name: "Sign out" }));
+  });
+
 /** A limiter that always says to wait, or that is always busy. */
 class Throttled extends LoginLimiter {
   override waitSeconds(): number {
@@ -101,10 +108,10 @@ describe("App: signing in and out", () => {
       Effect.gen(function* () {
         const page = yield* mount;
         yield* signInWith(page, TEST_ADMIN.username, TEST_ADMIN.password);
-        yield* eventually(page.expect(heading("Downloads")).toExist());
-        yield* eventually(page.expect(Locator.text(TEST_ADMIN.username)).toExist());
+        yield* eventually(page.expect(heading("All downloads")).toExist());
+        yield* eventually(page.expect(role("button", { name: TEST_ADMIN.username })).toExist());
         yield* eventually(
-          page.expect(role("link", { name: "Downloads" })).toHaveAttribute("aria-current", "page"),
+          page.expect(role("link", { name: /^All\b/ })).toHaveAttribute("aria-current", "page"),
         );
         expect(server.state.cookie).not.toBeNull();
       }),
@@ -148,8 +155,8 @@ describe("App: signing in and out", () => {
     play({ signedIn: true }, (server) =>
       Effect.gen(function* () {
         const page = yield* mount;
-        yield* eventually(page.expect(heading("Downloads")).toExist());
-        yield* page.click(role("button", { name: "Sign out" }));
+        yield* eventually(page.expect(heading("All downloads")).toExist());
+        yield* signOut(page);
         yield* eventually(page.expect(heading("Sign in")).toExist());
         expect(server.state.cookie).toBeNull();
         expect(server.requests).toContain("POST /api/logout");
@@ -160,7 +167,7 @@ describe("App: signing in and out", () => {
     play({ signedIn: true, jobs: EVERY_STATE }, (server) =>
       Effect.gen(function* () {
         const page = yield* mount;
-        yield* eventually(page.expect(heading("Downloads")).toExist());
+        yield* eventually(page.expect(heading("All downloads")).toExist());
         yield* Effect.promise(() => server.expireSession());
         // The next poll, within a second and a half, gets a 401.
         yield* eventually(page.expect(heading("Sign in")).toExist());
@@ -174,7 +181,7 @@ describe("App: signing in and out", () => {
     play({ signedIn: true, jobs: EVERY_STATE }, (server) =>
       Effect.gen(function* () {
         const page = yield* mount;
-        yield* eventually(page.expect(heading("Downloads")).toExist());
+        yield* eventually(page.expect(heading("All downloads")).toExist());
         yield* Effect.promise(() => server.expireSession());
         yield* page.click(role("button", { name: "Pause ubuntu.iso" }));
         yield* eventually(page.expect(heading("Sign in")).toExist());
@@ -189,8 +196,8 @@ describe("App: polling", () => {
       play({ signedIn: true, jobs: EVERY_STATE }, (server) =>
         Effect.gen(function* () {
           const page = yield* mount;
-          yield* eventually(page.expect(heading("Downloads")).toExist());
-          yield* page.click(role("button", { name: "Sign out" }));
+          yield* eventually(page.expect(heading("All downloads")).toExist());
+          yield* signOut(page);
           yield* eventually(page.expect(heading("Sign in")).toExist());
           const listings = () => server.requests.filter((r) => r === "GET /api/jobs").length;
           const after = listings();
@@ -209,7 +216,9 @@ describe("App: sections", () => {
         const page = yield* mount;
         yield* eventually(page.expect(heading("API keys")).toExist());
         yield* eventually(
-          page.expect(role("link", { name: "API keys" })).toHaveAttribute("aria-current", "page"),
+          page
+            .expect(role("link", { name: /^API keys\b/ }))
+            .toHaveAttribute("aria-current", "page"),
         );
       }),
     ));

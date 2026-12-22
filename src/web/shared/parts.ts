@@ -109,6 +109,8 @@ export const dialogTitle = <M>(h: Html.H<M>, id: string, title: string, close: M
       ? null
       : button(h, {
           kind: "icon",
+          // A page may hold several dialogs: each Close names its own tooltip.
+          key: `close:${id}`,
           label: "Close",
           icon: "close",
           onClick: close,

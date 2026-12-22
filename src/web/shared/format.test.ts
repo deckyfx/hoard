@@ -1,6 +1,13 @@
 import { describe, expect, test } from "bun:test";
 
-import { formatBytes, formatDuration, formatEta, formatRelative } from "./format.ts";
+import {
+  formatAdded,
+  formatBytes,
+  formatDuration,
+  formatEta,
+  formatRelative,
+  speedParts,
+} from "./format.ts";
 
 const NOW = Date.parse("2026-12-21T12:00:00.000Z");
 const ago = (seconds: number) => new Date(NOW - seconds * 1000).toISOString();
@@ -33,5 +40,18 @@ describe("format", () => {
     expect(formatRelative(ago(30 * 3600), NOW, "en")).toBe("yesterday");
     expect(formatRelative(ago(400 * 86400), NOW, "en")).toBe("last year");
     expect(formatRelative("not a date", NOW, "en")).toBe("");
+  });
+
+  test("when something was added: short within the day, then the date", () => {
+    expect(formatAdded(ago(10), NOW, "en")).toBe("just now");
+    expect(formatAdded(ago(120), NOW, "en")).toBe("2 min. ago");
+    expect(formatAdded(ago(3 * 3600), NOW, "en")).toBe("3 hr. ago");
+    expect(formatAdded("2026-12-19T08:00:00.000Z", NOW, "en")).toBe("Dec 19");
+    expect(formatAdded("2025-03-02T08:00:00.000Z", NOW, "en")).toBe("Mar 2, 2025");
+  });
+
+  test("a speed split into number and unit", () => {
+    expect(speedParts(1536)).toEqual(["1.5", "KiB/s"]);
+    expect(speedParts(0)).toEqual(["0", "B/s"]);
   });
 });

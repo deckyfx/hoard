@@ -2,9 +2,21 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Edge to edge on phones (the shell pads by the safe areas), and the layout shrinks with the keyboard. -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+    />
     <!-- Before the stylesheet, so the first paint already uses the right theme. -->
     <meta name="color-scheme" content="light dark" />
+    <!-- Only to avoid a flash of the wrong scheme: the stored theme, before the first paint. -->
+    <script>
+      try {
+        var theme = localStorage.getItem("hoard:theme");
+        if (theme === "light" || theme === "dark")
+          document.querySelector('meta[name="color-scheme"]').content = theme;
+      } catch (error) {}
+    </script>
     <title>Hoard</title>
     <meta name="description" content="Hoard, a self-hosted download manager" />
     <!-- One mark for the extension and the web app. The bundler hashes and embeds it. -->
