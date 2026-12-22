@@ -194,8 +194,16 @@ reviews:
         (up to 1000 jobs) before the runtime starts; if any cannot be read the server refuses to
         start, naming the count, the source of the secret and both remedies (set HOARD_SECRET to
         the value they were stored with, or restore the matching secret.key), because starting
-        would fail those jobs and clear their cookies for good. The last resort, clearing the
-        cookies, is in deploy/README.md with a warning about partial files. The command line
+        would fail those jobs and clear their cookies for good. The message lists
+        the ids of the jobs it cannot read (at most 20, only ids of plain id characters, never a
+        secret or cookie bytes). Refusing to start on one unreadable stored cookie is deliberate:
+        the alternative is the job failing permanently and its cookies being cleared, and a
+        completed transfer waiting to be published is affected the same way. Per-job isolation
+        at startup is not wanted, so do not ask for startup to tolerate or skip failing records,
+        or for the scheduler to change. Damaged records cannot be repaired; the recovery in
+        deploy/README.md clears the cookies of just the listed jobs (a targeted UPDATE), or of
+        all jobs when the secret is lost for good, with a warning about partial files and that a
+        cleared job resumes without cookies. The command line
         never reads, makes or checks the secret. A setup request with a missing or empty
         setupKey, or no body, gets 403, and 422 is only for a caller that holds the key. This is pre-1.0: breaking changes to the
         database, the API or the setup flow are accepted, with no migration path.

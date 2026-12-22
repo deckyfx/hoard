@@ -30,6 +30,12 @@ export type SecretSource = "HOARD_SECRET" | typeof SECRET_FILE;
 /** The most stored cookie blobs the decryption check reads. */
 const CHECK_LIMIT = 1000;
 
+/** How many job ids a refusal lists. */
+const LISTED_JOBS = 20;
+
+/** What a job id looks like (ours are random UUIDs): safe to print and to paste into SQL. */
+const JOB_ID = /^[A-Za-z0-9-]{1,64}$/;
+
 /** A stored cookie blob and the job it belongs to (the id is bound into the encryption). */
 interface StoredCookies {
   readonly id: string;
@@ -102,7 +108,7 @@ export const assertStoredCookiesReadable = async (
   const { total, rows } = readStoredCookies(databasePath, CHECK_LIMIT);
   if (rows.length === 0) return;
   const cipher = await Effect.runPromise(makeCookieCipher(secret));
-  let unreadable = 0;
+  const failing: string[] = [];
   for (const row of rows) {
     const readable = await Effect.runPromise(
       cipher.open(row.id, row.sealed).pipe(
@@ -110,16 +116,24 @@ export const assertStoredCookiesReadable = async (
         Effect.orElseSucceed(() => false),
       ),
     );
-    if (!readable) unreadable += 1;
+    if (!readable) failing.push(row.id);
   }
-  if (unreadable === 0) return;
+  if (failing.length === 0) return;
+  const unreadable = failing.length;
   const count =
     total > rows.length
       ? `${unreadable} or more jobs`
       : `${unreadable} job${unreadable === 1 ? "" : "s"}`;
+  // Only plain ids are printed, so the list can be pasted into a SQL statement as it is.
+  const listed = failing.filter((id) => JOB_ID.test(id)).slice(0, LISTED_JOBS);
+  const more = unreadable - listed.length;
+  const ids =
+    listed.length === 0
+      ? ""
+      : ` The jobs are: ${listed.join(", ")}${more > 0 ? `, and ${more} more` : ""}.`;
   const where = source === "HOARD_SECRET" ? "HOARD_SECRET" : `${SECRET_FILE} beside the database`;
   throw new Error(
-    `${databasePath} holds stored cookies of ${count} that the secret from ${where} cannot decrypt: it is not the one that encrypted them. Starting would fail those downloads and clear their cookies for good, so Hoard is not starting. Either set HOARD_SECRET to the value they were stored with, or restore the matching ${SECRET_FILE} beside the database from a backup (and unset a HOARD_SECRET that differs). If that secret is gone for good, see "Forgot HOARD_SECRET / lost secret.key" in deploy/README.md.`,
+    `${databasePath} holds stored cookies of ${count} that the secret from ${where} cannot decrypt: it is not the one that encrypted them, or the record is damaged.${ids} Starting would fail those downloads and clear their cookies for good, so Hoard is not starting. Either set HOARD_SECRET to the value they were stored with, or restore the matching ${SECRET_FILE} beside the database from a backup (and unset a HOARD_SECRET that differs). If that secret is gone for good, or a record is damaged, see "Forgot HOARD_SECRET / lost secret.key" in deploy/README.md to clear just those jobs' cookies, or all of them.`,
   );
 };
 

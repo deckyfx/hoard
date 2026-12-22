@@ -355,6 +355,49 @@ describe("the secret must decrypt the stored cookies", () => {
     expect(await refusal(stored, "HOARD_SECRET", path)).toBe("");
   });
 
+  test("names the failing jobs by id, at most 20, then how many more, and nothing secret", async () => {
+    const dir = folder();
+    const path = await sealedStoreWith(dir, other, 25);
+    const message = await refusal(stored, "HOARD_SECRET", path);
+    const listed = /The jobs are: (.*?)\. Starting/.exec(message)?.[1] ?? "";
+    expect(listed.endsWith(", and 5 more")).toBe(true);
+    expect(listed.split(", ").slice(0, -1)).toEqual(
+      Array.from({ length: 20 }, (_, index) => `sealed-${index}`),
+    );
+    expect(message).toContain("25 jobs");
+    expect(message).not.toContain("sealed-20");
+    expect(message).not.toContain(stored);
+    expect(message).not.toContain(other);
+    expect(message).not.toContain("never-printed");
+    // Few failures: a plain list, with no "more".
+    const few = await sealedStoreWith(folder(), other, 2);
+    expect(await refusal(stored, "HOARD_SECRET", few)).toContain(
+      "The jobs are: sealed-0, sealed-1. ",
+    );
+  });
+
+  test("lists only plain ids, so the list can be pasted into SQL", async () => {
+    const dir = folder();
+    const path = join(dir, "hoard.db");
+    const sqlite = openDatabase(path);
+    try {
+      for (const id of ["plain-id", "x'); DROP TABLE jobs; --"]) {
+        sqlite
+          .query(
+            `INSERT INTO jobs (id, url, state, tags, done_bytes, speed_bps, created_at, cookies)
+             VALUES (?, 'https://example.com/f', 'queued', '[]', 0, 0, '2026-01-01T00:00:00.000Z', ?)`,
+          )
+          .run(id, new Uint8Array([1, 2, 3]));
+      }
+    } finally {
+      closeDatabase(sqlite);
+    }
+    const message = await refusal(stored, "HOARD_SECRET", path);
+    expect(message).toContain("2 jobs");
+    expect(message).toContain("The jobs are: plain-id, and 1 more.");
+    expect(message).not.toContain("DROP TABLE");
+  });
+
   test("counts every undecryptable job, and leaves the database as it was", async () => {
     const dir = folder();
     const path = await sealedStoreWith(dir, stored, 3);

@@ -48,8 +48,17 @@ const fresh = (limits: { loginLimiter?: LoginLimiter; setupChecks?: LoginLimiter
   /** `POST /api/setup`, from this server's own page unless told otherwise. */
   const post = (body: object, extra: Call = {}) =>
     call(app, "/api/setup", { method: "POST", origin: TEST_ORIGIN, body, ...extra });
+  /** `POST /api/setup` with `json` as the body text, whatever JSON that is. */
+  const postJson = (json: string) =>
+    app.handle(
+      new Request(`${TEST_ORIGIN}/api/setup`, {
+        method: "POST",
+        headers: { origin: TEST_ORIGIN, "content-type": "application/json" },
+        body: json,
+      }),
+    );
   const admins = () => runtime.runPromise(Admins.use((all) => all.list));
-  return { app, setup, key, folder, post, admins, runtime };
+  return { app, setup, key, folder, post, postJson, admins, runtime };
 };
 
 describe("POST /api/setup", () => {
@@ -110,6 +119,72 @@ describe("POST /api/setup", () => {
       expect((await post(body)).status).toBe(422);
     }
     expect((await post({ setupKey: key, username: "", password: "x" })).status).toBe(422);
+    expect(await admins()).toEqual([]);
+    expect((await post({ setupKey: key, ...ACCOUNT })).status).toBe(200);
+  });
+
+  test("whatever the body looks like, the key is judged first: 403, no cookie, no hashing, no limiter", async () => {
+    const limiter = new LoginLimiter();
+    const checks = new LoginLimiter();
+    const { postJson, post, key, admins, setup } = fresh({
+      loginLimiter: limiter,
+      setupChecks: checks,
+    });
+    const tooLong = "u".repeat(500);
+    const hash = spyOn(Bun.password, "hash");
+    const compared = spyOn(setup, "matches");
+    try {
+      const bodies: ReadonlyArray<unknown> = [
+        { setupKey: "", username: null },
+        { setupKey: 5 },
+        { setupKey: null },
+        { setupKey: [key], ...ACCOUNT },
+        { setupKey: { key }, ...ACCOUNT },
+        { setupKey: "k".repeat(100_000), ...ACCOUNT },
+        { username: tooLong, password: ACCOUNT.password },
+        { setupKey: `${key}x`, username: tooLong, password: ACCOUNT.password },
+        { setupKey: "nope", username: 7, password: false },
+        [key],
+        "text",
+        7,
+        null,
+      ];
+      for (const body of bodies) {
+        const response = await postJson(JSON.stringify(body));
+        expect({ body, status: response.status }).toEqual({ body, status: 403 });
+        expect(response.headers.get("set-cookie")).toBeNull();
+      }
+      expect(hash).not.toHaveBeenCalled();
+      // Nothing longer than a key could be is ever compared, let alone hashed.
+      expect(compared).toHaveBeenCalledTimes(bodies.length);
+      for (const [given] of compared.mock.calls) expect(given.length).toBeLessThanOrEqual(200);
+    } finally {
+      hash.mockRestore();
+      compared.mockRestore();
+    }
+    expect(limiter.waitSeconds("owner")).toBe(0);
+    expect(checks.begin()).toBe(true);
+    expect(await admins()).toEqual([]);
+    // The right key still works afterwards.
+    expect((await post({ setupKey: key, ...ACCOUNT })).status).toBe(200);
+  });
+
+  test("only a caller with the key hears that a field is wrong: 422", async () => {
+    const { post, key, admins } = fresh();
+    const tooLong = "u".repeat(500);
+    const bodies: ReadonlyArray<object> = [
+      { setupKey: key, username: null, password: ACCOUNT.password },
+      { setupKey: key, username: tooLong, password: ACCOUNT.password },
+      { setupKey: key, username: ACCOUNT.username },
+      { setupKey: key, username: ACCOUNT.username, password: 7 },
+      { setupKey: key, username: ["owner"], password: ACCOUNT.password },
+      { setupKey: key, username: ACCOUNT.username, password: "x".repeat(PASSWORD.maxBytes + 1) },
+    ];
+    for (const body of bodies) {
+      const response = await post(body);
+      expect({ body, status: response.status }).toEqual({ body, status: 422 });
+      expect(response.headers.get("set-cookie")).toBeNull();
+    }
     expect(await admins()).toEqual([]);
     expect((await post({ setupKey: key, ...ACCOUNT })).status).toBe(200);
   });

@@ -37,18 +37,32 @@ const loginBody = t.Object({
 });
 
 /**
- * Every field is optional, and so is the body: a caller without the setup key must
- * meet its 403, whatever else is missing, and Elysia's schema check runs before the
- * handler. The route asks for the username and password only once the key has matched.
+ * Any JSON at all. Elysia checks a supplied field's type and length before the
+ * handler runs, so a schema on `setupKey`, `username` or `password` would answer 422
+ * to a caller who has no key. The handler reads the key first, with type guards, and
+ * checks the other fields only for a caller that holds it. The request-size limit
+ * (`maxRequestBodySize`) keeps the body small.
  */
-const setupBody = t.Optional(
-  t.Object({
-    setupKey: t.Optional(t.String({ maxLength: 200 })),
-    username: t.Optional(t.String({ maxLength: 64 })),
-    // Characters here; the store refuses more than the byte limit before it hashes.
-    password: t.Optional(t.String({ maxLength: PASSWORD.maxBytes })),
-  }),
-);
+const setupBody = t.Unknown();
+
+/** The longest setup key the comparison reads, in characters; the real one has 32. */
+const SETUP_KEY_READ_LIMIT = 200;
+
+/** The longest username the route accepts, in characters. */
+const USERNAME_MAX_LENGTH = 64;
+
+/** The field `name` of a parsed JSON body, whatever the body is; `undefined` when absent. */
+const bodyField = (body: unknown, name: string): unknown =>
+  typeof body === "object" && body !== null && name in body ? Reflect.get(body, name) : undefined;
+
+/**
+ * The setup key a body presents: a string of at most {@link SETUP_KEY_READ_LIMIT}
+ * characters, else `""`, which never matches. Nothing longer is compared.
+ */
+const presentedSetupKey = (body: unknown): string => {
+  const given = bodyField(body, "setupKey");
+  return typeof given === "string" && given.length <= SETUP_KEY_READ_LIMIT ? given : "";
+};
 
 const keyBody = t.Object({ name: t.String({ pattern: NAME_PATTERN }) });
 
@@ -140,20 +154,26 @@ export const sessionRoutes = (
             if (!fromSameOrigin(request)) return yield* new CrossOrigin();
             // No back-off and no counter on a wrong key: it has 192 random bits, so
             // guessing is hopeless, and a counter would let anyone lock the owner out.
-            if (!setup.matches(body?.setupKey ?? "")) {
+            if (!setup.matches(presentedSetupKey(body))) {
               // Never the key sent: people paste passwords into the wrong box.
               console.warn("Setup failed: wrong setup key");
               return yield* new SetupKeyWrong();
             }
-            // The caller holds the key, so a missing or empty field is theirs to hear about.
-            const { username, password } = body ?? {};
+            // The caller holds the key, so a missing or malformed field is theirs to hear about.
+            const username = bodyField(body, "username");
+            const password = bodyField(body, "password");
             if (
-              username === undefined ||
+              typeof username !== "string" ||
               username === "" ||
-              password === undefined ||
+              typeof password !== "string" ||
               password === ""
             ) {
               return yield* new InvalidUsername({ reason: "Enter a username and a password" });
+            }
+            if (username.length > USERNAME_MAX_LENGTH || password.length > PASSWORD.maxBytes) {
+              return yield* new InvalidUsername({
+                reason: "The username or the password is too long",
+              });
             }
             const problem = usernameProblem(username);
             if (problem !== null) return yield* new InvalidUsername({ reason: problem });

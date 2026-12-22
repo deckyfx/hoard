@@ -58,9 +58,16 @@ restore the matching `secret.key` beside the database (`/data/secret.key`) from 
 backup, then start again. A store with no stored cookies (new, or every download
 finished), or whose cookies all decrypt, starts as usual.
 
-If the secret is gone for good, those cookies are gone with it. Clear them while
-Hoard is stopped, and Hoard then starts with the secret it resolves (those
-downloads then have no cookies).
+The message lists the ids of the downloads it cannot read (at most 20, then "and N
+more"; it never prints a secret or a cookie). Use it to tell the two cases apart:
+
+- **Many or all of your downloads with cookies are listed.** That is almost surely the
+  wrong secret: set `HOARD_SECRET` or restore `secret.key` as above, and they read again.
+- **Only a few are listed, while the others read fine.** Those records are damaged.
+- **Damaged records, or a secret that is gone for good.** A damaged record cannot be
+  repaired, and a secret that is lost cannot be recovered. Clear the cookies of just
+  the listed jobs, or of all jobs. A job whose cookies are cleared resumes without
+  them: it works if its site needs none, and fails if the site does.
 
 **Warning: clearing cookies can cost the partial downloads.** A download that needs
 its cookies fails when it restarts without them, and Hoard then deletes its partial
@@ -83,7 +90,20 @@ sudo cp -a /srv/hoard/downloads/.hoard/partial ~/hoard-partial
 ```
 
 Then clear the cookies. Run the update inside the service, so it reaches the
-database wherever you keep it (a volume or a host folder, mounted at `/data`):
+database wherever you keep it (a volume or a host folder, mounted at `/data`). To
+clear only the jobs the message lists (put its ids between the quotes; a job id is
+letters, digits and dashes, so it is safe to paste):
+
+```
+docker compose stop
+docker compose run --rm --no-deps --user root --entrypoint sh hoard -c \
+  "apt-get update -qq && apt-get install -y -qq sqlite3 \
+   && sqlite3 /data/hoard.db \"UPDATE jobs SET cookies = NULL WHERE id IN ('id1','id2')\""
+docker compose up -d
+```
+
+Start again, and Hoard names any job that is still unreadable. If the secret is gone
+for good, clear the cookies of every job instead:
 
 ```
 docker compose stop
@@ -93,7 +113,7 @@ docker compose run --rm --no-deps --user root --entrypoint sh hoard -c \
 docker compose up -d
 ```
 
-(The image has no `sqlite3`, so the command installs it in that one throwaway
+(The image has no `sqlite3`, so the commands install it in that one throwaway
 container. If you changed `DATABASE_PATH`, use that path instead of
 `/data/hoard.db`.)
 
