@@ -33,6 +33,8 @@ export class SettingsStore extends Context.Service<
     /** `None` until the options page has saved. */
     readonly load: Effect.Effect<Option.Option<Settings>, BrowserError>;
     save(settings: Settings): Effect.Effect<void, BrowserError>;
+    /** Forgets the settings, as on first use. */
+    readonly clear: Effect.Effect<void, BrowserError>;
   }
 >()("extension/SettingsStore") {
   /** Implementation over `chrome.storage.local`. */
@@ -55,6 +57,7 @@ export class SettingsStore extends Context.Service<
           [SETTINGS_KEY]: { server, apiKey: Redacted.value(apiKey), cookies },
         }),
       ),
+    clear: call(() => chrome.storage.local.remove(SETTINGS_KEY)),
   });
 }
 
@@ -129,12 +132,14 @@ export class CookieJar extends Context.Service<
   });
 }
 
-/** Things only the window itself can do. */
+/** Things only an extension page (the window, the popup, the options page) can do. */
 export class ExtensionPage extends Context.Service<
   ExtensionPage,
   {
     readonly userAgent: string;
     readonly openSettings: Effect.Effect<void, BrowserError>;
+    /** Opens an address in a new tab, such as the dashboard. */
+    openTab(url: string): Effect.Effect<void, BrowserError>;
     /** Makes a reload of this window show the job. */
     showsJob(jobId: string): Effect.Effect<void>;
   }
@@ -143,6 +148,7 @@ export class ExtensionPage extends Context.Service<
   static readonly layer = Layer.sync(ExtensionPage, () => ({
     userAgent: navigator.userAgent,
     openSettings: call(() => chrome.runtime.openOptionsPage()),
+    openTab: (url) => call(() => chrome.tabs.create({ url })).pipe(Effect.asVoid),
     showsJob: (jobId) =>
       Effect.sync(() => history.replaceState(null, "", `?job=${encodeURIComponent(jobId)}`)),
   }));

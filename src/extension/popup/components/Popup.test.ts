@@ -1,0 +1,113 @@
+import { describe, expect, test } from "bun:test";
+import { Effect, Layer, Redacted, type Scope } from "effect";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { Locator, TestHost } from "effect/ui/testing";
+
+import { SAVED, testBrowser, type Setup } from "../../testing.ts";
+import { Popup } from "./Popup.ts";
+
+const role = HtmlLocator.role;
+const status = role("status");
+const dashboard = role("button", { name: "Open Dashboard" });
+const settings = role("button", { name: "Settings" });
+
+/** Runs a test over a fake browser and the real server app in memory. */
+const play = <E>(
+  setup: Setup,
+  program: (
+    browser: ReturnType<typeof testBrowser>,
+  ) => Effect.Effect<
+    void,
+    E,
+    Layer.Success<ReturnType<typeof testBrowser>["layer"]> | TestHost.TestHost | Scope.Scope
+  >,
+) => {
+  const browser = testBrowser(setup);
+  return Effect.runPromise(
+    program(browser).pipe(
+      Effect.provide(browser.layer.pipe(Layer.provideMerge(TestHost.layer()))),
+      Effect.scoped,
+    ),
+  );
+};
+
+const VERSION = "0.1.0";
+
+describe("Popup", () => {
+  test("says it is connected, with the server's version, and opens its dashboard", () =>
+    play({ settings: { ...SAVED, server: "http://localhost/hoard/" } }, ({ state }) =>
+      Effect.gen(function* () {
+        const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
+        yield* popup.expect(status).toHaveText(`Connected · v${VERSION}`);
+        yield* popup.expect(Locator.text("localhost")).toExist();
+        yield* popup.expect(dashboard).toHaveAttribute("aria-disabled", false);
+        yield* popup.expect(dashboard).toHaveAttribute("autofocus", "");
+        yield* popup.click(dashboard);
+        expect(state.tabs).toEqual(["http://localhost/hoard/"]);
+        expect(state.settingsOpened).toBe(0);
+      }),
+    ));
+
+  test("asks for a server when none is set, and the dashboard waits for one", () =>
+    play({ settings: null }, ({ state }) =>
+      Effect.gen(function* () {
+        const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
+        yield* popup.expect(status).toHaveText("No server set");
+        yield* popup.expect(dashboard).toHaveAttributes({ "aria-disabled": "true" });
+        yield* popup.expect(dashboard).toHaveAttribute("aria-describedby", /hint/);
+        yield* popup.expect(Locator.text("Set the server address and API key")).toExist();
+        // The settings are the next step, so they have the focus.
+        yield* popup.expect(settings).toHaveAttribute("autofocus", "");
+        // Nothing handles a click on it: there is no dashboard to open.
+        const clicked = yield* Effect.exit(popup.click(dashboard));
+        expect(clicked._tag).toBe("Failure");
+        expect(state.tabs).toEqual([]);
+        yield* popup.click(settings);
+        expect(state.settingsOpened).toBe(1);
+      }),
+    ));
+
+  test("says the key is wrong when the server refuses it", () =>
+    play({ settings: { ...SAVED, apiKey: Redacted.make("hk_wrong") } }, () =>
+      Effect.gen(function* () {
+        const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
+        yield* popup.expect(status).toHaveText("Wrong key");
+        yield* popup.expect(Locator.text("refused the saved API key")).toExist();
+        // The server is there, so its dashboard is a way to make a key.
+        yield* popup.expect(dashboard).toHaveAttribute("aria-disabled", false);
+      }),
+    ));
+
+  test("says when the server can't be reached", () =>
+    play({ unreachable: true }, () =>
+      Effect.gen(function* () {
+        const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
+        yield* popup.expect(status).toHaveText("Can't reach the server");
+        yield* popup.expect(Locator.text("No answer")).toExist();
+      }),
+    ));
+
+  test("notes when the extension and the server differ", () =>
+    play({}, () =>
+      Effect.gen(function* () {
+        const popup = yield* HtmlPlay.make(Popup, { extensionVersion: "0.0.9" });
+        yield* popup.expect(status).toHaveText(`Connected · v${VERSION}`);
+        yield* popup
+          .expect(
+            Locator.text(`The extension is 0.0.9, the server ${VERSION}: update the extension.`),
+          )
+          .toExist();
+      }),
+    ));
+
+  test("keeps the main action as icon and text, and the gear as an icon", () =>
+    play({}, () =>
+      Effect.gen(function* () {
+        const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
+        yield* popup.expect(status).toHaveText(`Connected · v${VERSION}`);
+        yield* popup.expect(dashboard).toHaveAttribute("title", false);
+        yield* popup.expect(Locator.inside(dashboard, Locator.tag("svg"))).toExist();
+        yield* popup.expect(settings).toHaveAttribute("title", "Settings");
+      }),
+    ));
+});

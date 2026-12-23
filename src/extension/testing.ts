@@ -3,7 +3,7 @@ import { treaty } from "@elysiajs/eden";
 import { Effect, Layer, Option, Redacted } from "effect";
 
 import type { Cookie } from "../domain/Job.ts";
-import { createApp } from "../server/app.ts";
+import { type App, createApp } from "../server/app.ts";
 import type { ApiRuntime } from "../server/routes/access.ts";
 import { TEST_KEY, testRuntime } from "../server/testing.ts";
 import {
@@ -45,6 +45,12 @@ export const COOKIE: Cookie = {
   hostOnly: true,
 };
 
+/** A `fetch` that never reaches anything, as for a server that is down. */
+export const refuse: typeof fetch = Object.assign(
+  () => Promise.reject(new TypeError("Failed to fetch")),
+  { preconnect: fetch.preconnect },
+);
+
 /** What a test starts with. */
 export interface Setup {
   readonly settings?: Settings | null;
@@ -64,6 +70,8 @@ export interface Setup {
    */
   readonly coverage?: boolean;
   readonly runtime?: ApiRuntime;
+  /** Nothing answers at the server's address. */
+  readonly unreachable?: boolean;
 }
 
 /** The fake browser: its Layers, and what they recorded. */
@@ -77,6 +85,7 @@ export const testBrowser = ({
   lingers = false,
   coverage = false,
   runtime = testRuntime(),
+  unreachable = false,
 }: Setup = {}) => {
   const state = {
     settings: Option.fromNullishOr(settings),
@@ -88,6 +97,8 @@ export const testBrowser = ({
     permissionCalls: [] as Array<"request" | "remove">,
     shown: [] as Array<string>,
     settingsOpened: 0,
+    /** Addresses opened in new tabs. */
+    tabs: [] as Array<string>,
     /** How often cookies were read. */
     cookieReads: 0,
   };
@@ -101,6 +112,9 @@ export const testBrowser = ({
         Effect.sync(() => {
           state.settings = Option.some(next);
         }),
+      clear: Effect.sync(() => {
+        state.settings = Option.none();
+      }),
     }),
     Layer.succeed(HostAccess, {
       has: (origins) =>
@@ -143,11 +157,15 @@ export const testBrowser = ({
       openSettings: Effect.sync(() => {
         state.settingsOpened += 1;
       }),
+      openTab: (url) => Effect.sync(() => void state.tabs.push(url)),
       showsJob: (jobId) => Effect.sync(() => void state.shown.push(jobId)),
     }),
-    // The real server app, called in memory.
+    // The real server app, called in memory; or nothing at all.
     Layer.succeed(HoardClient, {
-      connect: ({ apiKey }) => treaty(app, clientConfig(apiKey)),
+      connect: ({ apiKey }) =>
+        unreachable
+          ? treaty<App>("http://hoard.invalid", { ...clientConfig(apiKey), fetcher: refuse })
+          : treaty(app, clientConfig(apiKey)),
     }),
   );
 

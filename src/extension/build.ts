@@ -11,6 +11,7 @@ const out = join(source, "../../dist/extension");
 const STATIC = [
   "download/index.html",
   "options/index.html",
+  "popup/index.html",
   "icons/hoard.svg",
   ...[16, 32, 48, 128].map((size) => `icons/icon-${size}.png`),
 ];
@@ -19,9 +20,12 @@ await Bun.$`rm -rf ${out}`;
 
 const results = [
   await Bun.build({
-    entrypoints: ["background/index.ts", "download/main.ts", "options/main.ts"].map((file) =>
-      join(source, file),
-    ),
+    entrypoints: [
+      "background/index.ts",
+      "download/main.ts",
+      "options/main.ts",
+      "popup/main.ts",
+    ].map((file) => join(source, file)),
     root: source,
     outdir: out,
     target: "browser",

@@ -10,9 +10,34 @@ const iconPaths = (): ReadonlyArray<string> => [
   ...Object.values(manifest.action.default_icon),
 ];
 
+/** A source file of the extension, as text. */
+const source = (path: string): Promise<string> => Bun.file(join(import.meta.dir, path)).text();
+
 describe("manifest", () => {
   test("names icons that exist", () => {
     expect(iconPaths().length).toBeGreaterThan(0);
     for (const path of iconPaths()) expect(existsSync(join(import.meta.dir, path))).toBe(true);
+  });
+
+  test("the toolbar button opens the popup, which the build ships", async () => {
+    expect(manifest.action.default_popup).toBe("popup/index.html");
+    const page = await source(manifest.action.default_popup);
+    expect(page).toContain('src="./main.js"');
+    expect(existsSync(join(import.meta.dir, "popup/main.ts"))).toBe(true);
+    const build = await source("build.ts");
+    expect(build).toContain('"popup/index.html"');
+    expect(build).toContain('"popup/main.ts"');
+  });
+
+  test("the service worker leaves the toolbar button to the popup", async () => {
+    // With a popup set, Chrome never fires `action.onClicked`; a listener
+    // there would be the old toolbar window, dead and misleading.
+    expect(await source("background/index.ts")).not.toContain("action.onClicked");
+  });
+
+  test("every page is titled in its shell as it starts", async () => {
+    expect(await source("options/index.html")).toContain("<title>Hoard Extension Settings</title>");
+    expect(await source("download/index.html")).toContain("<title>Download with Hoard</title>");
+    expect(await source("popup/index.html")).toContain("<title>Hoard</title>");
   });
 });

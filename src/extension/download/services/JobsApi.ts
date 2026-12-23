@@ -16,8 +16,6 @@ export type JobAction = "pause" | "resume";
 export class JobsApi extends Context.Service<
   JobsApi,
   {
-    /** Newest first. */
-    readonly list: Effect.Effect<ReadonlyArray<Job>, ApiError>;
     get(id: string): Effect.Effect<Job, ApiError>;
     create(input: CreateJob): Effect.Effect<Job, ApiError>;
     control(id: string, action: JobAction): Effect.Effect<Job, ApiError>;
@@ -101,7 +99,6 @@ export class JobsApi extends Context.Service<
         );
 
       return {
-        list: Effect.flatMap(connect, (client) => request(() => client.api.jobs.get())),
         get: (id) =>
           Effect.flatMap(connect, (client) => request(() => client.api.jobs({ id }).get())),
         create: (input) =>

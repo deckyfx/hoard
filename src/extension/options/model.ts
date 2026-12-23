@@ -40,6 +40,11 @@ export const OptionsMessage = UiSchema.TaggedEnum({
   ToggledShowKey: {},
   SubmittedForm: {},
   ClickedTest: {},
+  ClickedReset: {},
+  ClosedResetDialog: {},
+  ConfirmedReset: {},
   SucceededAction: { text: Schema.String },
   FailedAction: { reason: Schema.String },
+  /** The settings are gone: the form starts over, blank. */
+  SucceededReset: { text: Schema.String },
 });

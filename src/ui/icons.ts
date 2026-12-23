@@ -59,6 +59,7 @@ import {
   Save,
   Search,
   SearchX,
+  Settings,
   ShieldCheck,
   Sun,
   Trash2,
@@ -119,6 +120,8 @@ export const ICONS = {
   retry: RotateCcw,
   save: Save,
   search: Search,
+  /** The extension's own settings page. */
+  settings: Settings,
   select: ListChecks,
   show: Eye,
   signIn: LogIn,

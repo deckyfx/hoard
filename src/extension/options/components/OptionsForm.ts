@@ -1,18 +1,20 @@
 import { Option, Redacted, Schema } from "effect";
-import { UiSchema, type View } from "effect/ui";
+import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { FormFocusInvalid } from "effect/ui/kit";
 
-import { field, firstError } from "../../../ui/form.ts";
+import { confirmDialog } from "../../../ui/Dialog.ts";
+import { fieldWiring, firstError } from "../../../ui/form.ts";
 import { button } from "../../../ui/IconButton.ts";
 import { Notice, NOTICE_TONE } from "../../../ui/Notice.ts";
-import { CARD, HINT, INPUT } from "../../../ui/tokens.ts";
+import { toggleSwitch } from "../../../ui/Switch.ts";
+import { ERROR, INPUT } from "../../../ui/tokens.ts";
 import { isInsecureRemote, keysPageUrl } from "../../shared/url.ts";
-
-import { SaveSettings, TestConnection } from "../commands.ts";
+import { ResetSettings, SaveSettings, TestConnection } from "../commands.ts";
 import { OptionsMessage, Secret, SettingsValidation } from "../model.ts";
+import { settingRow, settingsCard } from "../views/rows.ts";
 
-export { describeKey, SaveSettings, TestConnection } from "../commands.ts";
+export { describeKey, ResetSettings, SaveSettings, TestConnection } from "../commands.ts";
 export { OptionsMessage, SettingsValidation } from "../model.ts";
 
 /**
@@ -21,8 +23,8 @@ export { OptionsMessage, SettingsValidation } from "../model.ts";
  */
 const keysHint = <M>(h: Html.H<M>, server: string) => {
   const keysPage = keysPageUrl(server);
-  return h.p.class(HINT).children(
-    "No key yet? Make one in the Hoard dashboard, under ",
+  return h.span.children(
+    "The key that lets this browser add downloads. No key yet? Make one in the Hoard dashboard, under ",
     keysPage !== null
       ? h.a
           .class(
@@ -52,12 +54,24 @@ const Model = Schema.Struct({
   form: SettingsValidation.State,
   cookies: Schema.Boolean,
   showKey: Schema.Boolean,
+  /** "Reset to defaults" waits for a yes. */
+  confirmingReset: Schema.Boolean,
   notice: SettingsNotice,
 });
 
+/** The form's fields, as on first use. */
+const BLANK = { server: "", apiKey: Redacted.make("") };
+
+type H = Html.H<typeof OptionsMessage.Type>;
+
+/** A field's error line, always in the page so it is announced as it appears. */
+const errorLine = (h: H, id: string, error: string | null) =>
+  h.p.class(ERROR).attrs({ id, role: "alert" }).children(error);
+
 /**
- * The server address, key and cookie choice. Without its Layers, for tests.
- * Its props are the saved values it starts from.
+ * The server address, key and cookie choice, with Save, Test connection and
+ * Reset to defaults. Without its Layers, for tests. Its props are the saved
+ * values it starts from.
  */
 export const OptionsFormNoDeps = Html.component({
   name: "OptionsForm",
@@ -73,6 +87,7 @@ export const OptionsFormNoDeps = Html.component({
     form: SettingsValidation.init({ server: $.props.server, apiKey: $.props.apiKey }),
     cookies: $.props.cookies,
     showKey: false,
+    confirmingReset: false,
     notice: SettingsNotice.Idle(),
   }),
   update: {
@@ -111,171 +126,230 @@ export const OptionsFormNoDeps = Html.component({
           ),
       });
     },
+    ClickedReset: ($) => $.evolve({ confirmingReset: true }),
+    ClosedResetDialog: ($) => $.evolve({ confirmingReset: false }),
+    ConfirmedReset: ($) =>
+      $.evolve({ confirmingReset: false, notice: () => SettingsNotice.Idle() }).run(
+        ResetSettings.make(),
+      ),
     SucceededAction: ($, { text }) =>
       $.evolve({ notice: () => SettingsNotice.Succeeded({ text }) }),
     FailedAction: ($, { reason }) => $.evolve({ notice: () => SettingsNotice.Failed({ reason }) }),
+    SucceededReset: ($, { text }) =>
+      $.evolve({
+        form: () => SettingsValidation.init(BLANK),
+        cookies: false,
+        showKey: false,
+        notice: () => SettingsNotice.Succeeded({ text }),
+      }),
   },
   view: (h, model) => {
     const { fields } = SettingsValidation.validate(model.form);
     // The fields stay as submitted, so a result is never shown for other values.
-    const busy = h.isRunning(SaveSettings) || h.isRunning(TestConnection);
+    const busy =
+      h.isRunning(SaveSettings) || h.isRunning(TestConnection) || h.isRunning(ResetSettings);
+    const ids = {
+      server: h.id("server"),
+      key: h.id("key"),
+      cookies: h.id("cookies"),
+      card: h.id("card"),
+    };
+    const serverError = firstError(fields.server);
+    const keyError = firstError(fields.apiKey);
+    const server = fieldWiring({
+      id: ids.server,
+      hintId: h.id("server-hint"),
+      errorId: h.id("server-error"),
+      hint: "",
+      error: serverError,
+    });
+    const key = fieldWiring({
+      id: ids.key,
+      hintId: h.id("key-hint"),
+      errorId: h.id("key-error"),
+      hint: "",
+      error: keyError,
+    });
 
-    /** A card of related fields: what they are for on the left, the fields on the right. */
-    const group = <const C extends ReadonlyArray<View.Input<typeof OptionsMessage.Type, unknown>>>(
-      title: string,
-      about: string,
-      ...fields: C
-    ) =>
-      h.section
-        .class(`${CARD} grid gap-4 p-5 md:grid-cols-[minmax(12rem,1fr)_3fr] md:gap-10`)
+    return h.div.class("space-y-6").children(
+      h.form
+        .ref(SettingsForm)
+        .attr("novalidate", "")
+        .on("submit", OptionsMessage.SubmittedForm())
         .children(
-          h.div.children(
-            h.h2.class("text-base font-semibold").children(title),
-            h.p.class(`mt-1 ${HINT}`).children(about),
-          ),
-          h.div.class("min-w-0 space-y-5").children(...fields),
-        );
-
-    return h.form
-      .ref(SettingsForm)
-      .class("w-full space-y-5")
-      .attr("novalidate", "")
-      .on("submit", OptionsMessage.SubmittedForm())
-      .children(
-        group(
-          "Server",
-          "Where your Hoard runs, and the API key that lets this browser use it.",
-          field(h, {
-            name: "server",
-            label: "Server address",
-            error: firstError(fields.server),
-            errorRole: "alert",
-            className: "max-w-2xl space-y-1.5",
-            control: (wiring) =>
-              h.input
-                .class(INPUT)
-                .attrs({
-                  ...wiring,
-                  name: "server",
-                  type: "url",
-                  required: "",
-                  autocomplete: "url",
-                  spellcheck: "false",
-                  autocapitalize: "none",
-                  placeholder: "https://hoard.example.com",
-                  readonly: busy ? "" : undefined,
-                })
-                .value(fields.server.value)
-                .on("input", ({ value }) => OptionsMessage.ChangedServer({ value }))
-                .on("blur", OptionsMessage.LeftField({ name: "server" })),
-          }).children(
-            isInsecureRemote(fields.server.value.trim())
-              ? Notice(h, "warning").children(
-                  "Plain http to another machine is not encrypted: your API key and cookies can be read on the way. Use https.",
-                )
-              : null,
-          ),
-          field(h, {
-            name: "apiKey",
-            id: h.id("key"),
-            label: "API key",
-            error: firstError(fields.apiKey),
-            errorRole: "alert",
-            className: "max-w-2xl space-y-1.5",
-            control: (wiring) =>
-              h.div.class("flex gap-2").children(
+          settingsCard(h, "Connection", ids.card).children(
+            settingRow(h, {
+              key: "server",
+              layout: "wide",
+              title: "Server address",
+              controlId: ids.server,
+              descriptionId: h.id("server-hint"),
+              description: "Where your Hoard runs, such as https://hoard.example.com.",
+              control: [
                 h.input
-                  .class(`${INPUT} font-mono`)
+                  .key("input")
+                  .class(`${INPUT} max-w-xl`)
                   .attrs({
-                    ...wiring,
-                    type: model.showKey ? "text" : "password",
+                    ...server,
+                    name: "server",
+                    type: "url",
                     required: "",
-                    autocomplete: "current-password",
+                    autocomplete: "url",
                     spellcheck: "false",
                     autocapitalize: "none",
+                    placeholder: "https://hoard.example.com",
                     readonly: busy ? "" : undefined,
                   })
-                  .value(Redacted.value(fields.apiKey.value))
-                  .on("input", ({ value }) =>
-                    OptionsMessage.ChangedApiKey({ value: Redacted.make(value) }),
-                  )
-                  .on("blur", OptionsMessage.LeftField({ name: "apiKey" })),
-                // One name, its state in `aria-pressed`, the glyph following it.
-                button(h, {
-                  kind: "icon",
-                  label: "Show API key",
-                  icon: model.showKey ? "hide" : "show",
-                  pressed: model.showKey,
-                  onClick: OptionsMessage.ToggledShowKey(),
-                }),
-              ),
-          }).children(keysHint(h, fields.server.value)),
-        ),
-        group(
-          "Cookies",
-          "For files that sit behind a login on the site you are downloading from.",
-          h.div.class("max-w-2xl space-y-1.5").children(
-            h.label
-              .class(
-                `flex cursor-pointer items-start gap-3 text-sm font-medium ${busy ? "opacity-60" : ""}`,
-              )
-              .children(
-                h.input
-                  .class(
-                    "mt-0.5 size-4 shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 dark:focus-visible:outline-emerald-400",
-                  )
-                  .attrs({ type: "checkbox", "aria-describedby": h.id("cookies-hint") })
-                  .disabled(busy)
-                  .checked(model.cookies)
-                  .on("change", OptionsMessage.ToggledCookies()),
-                "Send cookies, so downloads behind a login work",
-              ),
-            h.p
-              .class(`${HINT} pl-7`)
-              .attr("id", h.id("cookies-hint"))
-              .children(
-                "Chrome will ask to let Hoard access all sites. Cookies are read only for a download you confirm, and go only to your server.",
-              ),
+                  .value(fields.server.value)
+                  .on("input", ({ value }) => OptionsMessage.ChangedServer({ value }))
+                  .on("blur", OptionsMessage.LeftField({ name: "server" })),
+                errorLine(h, h.id("server-error"), serverError).key("error"),
+                isInsecureRemote(fields.server.value.trim())
+                  ? Notice(h, "warning", { className: "max-w-xl" })
+                      .key("insecure")
+                      .children(
+                        "Plain http to another machine is not encrypted: your API key and cookies can be read on the way. Use https.",
+                      )
+                  : null,
+              ],
+            }),
+            settingRow(h, {
+              key: "key",
+              layout: "wide",
+              title: "API key",
+              controlId: ids.key,
+              descriptionId: h.id("key-hint"),
+              description: keysHint(h, fields.server.value),
+              control: [
+                h.div
+                  .key("input")
+                  .class("flex max-w-xl gap-2")
+                  .children(
+                    h.input
+                      .class(`${INPUT} font-mono`)
+                      .attrs({
+                        ...key,
+                        type: model.showKey ? "text" : "password",
+                        required: "",
+                        autocomplete: "current-password",
+                        spellcheck: "false",
+                        autocapitalize: "none",
+                        readonly: busy ? "" : undefined,
+                      })
+                      .value(Redacted.value(fields.apiKey.value))
+                      .on("input", ({ value }) =>
+                        OptionsMessage.ChangedApiKey({ value: Redacted.make(value) }),
+                      )
+                      .on("blur", OptionsMessage.LeftField({ name: "apiKey" })),
+                    // One name, its state in `aria-pressed`, the glyph following it.
+                    button(h, {
+                      kind: "icon",
+                      label: "Show API key",
+                      icon: model.showKey ? "hide" : "show",
+                      pressed: model.showKey,
+                      onClick: OptionsMessage.ToggledShowKey(),
+                    }),
+                  ),
+                errorLine(h, h.id("key-error"), keyError).key("error"),
+              ],
+            }),
+            settingRow(h, {
+              key: "cookies",
+              layout: "inline",
+              title: "Send cookies",
+              controlId: ids.cookies,
+              descriptionId: h.id("cookies-hint"),
+              description:
+                "So downloads behind a login work. Chrome will ask to let Hoard access all sites. Cookies are read only for a download you confirm, and go only to your server.",
+              control: toggleSwitch(h, {
+                id: ids.cookies,
+                checked: model.cookies,
+                disabled: busy,
+                describedBy: h.id("cookies-hint"),
+                onChange: OptionsMessage.ToggledCookies(),
+              }),
+            }),
+            actions(h, model.notice, {
+              saving: h.isRunning(SaveSettings),
+              testing: h.isRunning(TestConnection),
+              busy,
+            }),
           ),
         ),
-        h.div.class("flex flex-wrap items-center gap-3").children(
+      confirmDialog(h, {
+        titleId: h.id("reset-title"),
+        title: "Reset to defaults?",
+        open: model.confirmingReset,
+        confirm: { label: "Reset", icon: "retry", onClick: OptionsMessage.ConfirmedReset() },
+        keep: "Keep settings",
+        onClose: OptionsMessage.ClosedResetDialog(),
+        body: [
+          h.p
+            .key("text")
+            .class("mt-2 text-sm")
+            .children(
+              "This forgets the server address and the API key, turns cookies off, and gives back Chrome's access to all sites. The key itself keeps working on the server.",
+            ),
+        ],
+      }),
+    );
+  },
+});
+
+/** The card's footer: test on the left; reset and save, the commit, on the right; then the outcome. */
+const actions = (
+  h: H,
+  notice: typeof SettingsNotice.Type,
+  state: { readonly saving: boolean; readonly testing: boolean; readonly busy: boolean },
+) =>
+  h.div
+    .key("actions")
+    .class("space-y-4 border-t border-slate-200 py-5 dark:border-slate-800")
+    .children(
+      h.div.class("flex flex-wrap items-center gap-3").children(
+        button(h, {
+          kind: "icon-text",
+          label: "Test connection",
+          busyLabel: "Testing…",
+          icon: "test",
+          busy: state.testing,
+          disabled: state.busy,
+          onClick: OptionsMessage.ClickedTest(),
+        }),
+        h.div.class("ml-auto flex flex-wrap items-center gap-3").children(
+          button(h, {
+            kind: "text",
+            label: "Reset to defaults",
+            disabled: state.busy,
+            onClick: OptionsMessage.ClickedReset(),
+          }),
           button(h, {
             kind: "icon-text",
             tone: "primary",
             type: "submit",
             label: "Save",
             icon: "save",
-            busy: h.isRunning(SaveSettings),
-            disabled: busy,
+            busy: state.saving,
+            disabled: state.busy,
           }),
-          button(h, {
-            kind: "icon-text",
-            label: "Test connection",
-            busyLabel: "Testing…",
-            icon: "test",
-            busy: h.isRunning(TestConnection),
-            disabled: busy,
-            onClick: OptionsMessage.ClickedTest(),
-          }),
-          // Always in the accessibility tree (`sr-only`, not `hidden`), so screen readers
-          // hear what appears in it.
-          h.p
-            .attr("role", "status")
-            .class(
-              SettingsNotice.match(model.notice, {
-                Idle: () => "sr-only",
-                Succeeded: () => `${NOTICE_TONE.success} w-full max-w-2xl`,
-                Failed: () => `${NOTICE_TONE.danger} w-full max-w-2xl`,
-              }),
-            )
-            .children(
-              SettingsNotice.match(model.notice, {
-                Idle: () => null,
-                Succeeded: ({ text }) => text,
-                Failed: ({ reason }) => reason,
-              }),
-            ),
         ),
-      );
-  },
-});
+      ),
+      // Always in the accessibility tree (`sr-only`, not `hidden`), so screen readers
+      // hear what appears in it.
+      h.p
+        .attr("role", "status")
+        .class(
+          SettingsNotice.match(notice, {
+            Idle: () => "sr-only",
+            Succeeded: () => NOTICE_TONE.success,
+            Failed: () => NOTICE_TONE.danger,
+          }),
+        )
+        .children(
+          SettingsNotice.match(notice, {
+            Idle: () => null,
+            Succeeded: ({ text }) => text,
+            Failed: ({ reason }) => reason,
+          }),
+        ),
+    );

@@ -52,6 +52,21 @@ export const keysPageUrl = (server: string): string | null => {
 };
 
 /**
+ * The dashboard's address on a server: the server's own address and path, as
+ * {@link keysPageUrl} reads it, without a query or fragment.
+ *
+ * @returns The address, or `null` for anything but `http` and `https`.
+ */
+export const dashboardUrl = (server: string): string | null => {
+  const address = parse(server.trim());
+  if (address === null || !isDownloadable(address.href)) return null;
+  address.pathname = `${address.pathname.replace(/\/+$/, "")}/`;
+  address.search = "";
+  address.hash = "";
+  return address.href;
+};
+
+/**
  * The host permission pattern that covers an address. Match patterns take no
  * port, so none is kept.
  *

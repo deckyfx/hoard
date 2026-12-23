@@ -1,4 +1,7 @@
-/** Service worker: context menu, toolbar button and opening the window. */
+/**
+ * Service worker: the context menu and opening the download window. The
+ * toolbar button opens its popup (`action.default_popup`) by itself.
+ */
 import { pendingKey } from "../shared/keys.ts";
 import type { PartitionKey } from "../shared/Settings.ts";
 import { handoffFrom } from "./handoff.ts";
@@ -64,5 +67,3 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   await chrome.storage.session.set({ [pendingKey(id)]: pending });
   await openWindow(`?pending=${id}`);
 });
-
-chrome.action.onClicked.addListener(() => void openWindow(""));

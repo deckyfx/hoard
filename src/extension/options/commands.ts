@@ -4,6 +4,7 @@ import { Command } from "effect/ui";
 
 import type { Caller } from "../../domain/Auth.ts";
 import { HostAccess, SettingsStore } from "../shared/Browser.ts";
+import { GetConnection } from "../shared/connection.ts";
 import { HoardClient, request } from "../shared/HoardClient.ts";
 import { ALL_SITES, normalizeServer, originPattern } from "../shared/url.ts";
 import { OptionsMessage, Secret } from "./model.ts";
@@ -16,6 +17,8 @@ import { OptionsMessage, Secret } from "./model.ts";
 export class SaveSettings extends Command.Service<SaveSettings>()("extension/SaveSettings", {
   args: { server: Schema.String, apiKey: Secret, cookies: Schema.Boolean },
   success: OptionsMessage,
+  // The versions and the dashboard follow what is saved.
+  invalidates: () => [GetConnection],
 }) {
   /** Runs over permissions and storage. */
   static readonly layer = this.toLayer(
@@ -96,6 +99,47 @@ export class TestConnection extends Command.Service<TestConnection>()("extension
           const client = clients.connect({ server: address, apiKey });
           const me = yield* request(() => client.api.me.get());
           return OptionsMessage.SucceededAction({ text: describeKey(me) });
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.succeed(OptionsMessage.FailedAction({ reason: error.reason })),
+          ),
+        );
+    }),
+  );
+}
+
+/**
+ * Back to first use: forgets the server, the key and the cookie choice, and
+ * gives back Chrome's access to all sites and to the server, as Save does
+ * when cookies are turned off. The settings go first, so cookies stay off
+ * whatever Chrome does with its grants.
+ */
+export class ResetSettings extends Command.Service<ResetSettings>()("extension/ResetSettings", {
+  success: OptionsMessage,
+  invalidates: () => [GetConnection],
+}) {
+  /** Runs over permissions and storage. */
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const access = yield* HostAccess;
+      const store = yield* SettingsStore;
+      return () =>
+        Effect.gen(function* () {
+          const previous = yield* store.load;
+          yield* store.clear;
+          const server = Option.getOrNull(
+            Option.map(previous, (settings) => originPattern(settings.server)),
+          );
+          if (server !== null) yield* Effect.ignore(access.remove([server]));
+          const everySite = yield* access.has(ALL_SITES);
+          if (everySite) yield* Effect.ignore(access.remove(ALL_SITES));
+          // Chrome may report success and keep the grant.
+          const lingers = everySite && (yield* access.has(ALL_SITES));
+          return OptionsMessage.SucceededReset({
+            text: lingers
+              ? "Settings reset to defaults. Chrome still lists access to all sites, but cookies will not be sent."
+              : "Settings reset to defaults.",
+          });
         }).pipe(
           Effect.catch((error) =>
             Effect.succeed(OptionsMessage.FailedAction({ reason: error.reason })),

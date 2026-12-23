@@ -1,13 +1,21 @@
 import { Effect, Layer, Option, Redacted, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Component, Query } from "effect/ui";
+import { Component, Head, Query, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
-import { BrowserError, HostAccess, SettingsStore } from "../../shared/Browser.ts";
-import { pageHeading, waiting } from "../../shared/parts.ts";
+import { button } from "../../../ui/IconButton.ts";
 import { Notice } from "../../../ui/Notice.ts";
+import { HINT } from "../../../ui/tokens.ts";
+import { BrowserError, HostAccess, SettingsStore } from "../../shared/Browser.ts";
+import { OpenDashboard } from "../../shared/commands.ts";
+import { dashboardOf, GetConnection } from "../../shared/connection.ts";
+import { brandMark, waiting } from "../../shared/parts.ts";
 import { ALL_SITES } from "../../shared/url.ts";
-import { OptionsFormNoDeps, SaveSettings, TestConnection } from "./OptionsForm.ts";
+import { versionsCard } from "../views/versions.ts";
+import { OptionsFormNoDeps, ResetSettings, SaveSettings, TestConnection } from "./OptionsForm.ts";
+
+/** The page's title, in the tab and as its heading. */
+export const OPTIONS_TITLE = "Hoard Extension Settings";
 
 /** What the form starts from. */
 const Saved = Schema.Struct({
@@ -42,39 +50,82 @@ export class GetSaved extends Query.Service<GetSaved>()("extension/GetSaved", {
 
 /** The form with the Layers of its Commands. */
 const OptionsForm = OptionsFormNoDeps.pipe(
-  Component.provide(Layer.mergeAll(SaveSettings.layer, TestConnection.layer)),
+  Component.provide(Layer.mergeAll(SaveSettings.layer, TestConnection.layer, ResetSettings.layer)),
 );
 
-/** The options page, without its query Layer. */
+/** Facts the page reacts to. */
+export const PageMessage = UiSchema.TaggedEnum({ ClickedOpenDashboard: {} });
+
+/** The options page, without its query and Command Layers. */
 export const OptionsPageNoDeps = Html.component({
   name: "OptionsPage",
+  props: Schema.Struct({ extensionVersion: Schema.String }),
   model: Schema.Struct({}),
-  message: Schema.Never,
+  message: PageMessage,
   queries: {
     saved: { query: GetSaved, args: () => ({}) },
+    connection: { query: GetConnection, args: () => ({}) },
   },
 }).make({
   init: () => ({}),
-  update: ($) => $.model,
-  view: (h) =>
-    h.main.class("min-h-screen w-full").children(
-      h.header
-        .class(
-          "border-b border-slate-300 bg-white px-6 py-4 dark:border-slate-700 dark:bg-slate-900",
-        )
-        .children(pageHeading(h, "Hoard settings")),
-      h.div.class("w-full p-6").children(
+  update: {
+    ClickedOpenDashboard: ($) => $.run(OpenDashboard.make()),
+  },
+  head: () => [Head.title(OPTIONS_TITLE)],
+  view: (h) => {
+    const connection = AsyncResult.isSuccess(h.queries.connection)
+      ? h.queries.connection.value
+      : null;
+    // The saved server's dashboard: unsaved changes in the form don't move it.
+    const dashboard = connection === null ? null : dashboardOf(connection);
+    const hintId = h.id("dashboard-hint");
+    // The page's tint is on `<body>` in the shell, so it covers the whole page however long.
+    return h.main.class("w-full").children(
+      h.div.class("w-full space-y-6 px-4 py-6 sm:px-8 sm:py-8 lg:px-12").children(
+        h.header.class("flex flex-wrap items-center gap-x-5 gap-y-4").children(
+          brandMark(h, "size-10 rounded-xl shadow-sm sm:size-12"),
+          h.div
+            .class("min-w-0 flex-1 basis-48")
+            .children(
+              h.h1
+                .class("text-xl font-semibold tracking-tight text-balance sm:text-2xl")
+                .children(OPTIONS_TITLE),
+              h.p
+                .class(`mt-1 ${HINT}`)
+                .children(
+                  "Connect this browser to your Hoard server, then right-click any link to download it there.",
+                ),
+            ),
+          h.div.class("flex flex-col items-end gap-1").children(
+            button(h, {
+              kind: "text",
+              label: "Open Dashboard",
+              // Still focusable without a server, so the hint that says why is read with it.
+              softDisabled: dashboard === null,
+              attrs: { "aria-describedby": dashboard === null ? hintId : undefined },
+              onClick: PageMessage.ClickedOpenDashboard(),
+            }),
+            connection !== null && dashboard === null
+              ? h.p
+                  .class("text-xs text-slate-500 dark:text-slate-400")
+                  .attr("id", hintId)
+                  .children("Save a server address first")
+              : null,
+          ),
+        ),
         AsyncResult.match(h.queries.saved, {
           onInitial: () => waiting(h, "Loading…"),
           onFailure: () =>
-            Notice(h, "danger", { announce: true, className: "mt-2" }).children(
-              "Can't read the settings.",
-            ),
+            Notice(h, "danger", { announce: true }).children("Can't read the settings."),
           onSuccess: ({ value }) => OptionsForm(h, { props: value }),
         }),
+        versionsCard(h, h.id("about"), h.props.extensionVersion, connection),
       ),
-    ),
+    );
+  },
 });
 
 /** The options page. Entry modules provide the platform. */
-export const OptionsPage = OptionsPageNoDeps.pipe(Component.provide(GetSaved.layer));
+export const OptionsPage = OptionsPageNoDeps.pipe(
+  Component.provide(Layer.mergeAll(GetSaved.layer, GetConnection.layer, OpenDashboard.layer)),
+);
