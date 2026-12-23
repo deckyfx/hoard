@@ -71,15 +71,15 @@ export class HostAccess extends Context.Service<
      * before anything slow.
      */
     request(origins: ReadonlyArray<string>): Effect.Effect<boolean, BrowserError>;
-    remove(origins: ReadonlyArray<string>): Effect.Effect<void, BrowserError>;
+    /** Gives access back. `false` when Chrome says it did not; it may also say `true` and keep it. */
+    remove(origins: ReadonlyArray<string>): Effect.Effect<boolean, BrowserError>;
   }
 >()("extension/HostAccess") {
   /** Implementation over `chrome.permissions`. */
   static readonly layer = Layer.succeed(HostAccess, {
     has: (origins) => call(() => chrome.permissions.contains({ origins: [...origins] })),
     request: (origins) => call(() => chrome.permissions.request({ origins: [...origins] })),
-    remove: (origins) =>
-      call(() => chrome.permissions.remove({ origins: [...origins] })).pipe(Effect.asVoid),
+    remove: (origins) => call(() => chrome.permissions.remove({ origins: [...origins] })),
   });
 }
 

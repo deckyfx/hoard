@@ -8,7 +8,7 @@ import { Notice } from "../../../ui/Notice.ts";
 import { HINT } from "../../../ui/tokens.ts";
 import { BrowserError, HostAccess, SettingsStore } from "../../shared/Browser.ts";
 import { OpenDashboard } from "../../shared/commands.ts";
-import { dashboardOf, GetConnection } from "../../shared/connection.ts";
+import { GetConnection, GetDashboard } from "../../shared/connection.ts";
 import { brandMark, waiting } from "../../shared/parts.ts";
 import { ALL_SITES } from "../../shared/url.ts";
 import { versionsCard } from "../views/versions.ts";
@@ -65,6 +65,7 @@ export const OptionsPageNoDeps = Html.component({
   queries: {
     saved: { query: GetSaved, args: () => ({}) },
     connection: { query: GetConnection, args: () => ({}) },
+    dashboard: { query: GetDashboard, args: () => ({}) },
   },
 }).make({
   init: () => ({}),
@@ -73,11 +74,18 @@ export const OptionsPageNoDeps = Html.component({
   },
   head: () => [Head.title(OPTIONS_TITLE)],
   view: (h) => {
-    const connection = AsyncResult.isSuccess(h.queries.connection)
-      ? h.queries.connection.value
-      : null;
-    // The saved server's dashboard: unsaved changes in the form don't move it.
-    const dashboard = connection === null ? null : dashboardOf(connection);
+    // Asked again after a save, the query keeps its old answer, marked waiting:
+    // that answer is about the server saved before, so it counts as unknown.
+    const connection =
+      AsyncResult.isSuccess(h.queries.connection) && !h.queries.connection.waiting
+        ? h.queries.connection.value
+        : null;
+    // The saved server's dashboard, `undefined` while storage is read: unsaved
+    // changes in the form don't move it, and it does not wait for the server.
+    const dashboard =
+      AsyncResult.isSuccess(h.queries.dashboard) && !h.queries.dashboard.waiting
+        ? h.queries.dashboard.value
+        : undefined;
     const hintId = h.id("dashboard-hint");
     // The page's tint is on `<body>` in the shell, so it covers the whole page however long.
     return h.main.class("w-full").children(
@@ -101,11 +109,11 @@ export const OptionsPageNoDeps = Html.component({
               kind: "text",
               label: "Open Dashboard",
               // Still focusable without a server, so the hint that says why is read with it.
-              softDisabled: dashboard === null,
+              softDisabled: typeof dashboard !== "string",
               attrs: { "aria-describedby": dashboard === null ? hintId : undefined },
               onClick: PageMessage.ClickedOpenDashboard(),
             }),
-            connection !== null && dashboard === null
+            dashboard === null
               ? h.p
                   .class("text-xs text-slate-500 dark:text-slate-400")
                   .attr("id", hintId)
@@ -127,5 +135,7 @@ export const OptionsPageNoDeps = Html.component({
 
 /** The options page. Entry modules provide the platform. */
 export const OptionsPage = OptionsPageNoDeps.pipe(
-  Component.provide(Layer.mergeAll(GetSaved.layer, GetConnection.layer, OpenDashboard.layer)),
+  Component.provide(
+    Layer.mergeAll(GetSaved.layer, GetConnection.layer, GetDashboard.layer, OpenDashboard.layer),
+  ),
 );

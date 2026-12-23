@@ -2,13 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Effect, Redacted } from "effect";
 
 import { SAVED, testBrowser, type Setup } from "../testing.ts";
-import {
-  checkConnection,
-  Connection,
-  connectionPill,
-  dashboardOf,
-  serverVersion,
-} from "./connection.ts";
+import { checkConnection, Connection, connectionPill, serverVersion } from "./connection.ts";
 
 /** Asks the in-memory server with `settings`, as the popup does with the saved ones. */
 const check = (setup: Setup, settings = setup.settings ?? SAVED) =>
@@ -19,7 +13,15 @@ describe("connection", () => {
     const connection = await check({});
     expect(connection).toEqual(Connection.Connected({ server: SAVED.server, version: "0.1.0" }));
     expect(connectionPill(connection)).toEqual({ text: "Connected · v0.1.0", tone: "success" });
-    expect(dashboardOf(connection)).toBe(`${SAVED.server}/`);
+  });
+
+  test("sends the key only where it is needed, not to the public health check", async () => {
+    const browser = testBrowser({});
+    await Effect.runPromise(checkConnection(SAVED).pipe(Effect.provide(browser.layer)));
+    expect(browser.state.requests).toEqual([
+      { path: "/api/health", authorization: null },
+      { path: "/api/me", authorization: `Bearer ${Redacted.value(SAVED.apiKey)}` },
+    ]);
   });
 
   test("tells a wrong key from a server that can't be reached", async () => {
@@ -33,13 +35,11 @@ describe("connection", () => {
     expect(away._tag).toBe("Unreachable");
     expect(connectionPill(away).text).toBe("Can't reach the server");
     expect(serverVersion(away)).toBeNull();
-    expect(dashboardOf(away)).toBe(`${SAVED.server}/`);
   });
 
   test("has nothing to ask without a server", () => {
     const none = Connection.NoServer();
     expect(none).toEqual(Connection.NoServer());
     expect(connectionPill(none).text).toBe("No server set");
-    expect(dashboardOf(none)).toBeNull();
   });
 });

@@ -7,10 +7,16 @@ import { ApiError } from "../../domain/ApiError.ts";
 import type { App } from "../../server/app.ts";
 import type { Settings } from "./Settings.ts";
 
-/** Treaty options for a given key. Dates stay the strings the domain expects. */
-export const clientConfig = (apiKey: Settings["apiKey"]) => ({
+/** Where to connect, and the key to send; `null` sends none, for public routes such as the health check. */
+export interface Connect {
+  readonly server: string;
+  readonly apiKey: Settings["apiKey"] | null;
+}
+
+/** Treaty options for a given key, or none. Dates stay the strings the domain expects. */
+export const clientConfig = (apiKey: Connect["apiKey"]) => ({
   parseDate: false,
-  headers: { authorization: `Bearer ${Redacted.value(apiKey)}` },
+  headers: apiKey === null ? {} : { authorization: `Bearer ${Redacted.value(apiKey)}` },
 });
 
 /**
@@ -19,7 +25,7 @@ export const clientConfig = (apiKey: Settings["apiKey"]) => ({
  */
 export class HoardClient extends Context.Service<
   HoardClient,
-  { connect(settings: Pick<Settings, "server" | "apiKey">): ApiClient["Service"] }
+  { connect(settings: Connect): ApiClient["Service"] }
 >()("extension/HoardClient") {
   /** Clients that talk over the network. */
   static readonly layer = Layer.succeed(HoardClient, {

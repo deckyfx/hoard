@@ -10,8 +10,8 @@ import { OpenDashboard, OpenSettings } from "../../shared/commands.ts";
 import {
   Connection,
   connectionPill,
-  dashboardOf,
   GetConnection,
+  GetDashboard,
   serverOf,
 } from "../../shared/connection.ts";
 import { brandMark, pill, spinner } from "../../shared/parts.ts";
@@ -82,6 +82,7 @@ export const PopupNoDeps = Html.component({
   message: PopupMessage,
   queries: {
     connection: { query: GetConnection, args: () => ({}) },
+    dashboard: { query: GetDashboard, args: () => ({}) },
   },
 }).make({
   init: () => ({}),
@@ -93,7 +94,11 @@ export const PopupNoDeps = Html.component({
     const connection = AsyncResult.isSuccess(h.queries.connection)
       ? h.queries.connection.value
       : null;
-    const dashboard = connection === null ? null : dashboardOf(connection);
+    // From the saved settings alone, `undefined` while they are read: a server
+    // that is slow to answer, or does not, leaves its dashboard a click away.
+    const dashboard = AsyncResult.isSuccess(h.queries.dashboard)
+      ? h.queries.dashboard.value
+      : undefined;
     const hintId = h.id("hint");
     return h.main
       .class(
@@ -129,9 +134,9 @@ export const PopupNoDeps = Html.component({
               ? h.p.class(HINT).children("Asking the server…")
               : details(h, connection, h.props.extensionVersion, hintId),
           ),
-        // Drawn afresh once the answer is in, so `autofocus` lands on the next step.
+        // Drawn afresh once the settings are read, so `autofocus` lands on the next step.
         h.div
-          .key(connection === null ? "waiting" : "ready")
+          .key(dashboard === undefined ? "waiting" : "ready")
           .class("flex items-center gap-2")
           .children(
             button(h, {
@@ -141,8 +146,8 @@ export const PopupNoDeps = Html.component({
               icon: "external",
               className: "flex-1",
               // Still focusable without a server, so the hint that says why is read with it.
-              softDisabled: dashboard === null,
-              autofocus: dashboard !== null,
+              softDisabled: typeof dashboard !== "string",
+              autofocus: typeof dashboard === "string",
               attrs: { "aria-describedby": dashboard === null ? hintId : undefined },
               onClick: PopupMessage.ClickedOpenDashboard(),
             }),
@@ -150,7 +155,7 @@ export const PopupNoDeps = Html.component({
               kind: "icon",
               label: "Settings",
               icon: "settings",
-              autofocus: connection !== null && dashboard === null,
+              autofocus: dashboard === null,
               onClick: PopupMessage.ClickedOpenSettings(),
             }),
           ),
@@ -160,5 +165,12 @@ export const PopupNoDeps = Html.component({
 
 /** The toolbar popup. Entry modules provide the platform. */
 export const Popup = PopupNoDeps.pipe(
-  Component.provide(Layer.mergeAll(GetConnection.layer, OpenDashboard.layer, OpenSettings.layer)),
+  Component.provide(
+    Layer.mergeAll(
+      GetConnection.layer,
+      GetDashboard.layer,
+      OpenDashboard.layer,
+      OpenSettings.layer,
+    ),
+  ),
 );

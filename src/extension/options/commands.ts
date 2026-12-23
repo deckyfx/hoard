@@ -4,7 +4,7 @@ import { Command } from "effect/ui";
 
 import type { Caller } from "../../domain/Auth.ts";
 import { HostAccess, SettingsStore } from "../shared/Browser.ts";
-import { GetConnection } from "../shared/connection.ts";
+import { GetConnection, GetDashboard } from "../shared/connection.ts";
 import { HoardClient, request } from "../shared/HoardClient.ts";
 import { ALL_SITES, normalizeServer, originPattern } from "../shared/url.ts";
 import { OptionsMessage, Secret } from "./model.ts";
@@ -18,7 +18,7 @@ export class SaveSettings extends Command.Service<SaveSettings>()("extension/Sav
   args: { server: Schema.String, apiKey: Secret, cookies: Schema.Boolean },
   success: OptionsMessage,
   // The versions and the dashboard follow what is saved.
-  invalidates: () => [GetConnection],
+  invalidates: () => [GetConnection, GetDashboard],
 }) {
   /** Runs over permissions and storage. */
   static readonly layer = this.toLayer(
@@ -109,14 +109,14 @@ export class TestConnection extends Command.Service<TestConnection>()("extension
 }
 
 /**
- * Back to first use: forgets the server, the key and the cookie choice, and
- * gives back Chrome's access to all sites and to the server, as Save does
- * when cookies are turned off. The settings go first, so cookies stay off
- * whatever Chrome does with its grants.
+ * Back to first use: gives back Chrome's access to the server and to all
+ * sites, then forgets the server, the key and the cookie choice. The access
+ * goes first, and must be gone by Chrome's own account, so that a failure
+ * keeps the settings and a retry still knows the server's origin.
  */
 export class ResetSettings extends Command.Service<ResetSettings>()("extension/ResetSettings", {
   success: OptionsMessage,
-  invalidates: () => [GetConnection],
+  invalidates: () => [GetConnection, GetDashboard],
 }) {
   /** Runs over permissions and storage. */
   static readonly layer = this.toLayer(
@@ -126,23 +126,29 @@ export class ResetSettings extends Command.Service<ResetSettings>()("extension/R
       return () =>
         Effect.gen(function* () {
           const previous = yield* store.load;
-          yield* store.clear;
           const server = Option.getOrNull(
-            Option.map(previous, (settings) => originPattern(settings.server)),
+            Option.flatMapNullishOr(previous, (settings) => originPattern(settings.server)),
           );
-          if (server !== null) yield* Effect.ignore(access.remove([server]));
-          const everySite = yield* access.has(ALL_SITES);
-          if (everySite) yield* Effect.ignore(access.remove(ALL_SITES));
-          // Chrome may report success and keep the grant.
-          const lingers = everySite && (yield* access.has(ALL_SITES));
-          return OptionsMessage.SucceededReset({
-            text: lingers
-              ? "Settings reset to defaults. Chrome still lists access to all sites, but cookies will not be sent."
-              : "Settings reset to defaults.",
-          });
+          const removedServer = server === null || (yield* access.remove([server]));
+          const removedSites = yield* access.remove(ALL_SITES);
+          // Chrome may report success and keep a grant, so ask it after both.
+          // Asked last, as access to all sites also covers the server.
+          const kept =
+            !removedServer ||
+            !removedSites ||
+            (yield* access.has(ALL_SITES)) ||
+            (server !== null && (yield* access.has([server])));
+          if (kept) {
+            return OptionsMessage.FailedAction({
+              reason:
+                "Not reset: Chrome kept its access to the server or to all sites, so the settings were kept. Try again, or remove the access on the extension's page in Chrome.",
+            });
+          }
+          yield* store.clear;
+          return OptionsMessage.SucceededReset({ text: "Settings reset to defaults." });
         }).pipe(
           Effect.catch((error) =>
-            Effect.succeed(OptionsMessage.FailedAction({ reason: error.reason })),
+            Effect.succeed(OptionsMessage.FailedAction({ reason: `Not reset: ${error.reason}` })),
           ),
         );
     }),

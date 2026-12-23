@@ -48,6 +48,19 @@ describe("Popup", () => {
       }),
     ));
 
+  test("opens the dashboard of the saved server while the server has not answered", () =>
+    play({ stalls: true }, ({ state }) =>
+      Effect.gen(function* () {
+        const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
+        yield* popup.expect(dashboard).toHaveAttribute("aria-disabled", false);
+        yield* popup.expect(dashboard).toHaveAttribute("autofocus", "");
+        // The probe is still out: the status says so.
+        yield* popup.expect(status).toHaveText("Checking…");
+        yield* popup.click(dashboard);
+        expect(state.tabs).toEqual([`${SAVED.server}/`]);
+      }),
+    ));
+
   test("asks for a server when none is set, and the dashboard waits for one", () =>
     play({ settings: null }, ({ state }) =>
       Effect.gen(function* () {

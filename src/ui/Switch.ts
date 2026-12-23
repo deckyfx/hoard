@@ -21,9 +21,13 @@ export interface SwitchOptions<M> {
   readonly name?: string;
 }
 
-/** The track: grey when off, the brand's green when on, with a focus ring of its own. */
+/**
+ * The track: grey when off, the brand's green when on, with a focus ring of its
+ * own. In light mode the grey is slate-500, about 4.7:1 against the white card
+ * and thumb, above the 3:1 that WCAG 1.4.11 asks of a control's boundary.
+ */
 const TRACK =
-  "peer relative h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full bg-slate-300 transition-colors duration-150 checked:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 dark:bg-slate-600 dark:checked:bg-emerald-500 dark:focus-visible:outline-emerald-400 forced-colors:appearance-auto";
+  "peer relative h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full bg-slate-500 transition-colors duration-150 checked:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 dark:bg-slate-600 dark:checked:bg-emerald-500 dark:focus-visible:outline-emerald-400 forced-colors:appearance-auto";
 
 /** The thumb, which slides right when the switch is on. */
 const THUMB =

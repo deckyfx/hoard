@@ -49,22 +49,19 @@ export const serverOf = (connection: Connection): string | null =>
 export const serverVersion = (connection: Connection): string | null =>
   connection._tag === "Connected" || connection._tag === "WrongKey" ? connection.version : null;
 
-/** The dashboard of the saved server, or `null` when there is none to open. */
-export const dashboardOf = (connection: Connection): string | null => {
-  const server = serverOf(connection);
-  return server === null ? null : dashboardUrl(server);
-};
-
 /**
- * Asks the server's health check (no key needed) for its version, then
- * `GET /api/me` with the key. A failed health check means the address is
- * wrong or the server is down; a refused `me`, that the key is wrong.
+ * Asks the server's health check for its version, then `GET /api/me` with the
+ * key. The health check is public, so it is sent without the key. A failed
+ * health check means the address is wrong or the server is down; a refused
+ * `me`, that the key is wrong.
  */
 export const checkConnection = Effect.fnUntraced(function* (
   settings: Pick<Settings, "server" | "apiKey">,
 ) {
-  const client = (yield* HoardClient).connect(settings);
+  const clients = yield* HoardClient;
   const { server } = settings;
+  const anonymous = clients.connect({ server, apiKey: null });
+  const client = clients.connect(settings);
   const unreachable = (error: ApiError) =>
     Connection.Unreachable({
       server,
@@ -73,7 +70,7 @@ export const checkConnection = Effect.fnUntraced(function* (
           ? "No answer. Check the address, and that Hoard is running."
           : error.reason,
     });
-  return yield* request(() => client.api.health.get()).pipe(
+  return yield* request(() => anonymous.api.health.get()).pipe(
     Effect.matchEffect({
       onFailure: (error) => Effect.succeed(unreachable(error)),
       onSuccess: (body) =>
@@ -120,6 +117,32 @@ export class GetConnection extends Query.Service<GetConnection>()("extension/Get
           Effect.catch(({ reason }) =>
             Effect.succeed(Connection.Unreachable({ server: "", reason })),
           ),
+        );
+    }),
+  );
+}
+
+/**
+ * The saved server's dashboard, or `null` when no server is saved. It reads
+ * storage alone, so the dashboard opens whatever the server answers, or
+ * whether it answers at all.
+ */
+export class GetDashboard extends Query.Service<GetDashboard>()("extension/GetDashboard", {
+  args: {},
+  success: Schema.NullOr(Schema.String),
+  staleTime: "0 seconds",
+}) {
+  /** Reads the saved settings. */
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const store = yield* SettingsStore;
+      return () =>
+        store.load.pipe(
+          Effect.map((saved) =>
+            Option.getOrNull(Option.flatMapNullishOr(saved, ({ server }) => dashboardUrl(server))),
+          ),
+          // Unreadable settings leave nothing to open, as OpenDashboard finds too.
+          Effect.orElseSucceed(() => null),
         );
     }),
   );

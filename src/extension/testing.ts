@@ -63,6 +63,8 @@ export interface Setup {
   readonly keepsAccess?: boolean;
   /** Chrome says it took access back, and has not. */
   readonly lingers?: boolean;
+  /** Chrome answers `false` when asked to take access back, and keeps it. */
+  readonly declines?: boolean;
   /**
    * Chrome's coverage rule: access to all sites covers every host, so a host
    * asked for meanwhile gets no grant of its own, and taking all sites back
@@ -72,6 +74,8 @@ export interface Setup {
   readonly runtime?: ApiRuntime;
   /** Nothing answers at the server's address. */
   readonly unreachable?: boolean;
+  /** The server takes requests and never answers; `state.stalls` changes it later. */
+  readonly stalls?: boolean;
 }
 
 /** The fake browser: its Layers, and what they recorded. */
@@ -83,9 +87,11 @@ export const testBrowser = ({
   grants = true,
   keepsAccess = false,
   lingers = false,
+  declines = false,
   coverage = false,
   runtime = testRuntime(),
   unreachable = false,
+  stalls = false,
 }: Setup = {}) => {
   const state = {
     settings: Option.fromNullishOr(settings),
@@ -101,9 +107,24 @@ export const testBrowser = ({
     tabs: [] as Array<string>,
     /** How often cookies were read. */
     cookieReads: 0,
+    /** Requests that reached the server: their path, and the `Authorization` header sent. */
+    requests: [] as Array<{ readonly path: string; readonly authorization: string | null }>,
+    stalls,
   };
   const everySite = () => ALL_SITES.every((site) => state.granted.has(site));
   const app = createApp(runtime);
+  /** The server app in memory, noting what each request carried. */
+  const recording: typeof fetch = Object.assign(
+    (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      state.requests.push({
+        path: new URL(request.url).pathname,
+        authorization: request.headers.get("authorization"),
+      });
+      return state.stalls ? new Promise<Response>(() => {}) : app.handle(request);
+    },
+    { preconnect: fetch.preconnect },
+  );
 
   const layer = Layer.mergeAll(
     Layer.succeed(SettingsStore, {
@@ -134,11 +155,13 @@ export const testBrowser = ({
           ? Effect.fail(new BrowserError({ reason: "Chrome could not remove the access" }))
           : Effect.sync(() => {
               state.permissionCalls.push("remove");
-              if (lingers) return;
+              if (declines) return false;
+              if (lingers) return true;
               for (const origin of origins) state.granted.delete(origin);
               if (coverage && origins.some((origin) => ALL_SITES.includes(origin))) {
                 state.granted.clear();
               }
+              return true;
             }),
     }),
     Layer.succeed(PendingDownloads, {
@@ -163,9 +186,10 @@ export const testBrowser = ({
     // The real server app, called in memory; or nothing at all.
     Layer.succeed(HoardClient, {
       connect: ({ apiKey }) =>
-        unreachable
-          ? treaty<App>("http://hoard.invalid", { ...clientConfig(apiKey), fetcher: refuse })
-          : treaty(app, clientConfig(apiKey)),
+        treaty<App>(unreachable ? "http://hoard.invalid" : "http://localhost", {
+          ...clientConfig(apiKey),
+          fetcher: unreachable ? refuse : recording,
+        }),
     }),
   );
 
