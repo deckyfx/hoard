@@ -77,8 +77,15 @@ file was already gone, which is not an error: the job is removed anyway). A job 
 while it is being stopped counts as finished. Hoard deletes a finished file only when its name
 is one plain file name inside the download folder, looked up in that folder's real path, and
 it is a regular file: a link (wherever it points), a folder, or a name with `..` or a path is
-refused with 409 and the job is left as it was. No such job is 404. The `cancel` route still
-works for now.
+refused with 409 and the job is left as it was. No such job is 404.
+
+There is no cancelled state any more: Remove takes a job off the list, and the `cancel` route
+is gone. Jobs cancelled with an earlier release are deleted when the database migrates (their
+partial files were deleted when they were cancelled).
+
+In the dashboard, Remove is in each row's menu and in With selected; Clear list… removes every
+job the view shows. Each asks first, with "Also delete the file(s) from the server" unticked,
+and the report afterwards counts what happened to the files.
 
 File handling works as in other download managers. Two downloads never share a file name: when
 the name is taken in the download folder, by another download or by any other file, the new
@@ -111,7 +118,9 @@ curl -b "hoard_session=..." -H "Origin: http://127.0.0.1:3000" -H "Content-Type:
 ```
 
 A low limit makes the restart check easy: start a large download, stop and start Hoard, and
-watch it continue from where it was.
+watch it continue from where it was. In the dashboard the limit is set under Manage >
+Settings, or from the Limit control on the total-speed card; the status bar shows it while
+one is set.
 
 Behind a proxy, forward the browser's own host with its port (nginx
 `$http_host`, not `$host`); see `deploy/README.md`.
@@ -141,7 +150,7 @@ itself on the first start.
 extension, which sends a download from a login-protected fixture site to the
 compiled `dist/hoard`, which runs aria2. It checks cookie and referer
 hand-over, pause, resume, a restart mid-download, a byte-for-byte match,
-cancel, a refused 30 MB body without a key, key deletion closing a live
+removing a download from the extension's window, a refused 30 MB body without a key, key deletion closing a live
 stream while that key's download still completes intact, removing jobs with and
 without their files, a speed limit set through the settings API that reaches
 aria2 and slows the download (and turning it off and applying it), and that no

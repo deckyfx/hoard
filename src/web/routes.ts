@@ -21,6 +21,7 @@ export const AppRoute = Route.union({
     },
   }),
   Keys: Route.make("/keys"),
+  Settings: Route.make("/settings"),
   Setup: Route.make("/setup"),
   NotFound: Route.make("/*"),
 });

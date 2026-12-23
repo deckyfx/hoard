@@ -8,11 +8,14 @@ import { Context, Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
-import { Job } from "../../../domain/Job.ts";
+import { Job, RemovedFile } from "../../../domain/Job.ts";
 import { SortDirection, SortKey } from "../sort.ts";
 
 /** A change of state the user can ask for. */
-export const Action = Schema.Literals(["pause", "resume", "cancel"]);
+export const Action = Schema.Literals(["pause", "resume", "remove"]);
+
+/** The changes that run at once, without a question first. */
+export const RunAction = Schema.Literals(["pause", "resume"]);
 
 /** How long a bulk action waits for its answers before the silent ones count as no answer. */
 export const BATCH_DEADLINE_MS = 30_000;
@@ -30,13 +33,17 @@ export const Target = Schema.Struct({ id: Schema.String, name: Schema.String });
  * - `done`
  * - `refused`: the server answered 4xx, so the change never started; with its reason
  * - `incomplete`: the server answered 5xx, which can come after the job was
- *   partly changed (a cancel that paused and deleted, then failed to save)
+ *   partly changed (a remove that stopped it and deleted its partial file, then
+ *   failed to drop the record)
  * - `unconfirmed`: no answer came, and the job may or may not have changed
+ *
+ * A removal that is `done` carries what the server did to the job's file.
  */
 export const Outcome = Schema.Struct({
   id: Schema.String,
   outcome: Schema.Literals(["done", "refused", "incomplete", "unconfirmed"]),
   reason: Schema.String,
+  file: Schema.NullOr(RemovedFile),
 });
 
 /** How a failed request ended, by its HTTP status: 0 is no answer at all. */
@@ -48,9 +55,28 @@ export const Batch = Schema.Struct({
   /** Names this batch's requests: replies carry it, and only they fill its slots. */
   id: Schema.Finite,
   action: Action,
+  /** A removal also deletes the finished files. */
+  deleteFiles: Schema.Boolean,
   targets: Schema.Array(Target),
   results: Schema.Array(Outcome),
 });
+
+/**
+ * Removals waiting for a yes: one row's, the ticked rows', or the whole view's
+ * (Clear list). The question counts them and offers to delete the files.
+ */
+export const Removal = Schema.Struct({
+  ids: Schema.Array(Schema.String),
+  names: Schema.Array(Schema.String),
+  /** How many are finished, so have a file the checkbox may delete. */
+  finished: Schema.Finite,
+  scope: Schema.Literals(["row", "selected", "view"]),
+  /** "Also delete the files from the server": unticked until the person ticks it. */
+  deleteFiles: Schema.Boolean,
+});
+
+/** Decoded form of {@link Removal}. */
+export type Removal = typeof Removal.Type;
 
 /** What a finished bulk action says, and how it is coloured. */
 export const BatchReport = Schema.Struct({
@@ -74,13 +100,26 @@ export const DownloadsMessage = UiSchema.TaggedEnum({
   ClosedAddDialog: {},
   /** The add dialog added `job`. */
   AddedJob: { job: Job },
-  ClickedControl: { id: Schema.String, action: Action },
-  ClickedBulk: { action: Action },
-  ClickedCancel: { id: Schema.String, name: Schema.String },
-  ClosedCancelDialog: {},
-  ConfirmedCancel: {},
+  ClickedControl: { id: Schema.String, action: RunAction },
+  /** Resume all or Pause all: every job of the view (as searched) whose state allows it. */
+  ClickedAll: { action: RunAction },
+  /** Resume selected or Pause selected, from the With selected menu. */
+  ClickedSelected: { action: RunAction },
+  /** A row's Remove. */
+  ClickedRemove: { id: Schema.String },
+  ClickedRemoveSelected: {},
+  ClickedClearList: {},
+  ToggledDeleteFiles: { checked: Schema.Boolean },
+  ClosedRemoveDialog: {},
+  ConfirmedRemove: {},
   /** `batch` is the bulk action that sent the request, or `null` for a single row's. */
   SucceededControlJob: { id: Schema.String, batch: Schema.NullOr(Schema.Finite) },
+  SucceededRemoveJob: {
+    id: Schema.String,
+    name: Schema.String,
+    batch: Schema.NullOr(Schema.Finite),
+    file: RemovedFile,
+  },
   FailedControlJob: {
     id: Schema.String,
     batch: Schema.NullOr(Schema.Finite),
@@ -141,15 +180,8 @@ export const Model = Schema.Struct({
   addOpen: Schema.Boolean,
   /** Ids of the ticked rows. Rows outside the current view are kept but not acted on. */
   selected: Schema.Array(Schema.String),
-  /** The jobs whose cancel waits for a yes, with their names for the question. */
-  confirming: Schema.NullOr(
-    Schema.Struct({
-      ids: Schema.Array(Schema.String),
-      names: Schema.Array(Schema.String),
-      /** Asked from the bulk toolbar: its outcome is reported as a batch. */
-      bulk: Schema.Boolean,
-    }),
-  ),
+  /** The jobs whose removal waits for a yes, with their names for the question. */
+  confirming: Schema.NullOr(Removal),
   /** A bulk action in flight: its targets, and each result as it comes back. */
   batch: Schema.NullOr(Batch),
   /** What the last bulk action came to, until the next action. */
@@ -163,7 +195,7 @@ export const Model = Schema.Struct({
   actionError: Schema.NullOr(Schema.String),
   /** Said once by the page's live region: a copy, a sort. */
   announcement: Schema.String,
-  /** The row whose menu is open. */
+  /** The menu that is open: a row's by its job id, or a bar's ({@link BAR_MENUS}). */
   menuFor: Schema.NullOr(Schema.String),
   /** What is typed in the search field. */
   query: Schema.String,
@@ -187,6 +219,9 @@ export const Model = Schema.Struct({
 
 /** Decoded form of {@link Model}. */
 export type Model = typeof Model.Type;
+
+/** The ids of the bars' menus in {@link Model} `menuFor`; a job id is a UUID, never one of these. */
+export const BAR_MENUS = { selected: "bar:with-selected", more: "bar:more" } as const;
 
 /** The page's view builder, typed by its messages. */
 export type H = Html.H<DownloadsMessage>;

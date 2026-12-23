@@ -45,7 +45,7 @@ test("reads the step from the window's address", () => {
 });
 
 describe("DownloadWindow", () => {
-  test("confirms, then follows, pauses, resumes and cancels in the same window", () =>
+  test("confirms, then follows, pauses, resumes and removes in the same window", () =>
     play({}, ({ state }) =>
       Effect.gen(function* () {
         const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
@@ -66,10 +66,11 @@ describe("DownloadWindow", () => {
         yield* window.click(role("button", { name: "Resume" }));
         yield* TestClock.adjust("1 second");
         yield* window.expect(status).toHaveText("Queued");
-        yield* window.click(role("button", { name: "Cancel" }));
+        yield* window.click(role("button", { name: "Remove" }));
         yield* TestClock.adjust("1 second");
-        yield* window.expect(status).toHaveText("Cancelled");
-        yield* window.expect(role("button", { name: "Cancel" })).toBeAbsent();
+        // The job is gone from the server: the window says so, with nothing left to control.
+        yield* window.expect(status).toHaveText("Removed");
+        yield* window.expect(role("button", { name: "Remove" })).toBeAbsent();
       }),
     ));
 

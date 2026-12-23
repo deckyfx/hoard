@@ -12,16 +12,7 @@ import { formatBytes } from "../shared/format.ts";
 import { jobHost, jobName } from "../shared/parts.ts";
 
 /** The views of the downloads list, one per sidebar entry. */
-export const DownloadsView = Schema.Literals([
-  "all",
-  "unfinished",
-  "downloading",
-  "queued",
-  "paused",
-  "finished",
-  "failed",
-  "cancelled",
-]);
+export const DownloadsView = Schema.Literals(["all", "unfinished", "finished"]);
 
 /** Decoded form of {@link DownloadsView}. */
 export type DownloadsView = typeof DownloadsView.Type;
@@ -55,40 +46,11 @@ export const VIEWS: ReadonlyArray<ViewInfo> = [
     empty: "Everything has finished.",
   },
   {
-    view: "downloading",
-    label: "Downloading",
-    title: "Downloading",
-    icon: "downloading",
-    empty: "Nothing is downloading right now.",
-  },
-  { view: "queued", label: "Queued", title: "Queued", icon: "queued", empty: "Nothing waits." },
-  {
-    view: "paused",
-    label: "Paused",
-    title: "Paused",
-    icon: "paused",
-    empty: "Nothing is paused.",
-  },
-  {
     view: "finished",
     label: "Finished",
     title: "Finished",
     icon: "done",
     empty: "Nothing has finished yet.",
-  },
-  {
-    view: "failed",
-    label: "Failed",
-    title: "Failed",
-    icon: "failed",
-    empty: "Nothing has failed.",
-  },
-  {
-    view: "cancelled",
-    label: "Cancelled",
-    title: "Cancelled",
-    icon: "cancelled",
-    empty: "Nothing was cancelled.",
   },
 ];
 
@@ -99,19 +61,19 @@ export const viewInfo = (view: DownloadsView): ViewInfo =>
 /** States that are moving data or about to. */
 const RUNNING: ReadonlySet<JobState> = new Set(["resolving", "downloading", "post-processing"]);
 
-/** Whether a job in `state` shows under `view`. */
+/**
+ * Whether a job in `state` shows under `view`. Finished is a job that is done;
+ * every other state, a failed one too, is unfinished: it can still be resumed
+ * or removed, and it has no file to keep.
+ */
 export const inView = (view: DownloadsView, state: JobState): boolean => {
   switch (view) {
     case "all":
       return true;
     case "unfinished":
-      return !isFinished(state);
-    case "downloading":
-      return RUNNING.has(state);
+      return state !== "done";
     case "finished":
       return state === "done";
-    default:
-      return state === view;
   }
 };
 
@@ -119,28 +81,31 @@ export const inView = (view: DownloadsView, state: JobState): boolean => {
 export const countByView = (
   jobs: ReadonlyArray<Pick<Job, "state">>,
 ): Readonly<Record<DownloadsView, number>> => {
-  const counts = Object.fromEntries(VIEWS.map(({ view }) => [view, 0])) as Record<
-    DownloadsView,
-    number
-  >;
-  for (const job of jobs) {
-    for (const { view } of VIEWS) if (inView(view, job.state)) counts[view] += 1;
-  }
-  return counts;
+  const finished = jobs.filter((job) => job.state === "done").length;
+  return { all: jobs.length, unfinished: jobs.length - finished, finished };
 };
 
-/** A change of state the user can ask for. */
-export type JobAction = "pause" | "resume" | "cancel";
+/** What the status bar counts: what runs, waits and rests. */
+export const countRunning = (
+  jobs: ReadonlyArray<Pick<Job, "state">>,
+): { readonly downloading: number; readonly queued: number; readonly paused: number } => ({
+  downloading: jobs.filter((job) => RUNNING.has(job.state)).length,
+  queued: jobs.filter((job) => job.state === "queued").length,
+  paused: jobs.filter((job) => job.state === "paused").length,
+});
 
-/** Whether the server lets `action` run on a job in `state`. */
+/** A change of state the user can ask for. */
+export type JobAction = "pause" | "resume" | "remove";
+
+/** Whether the server lets `action` run on a job in `state`. Any job can be removed. */
 export const allows = (action: JobAction, state: JobState): boolean => {
   switch (action) {
     case "pause":
       return !isFinished(state) && state !== "paused";
     case "resume":
       return state === "paused";
-    case "cancel":
-      return !isFinished(state);
+    case "remove":
+      return true;
   }
 };
 
@@ -160,9 +125,8 @@ export const sourceLabel = (
     return job.createdBy === DASHBOARD ? "from dashboard" : `from ${job.createdBy}`;
   }
   if (Option.isNone(keys)) return `from ${job.createdBy}`;
-  const key = keys.value.find((candidate) => candidate.id === job.createdByKeyId);
-  if (key === undefined) return `from ${job.createdBy} (deleted)`;
-  return key.revokedAt ? `from ${job.createdBy} (revoked)` : `from ${job.createdBy}`;
+  const deleted = !keys.value.some((key) => key.id === job.createdByKeyId);
+  return deleted ? `from ${job.createdBy} (deleted)` : `from ${job.createdBy}`;
 };
 
 /**
@@ -199,7 +163,7 @@ export const totalSpeed = (jobs: ReadonlyArray<Job>): number =>
 
 /**
  * Whether a job has progress worth a bar: it runs, it has bytes, or it is
- * done. A queued, cancelled or failed job with nothing yet has none, and a
+ * done. A queued or failed job with nothing yet has none, and a
  * paused one keeps its frozen bar only if some bytes arrived.
  */
 export const hasProgress = (job: Pick<Job, "state" | "doneBytes">): boolean =>

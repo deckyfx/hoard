@@ -1,6 +1,6 @@
 import { Clock, Effect, Layer, Option, Schedule, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { Downloads } from "./downloads/components/Downloads.ts";
@@ -13,6 +13,10 @@ import { Keys } from "./keys/components/Keys.ts";
 import { ListKeys } from "./keys/queries/ListKeys.ts";
 import { KeysApi } from "./keys/services/KeysApi.ts";
 import { AppRoute } from "./routes.ts";
+import { SaveSettings } from "./settings/commands.ts";
+import { Settings } from "./settings/components/Settings.ts";
+import { GetSettings } from "./settings/queries/GetSettings.ts";
+import { SettingsApi } from "./settings/services/SettingsApi.ts";
 import { GetSession } from "./session/queries/GetSession.ts";
 import { SessionApi, SessionState } from "./session/services/SessionApi.ts";
 import { pushSample } from "./shared/Sparkline.ts";
@@ -38,6 +42,12 @@ export const ShellMessage = UiSchema.TaggedEnum({
   ChoseTheme: { theme: Theme },
   /** A poll's worth of time passed: the speed card takes a sample. */
   Sampled: {},
+  /** A limit from the speed card's menu, in bytes per second; `null` turns it off. */
+  ChoseLimit: { bytes: Schema.NullOr(Schema.Finite) },
+  SucceededSaveLimit: {},
+  FailedSaveLimit: { status: Schema.Finite, reason: Schema.String },
+  /** Custom… in the speed card's menu. */
+  ClickedCustomLimit: {},
   ChangedWidth: { narrow: Schema.Boolean },
 });
 
@@ -121,6 +131,7 @@ export const ShellNoDeps = Html.component({
     health: { query: GetHealth, args: () => ({}) },
     jobs: { query: ListJobs, args: () => ({}) },
     keys: { query: ListKeys, args: () => ({}) },
+    settings: { query: GetSettings, args: () => ({}) },
   },
   // A drawer or menu left open doesn't come back with Back and forward.
   restore: (model) => ({ ...model, drawer: false, openMenu: null }),
@@ -166,6 +177,26 @@ export const ShellNoDeps = Html.component({
         onNone: () => $.model,
         onSome: (jobs) => $.evolve({ samples: (samples) => pushSample(samples, totalSpeed(jobs)) }),
       }),
+    // The menu and the drawer close before the save runs, so a failure shows in the page rather
+    // than behind the modal; the card shows the new limit once the settings refetch.
+    ChoseLimit: ($, { bytes }) =>
+      $.evolve({ error: null, openMenu: null, drawer: false }).run(
+        SaveSettings.make({ settings: { downloadSpeedLimit: bytes } }).pipe(
+          Command.match({
+            onSuccess: () => ShellMessage.SucceededSaveLimit(),
+            onFailure: ({ status, reason }) => ShellMessage.FailedSaveLimit({ status, reason }),
+          }),
+        ),
+      ),
+    SucceededSaveLimit: ($) => $.model,
+    FailedSaveLimit: ($, { status, reason }) =>
+      status === 401
+        ? $.emit(ShellEvents.LostSession())
+        : $.evolve({ error: `The speed limit was not changed. ${reason}` }),
+    ClickedCustomLimit: ($) =>
+      $.evolve({ openMenu: null, drawer: false }).run(
+        Router.push(AppRoute, AppRoute.Settings()).pipe(Command.asNoop),
+      ),
     // A drawer has no place on a wide screen, where the sidebar shows.
     ChangedWidth: ($, { narrow }) =>
       !narrow && $.model.drawer ? $.evolve({ drawer: false }) : $.model,
@@ -185,9 +216,11 @@ export const ShellNoDeps = Html.component({
     const keys = AsyncResult.value(h.queries.keys);
     const sections = navSections(route, {
       views: Option.getOrNull(Option.map(jobs, countByView)),
-      activeKeys: Option.getOrNull(
-        Option.map(keys, (all) => all.filter((key) => key.revokedAt === null).length),
-      ),
+      keys: Option.getOrNull(Option.map(keys, (all) => all.length)),
+    });
+    const limit = Option.match(AsyncResult.value(h.queries.settings), {
+      onNone: () => undefined,
+      onSome: (settings) => settings.downloadSpeedLimit,
     });
     const speed: SpeedFacts | null = Option.getOrNull(
       Option.map(jobs, (all) => ({
@@ -203,6 +236,7 @@ export const ShellNoDeps = Html.component({
         collapsed: model.collapsed,
         inDrawer,
         speed,
+        limit,
         health: h.queries.health,
         theme: model.theme,
         username,
@@ -214,6 +248,8 @@ export const ShellNoDeps = Html.component({
         onToggleMenu: (menu, open) => ShellMessage.ToggledMenu({ menu, open }),
         onChooseTheme: (theme) => ShellMessage.ChoseTheme({ theme }),
         onSignOut: ShellMessage.ClickedSignOut(),
+        onChooseLimit: (bytes) => ShellMessage.ChoseLimit({ bytes }),
+        onCustomLimit: ShellMessage.ClickedCustomLimit(),
       });
     const pageEvents = {
       LostSession: () => ShellMessage.LostSession(),
@@ -242,6 +278,7 @@ export const ShellNoDeps = Html.component({
               Downloads: (downloads) =>
                 Downloads(h, { key: "downloads", props: { route: downloads }, onEmit: pageEvents }),
               Keys: () => Keys(h, { key: "keys", onEmit: pageEvents }),
+              Settings: () => Settings(h, { key: "settings", onEmit: pageEvents }),
               // The app shows the wizard before it ever draws the shell for this route.
               Setup: () => null,
               NotFound: () => notFound(h),
@@ -268,6 +305,7 @@ export const Shell = ShellNoDeps.pipe(
       GetHealth.layer.pipe(Layer.provide(HealthApi.layer)),
       ListJobs.layer.pipe(Layer.provide(JobsApi.layer)),
       ListKeys.layer.pipe(Layer.provide(KeysApi.layer)),
+      Layer.mergeAll(GetSettings.layer, SaveSettings.layer).pipe(Layer.provide(SettingsApi.layer)),
       SavePrefs.layer,
     ),
   ),

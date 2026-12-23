@@ -1,0 +1,201 @@
+import { Layer, Option } from "effect";
+import { AsyncResult } from "effect/reactivity";
+import { Command, Component, Head } from "effect/ui";
+import { Html, HtmlCommand } from "effect/ui/html";
+
+import type { ServerSettings } from "../../../domain/Settings.ts";
+import { Notice } from "../../../ui/Notice.ts";
+import { plural } from "../../downloads/list.ts";
+import { GetHealth } from "../../health/queries/GetHealth.ts";
+import { HealthApi } from "../../health/services/HealthApi.ts";
+import { isSignedOut } from "../../shared/request.ts";
+import { panel, topBar, viewHeader } from "../../shell/Panel.ts";
+import { ApplySettings, SaveSettings } from "../commands.ts";
+import { GetSettings } from "../queries/GetSettings.ts";
+import { SettingsApi } from "../services/SettingsApi.ts";
+import { formatLimit, limitError, parseLimit, splitLimit } from "../speedLimit.ts";
+import { aboutCard } from "../views/About.ts";
+import { AmountRef, limitForm } from "../views/LimitForm.ts";
+import { SettingsEvents, SettingsMessage, SettingsModel, SettingsNotice } from "./model.ts";
+
+export { SettingsEvents, SettingsMessage } from "./model.ts";
+
+/** The form as the server's settings fill it: a limit's number and unit, or Off with 1 MiB/s ready. */
+const formOf = ({ downloadSpeedLimit }: ServerSettings) =>
+  downloadSpeedLimit === null
+    ? ({ mode: "off", amount: "1", unit: "MiB" } as const)
+    : ({ mode: "limit", ...splitLimit(downloadSpeedLimit) } as const);
+
+/** What a save says it did. */
+const savedText = ({ downloadSpeedLimit }: ServerSettings): string =>
+  downloadSpeedLimit === null
+    ? "Saved. Downloads are no longer limited as they start or resume."
+    : `Saved. Each download is limited to ${formatLimit(downloadSpeedLimit)} as it starts or resumes.`;
+
+/** What applying says it did. */
+const appliedText = (restarted: number): string =>
+  restarted === 0
+    ? "No download was running, so none was restarted."
+    : `Restarted ${plural(restarted, "running download")}. Each continues from its partial file.`;
+
+/** Focuses the number after a submit it failed. */
+const focusAmount = HtmlCommand.focus(AmountRef, () => SettingsMessage.FocusedAmount());
+
+/**
+ * What Back and forward bring back: what is typed, and nothing said for a
+ * moment. The form is filled again from the server only if it never was.
+ */
+export const restoreSettings = (model: SettingsModel): SettingsModel => ({
+  ...model,
+  notice: SettingsNotice.Idle(),
+});
+
+/** The Settings page, without its Layers, for tests. */
+export const SettingsNoDeps = Html.component({
+  name: "Settings",
+  model: SettingsModel,
+  message: SettingsMessage,
+  events: SettingsEvents,
+  queries: {
+    settings: {
+      query: GetSettings,
+      args: () => ({}),
+      onChange: (result) =>
+        AsyncResult.isSuccess(result)
+          ? SettingsMessage.LoadedSettings({ settings: result.value })
+          : Option.exists(AsyncResult.error(result), isSignedOut)
+            ? SettingsMessage.LostSession()
+            : undefined,
+    },
+    health: { query: GetHealth, args: () => ({}) },
+  },
+  restore: restoreSettings,
+}).make({
+  init: () => ({
+    mode: "off",
+    amount: "1",
+    unit: "MiB",
+    error: null,
+    loaded: false,
+    notice: SettingsNotice.Idle(),
+  }),
+  update: {
+    LoadedSettings: ($, { settings }) =>
+      $.model.loaded ? $.model : $.evolve({ ...formOf(settings), error: null, loaded: true }),
+    ChoseMode: ($, { mode }) =>
+      $.evolve({ mode, error: (error) => (mode === "off" ? null : error) }),
+    // Typing only clears an error, once the number is right; leaving the field says what is wrong.
+    ChangedAmount: ($, { value }) =>
+      $.evolve({
+        mode: "limit",
+        amount: value,
+        error: (error) =>
+          error !== null && limitError(value, $.model.unit) === null ? null : error,
+      }),
+    LeftAmount: ($) => {
+      if ($.model.mode === "off" || $.model.amount.trim() === "") return $.model;
+      return $.evolve({ error: limitError($.model.amount, $.model.unit) });
+    },
+    FocusedAmount: ($) => $.model,
+    ChoseUnit: ($, { unit }) =>
+      $.evolve({
+        unit,
+        error: (error) => (error === null ? null : limitError($.model.amount, unit)),
+      }),
+    ChosePreset: ($, { bytes }) => $.evolve({ mode: "limit", ...splitLimit(bytes), error: null }),
+    SubmittedSettings: ($) => {
+      const parsed =
+        $.model.mode === "off"
+          ? ({ ok: true, bytes: null } as const)
+          : parseLimit($.model.amount, $.model.unit);
+      if (!parsed.ok) return $.evolve({ error: parsed.error }).run(focusAmount);
+      const settings: ServerSettings = { downloadSpeedLimit: parsed.bytes };
+      return $.evolve({ error: null, notice: () => SettingsNotice.Idle() }).run(
+        SaveSettings.make({ settings }).pipe(
+          Command.match({
+            onSuccess: (saved) => SettingsMessage.SucceededSaveSettings({ settings: saved }),
+            onFailure: ({ status, reason }) =>
+              SettingsMessage.FailedSaveSettings({ status, reason }),
+          }),
+        ),
+      );
+    },
+    SucceededSaveSettings: ($, { settings }) =>
+      $.evolve({
+        ...formOf(settings),
+        loaded: true,
+        notice: () => SettingsNotice.Done({ text: savedText(settings) }),
+      }),
+    FailedSaveSettings: ($, { status, reason }) =>
+      status === 401
+        ? $.emit(SettingsEvents.LostSession())
+        : $.evolve({ notice: () => SettingsNotice.Refused({ reason }) }),
+    ClickedApply: ($) =>
+      $.evolve({ notice: () => SettingsNotice.Idle() }).run(
+        ApplySettings.make().pipe(
+          Command.match({
+            onSuccess: (applied) => SettingsMessage.SucceededApplySettings({ applied }),
+            onFailure: ({ status, reason }) =>
+              SettingsMessage.FailedApplySettings({ status, reason }),
+          }),
+        ),
+      ),
+    SucceededApplySettings: ($, { applied }) =>
+      $.evolve({ notice: () => SettingsNotice.Done({ text: appliedText(applied.restarted) }) }),
+    FailedApplySettings: ($, { status, reason }) =>
+      status === 401
+        ? $.emit(SettingsEvents.LostSession())
+        : $.evolve({ notice: () => SettingsNotice.Refused({ reason }) }),
+    LostSession: ($) => $.emit(SettingsEvents.LostSession()),
+    ClickedOpenNavigation: ($) => $.emit(SettingsEvents.OpenedNavigation()),
+  },
+  head: () => [Head.title("Settings")],
+  view: (h, model) => {
+    const saved = Option.match(AsyncResult.value(h.queries.settings), {
+      onNone: () => undefined,
+      onSome: (settings) => settings.downloadSpeedLimit,
+    });
+    const version = Option.getOrNull(
+      Option.map(AsyncResult.value(h.queries.health), (health) => health.version),
+    );
+    return panel(
+      h,
+      topBar(h, SettingsMessage.ClickedOpenNavigation()),
+      viewHeader(
+        h,
+        "Settings",
+        saved === undefined ? "Loading…" : `Speed limit: ${formatLimit(saved)}`,
+      ),
+      h.div
+        .class("list-scroller")
+        .attrs({ role: "region", "aria-label": "Settings", tabindex: "0" })
+        .children(
+          h.div.class("settings-grid").children(
+            AsyncResult.isFailure(h.queries.settings) && saved === undefined
+              ? Notice(h, "danger", { announce: true }).children(
+                  Option.match(AsyncResult.error(h.queries.settings), {
+                    onNone: () => "Can't read the settings.",
+                    onSome: ({ reason }) => reason,
+                  }),
+                )
+              : limitForm(h, model, {
+                  saved,
+                  saving: h.isRunning(SaveSettings),
+                  applying: h.isRunning(ApplySettings),
+                }),
+            aboutCard(h, version),
+          ),
+        ),
+    );
+  },
+});
+
+/** The Settings page with its Layers. The root provides the Eden client. */
+export const Settings = SettingsNoDeps.pipe(
+  Component.provide(
+    Layer.mergeAll(GetSettings.layer, SaveSettings.layer, ApplySettings.layer).pipe(
+      Layer.provide(SettingsApi.layer),
+      Layer.merge(GetHealth.layer.pipe(Layer.provide(HealthApi.layer))),
+    ),
+  ),
+);

@@ -1,4 +1,4 @@
-/** The rules of API keys on the keys page: the name form, the table's order, and what a revoke leaves running. */
+/** The rules of API keys on the keys page: the name form, the table's order, and what a delete leaves running. */
 import { Validation } from "effect/ui";
 
 import type { ApiKeyInfo } from "../../domain/ApiKey.ts";
@@ -25,23 +25,16 @@ export const KeyValidation = Validation.make(
 );
 
 /**
- * Jobs added by a key that have not finished, so revoking it warns that they
+ * Jobs added by a key that have not finished, so deleting it warns that they
  * keep running. Matched by id: a reused name is another key.
  */
 export const unfinishedBy = (key: ApiKeyInfo, jobs: ReadonlyArray<Job>): number =>
   jobs.filter((job) => job.createdByKeyId === key.id && !isFinished(job.state)).length;
 
-/** Active keys first, newest first; revoked keys after them. */
+/** Newest first; the same time keeps the later id first. */
 export const sortKeys = (keys: ReadonlyArray<ApiKeyInfo>): ReadonlyArray<ApiKeyInfo> =>
-  [...keys].sort(
-    (a, b) =>
-      Number(a.revokedAt !== null) - Number(b.revokedAt !== null) ||
-      b.createdAt.localeCompare(a.createdAt),
-  );
+  [...keys].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id - a.id);
 
-/** The active key named `name`, the one a revoke asks about, if it is listed. */
-export const activeKey = (
-  keys: ReadonlyArray<ApiKeyInfo>,
-  name: string | null,
-): ApiKeyInfo | null =>
-  name === null ? null : (keys.find((key) => key.name === name && key.revokedAt === null) ?? null);
+/** The key named `name`, the one a delete asks about, if it is listed. */
+export const findKey = (keys: ReadonlyArray<ApiKeyInfo>, name: string | null): ApiKeyInfo | null =>
+  name === null ? null : (keys.find((key) => key.name === name) ?? null);

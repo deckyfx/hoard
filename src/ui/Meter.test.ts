@@ -15,7 +15,6 @@ const STATES: ReadonlyArray<JobState> = [
   "done",
   "failed",
   "paused",
-  "cancelled",
 ];
 
 /** One bar, as its props say. */

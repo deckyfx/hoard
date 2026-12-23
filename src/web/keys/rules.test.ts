@@ -1,39 +1,38 @@
 import { describe, expect, test } from "bun:test";
 
 import type { ApiKeyInfo } from "../../domain/ApiKey.ts";
-import { activeKey, sortKeys } from "./rules.ts";
-import { keepsRunning } from "./views/RevokeDialog.ts";
+import { findKey, sortKeys } from "./rules.ts";
+import { keepsRunning } from "./views/DeleteDialog.ts";
 
-const key = (id: number, name: string, createdAt: string, revoked = false): ApiKeyInfo => ({
+const key = (id: number, name: string, createdAt: string): ApiKeyInfo => ({
   id,
   name,
   createdAt,
   lastUsedAt: null,
-  revokedAt: revoked ? "2026-02-01T00:00:00.000Z" : null,
 });
 
 describe("sortKeys", () => {
-  test("active keys first, newest first; revoked keys after them", () => {
+  test("newest first", () => {
     const keys = [
       key(1, "old", "2026-01-01T00:00:00.000Z"),
-      key(2, "gone", "2026-01-03T00:00:00.000Z", true),
+      key(2, "newest", "2026-01-03T00:00:00.000Z"),
       key(3, "new", "2026-01-02T00:00:00.000Z"),
     ];
-    expect(sortKeys(keys).map((one) => one.name)).toEqual(["new", "old", "gone"]);
+    expect(sortKeys(keys).map((one) => one.name)).toEqual(["newest", "new", "old"]);
   });
 });
 
-describe("activeKey", () => {
-  test("finds the active key of a name; a revoked one of the same name is not it", () => {
-    const keys = [key(1, "laptop", "", true), key(2, "laptop", "")];
-    expect(activeKey(keys, "laptop")?.id).toBe(2);
-    expect(activeKey([key(1, "laptop", "", true)], "laptop")).toBeNull();
-    expect(activeKey(keys, null)).toBeNull();
+describe("findKey", () => {
+  test("finds the key of a name, or nothing", () => {
+    const keys = [key(1, "laptop", ""), key(2, "phone", "")];
+    expect(findKey(keys, "phone")?.id).toBe(2);
+    expect(findKey(keys, "desktop")).toBeNull();
+    expect(findKey(keys, null)).toBeNull();
   });
 });
 
 describe("keepsRunning", () => {
-  test("says what a revoke leaves running, in the right number", () => {
+  test("says what a delete leaves running, in the right number", () => {
     expect(keepsRunning("laptop", 0)).toBeNull();
     expect(keepsRunning("laptop", 1)).toBe(
       "laptop has 1 unfinished download. It will keep running.",

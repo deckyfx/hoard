@@ -21,7 +21,7 @@ export interface RowContext {
   readonly source: string | null;
   readonly now: number;
   readonly selected: boolean;
-  /** A pause or resume of this job is in flight. */
+  /** A pause, resume or removal of this job is in flight. */
   readonly busy: boolean;
   readonly menuOpen: boolean;
   readonly highlighted: boolean;
@@ -51,7 +51,7 @@ const mainAction = (h: H, job: Job, name: string, busy: boolean) => {
   });
 };
 
-/** The "⋯" menu: pause or resume, copy the link, cancel. */
+/** The "⋯" menu: pause or resume, copy the link, remove. */
 const rowMenu = (h: H, job: Job, name: string, open: boolean) =>
   menu(h, {
     id: `row:${job.id}`,
@@ -83,17 +83,13 @@ const rowMenu = (h: H, job: Job, name: string, open: boolean) =>
         icon: "link" as const,
         onClick: DownloadsMessage.ClickedCopyLink({ url: job.url, name }),
       },
-      ...(allows("cancel", job.state)
-        ? [
-            {
-              label: "Cancel",
-              icon: "cancel" as const,
-              tone: "danger" as const,
-              separated: true,
-              onClick: DownloadsMessage.ClickedCancel({ id: job.id, name }),
-            },
-          ]
-        : []),
+      {
+        label: "Remove…",
+        icon: "remove" as const,
+        tone: "danger" as const,
+        separated: true,
+        onClick: DownloadsMessage.ClickedRemove({ id: job.id }),
+      },
     ],
   });
 
@@ -126,10 +122,7 @@ export const jobRow = (h: H, job: Job, context: RowContext) => {
     "data-state": job.state,
     // A card without a bar folds its state, size and date into one row.
     "data-progress":
-      hasProgress(job) &&
-      !(job.state === "failed" || job.state === "cancelled" || job.state === "done")
-        ? "bar"
-        : "none",
+      hasProgress(job) && !(job.state === "failed" || job.state === "done") ? "bar" : "none",
   });
   // On a phone a card held for half a second starts selection mode with it.
   // Moving, lifting or leaving cancels; the browser's own long-press menu is kept away.

@@ -43,8 +43,10 @@ export const STATE_TONE: Readonly<Record<JobState, string>> = {
   done: "bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200",
   failed: "bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-200",
   paused: "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200",
-  cancelled: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
 };
+
+/** Tint of a job that was removed from Hoard: no longer a state, so not in {@link STATE_TONE}. */
+export const REMOVED_TONE = "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300";
 
 /** The pill that names a job's state. */
 export const STATE_BADGE =

@@ -6,8 +6,8 @@ import { ApiKeyInfo } from "../../../domain/ApiKey.ts";
 import { KeysApi } from "../services/KeysApi.ts";
 
 /**
- * Every API key, revoked ones included, oldest first. The downloads list
- * reads it too, to say which key added a job and whether it is revoked.
+ * Every API key, oldest first. The downloads list reads it too, to say which
+ * key added a job, and that a key not listed was deleted.
  */
 export class ListKeys extends Query.Service<ListKeys>()("keys/ListKeys", {
   args: {},

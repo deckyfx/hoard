@@ -181,7 +181,8 @@ job's file stays unless `?deleteFile=true` is added. Hoard deletes only a regula
 file directly inside the download folder (looked up through the folder's real
 path, so a mounted or linked folder works); a link, a folder or a name that leads
 elsewhere is refused and the job is kept. A file that is already gone is reported
-as `missing` and the job is removed anyway.
+as `missing` and the job is removed anyway. There is no cancel any more; jobs
+cancelled with an earlier release are deleted when the database migrates.
 
 As in other download managers, a download whose name is already taken in the
 folder is saved as `name (1).ext` (then `(2)`, and so on), so two jobs never
@@ -190,8 +191,9 @@ checking the file's contents.
 
 ## Speed limit
 
-Set the download speed limit in the dashboard's Settings page (until it exists:
-`PUT /api/settings` with the admin's session, see the main README). It is per
+Set the download speed limit in the dashboard under Manage > Settings, or from the
+Limit control on the total-speed card (`PUT /api/settings` with the admin's
+session does the same, see the main README). It is per
 download, not a total, and stored in the database, not in `.env`. Downloads take a
 change when they start or resume; "apply" (`POST /api/settings/apply`) restarts
 the running ones, which continue from their partial files. Its `restarted` count

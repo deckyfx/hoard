@@ -15,6 +15,7 @@ import { type DownloadsView, VIEWS } from "../downloads/list.ts";
 import { AppRoute } from "../routes.ts";
 import { menu } from "../shared/Menu.ts";
 import { brandMark } from "../shared/parts.ts";
+import { formatLimit, LIMIT_PRESETS } from "../settings/speedLimit.ts";
 import { FOCUS } from "../../ui/tokens.ts";
 import type { Theme } from "./Preferences.ts";
 import { serverState, speedCard, type SpeedFacts } from "./SidebarStatus.ts";
@@ -45,7 +46,7 @@ export interface NavSection {
 /** What the navigation counts. */
 export interface NavCounts {
   readonly views: Readonly<Record<DownloadsView, number>> | null;
-  readonly activeKeys: number | null;
+  readonly keys: number | null;
 }
 
 /**
@@ -81,8 +82,16 @@ export const navSections = (route: AppRoute, counts: NavCounts): ReadonlyArray<N
           label: "API keys",
           icon: "key",
           href: AppRoute.Keys.href(),
-          count: counts.activeKeys,
+          count: counts.keys,
           current: route._tag === "Keys",
+        },
+        {
+          key: "settings",
+          label: "Settings",
+          icon: "settings",
+          href: AppRoute.Settings.href(),
+          count: null,
+          current: route._tag === "Settings",
         },
       ],
     },
@@ -105,6 +114,8 @@ export interface SidebarOptions<M> {
   /** Drawn in the drawer: never collapsed, with a Close button and distinct ids. */
   readonly inDrawer: boolean;
   readonly speed: SpeedFacts | null;
+  /** The speed limit of each download: `null` off, `undefined` while not known. */
+  readonly limit: number | null | undefined;
   readonly health: AsyncResult.AsyncResult<Health, ApiError>;
   readonly theme: Theme;
   readonly username: string;
@@ -116,7 +127,44 @@ export interface SidebarOptions<M> {
   readonly onToggleMenu: (menu: string, open: boolean) => M;
   readonly onChooseTheme: (theme: Theme) => M;
   readonly onSignOut: M;
+  /** A limit chosen from the speed card's menu: bytes per second, or `null` for off. */
+  readonly onChooseLimit: (bytes: number | null) => M;
+  /** Custom… in that menu: the Settings page. */
+  readonly onCustomLimit: M;
 }
+
+/**
+ * The speed card's Limit control: the limit now, opening a menu of Off, the
+ * presets and Custom…, which goes to the Settings page.
+ */
+const limitMenu = <M>(h: Html.H<M>, options: SidebarOptions<M>, id: string) => {
+  const limit = options.limit;
+  return h.div.class("mt-2.5 border-t border-slate-900/6 pt-2 dark:border-white/8").children(
+    menu(h, {
+      id,
+      open: options.openMenu === id,
+      onToggle: (open) => options.onToggleMenu(id, open),
+      placement: "above",
+      trigger: {
+        kind: "icon-text",
+        icon: "limit",
+        label: `Limit: ${limit === undefined ? "…" : formatLimit(limit)}`,
+        className:
+          "min-h-8 w-full justify-start border-0 bg-transparent px-1.5 py-1 text-xs text-slate-600 shadow-none hover:bg-slate-900/5 dark:bg-transparent dark:text-slate-300 dark:hover:bg-white/6 pointer-coarse:min-h-10",
+      },
+      heading: "Speed limit of each download",
+      items: [
+        { label: "Off", checked: limit === null, onClick: options.onChooseLimit(null) },
+        ...LIMIT_PRESETS.map((bytes) => ({
+          label: formatLimit(bytes),
+          checked: limit === bytes,
+          onClick: options.onChooseLimit(bytes),
+        })),
+        { label: "Custom…", separated: true, onClick: options.onCustomLimit },
+      ],
+    }),
+  );
+};
 
 /** A link that also sends `onFollow` when followed: in the drawer, the drawer closes. */
 const followed = <M, L extends { on: (event: "click", message: M) => L }>(
@@ -243,7 +291,13 @@ export const sidebar = <M>(h: Html.H<M>, options: SidebarOptions<M>) => {
           ),
         ),
       ),
-    speedCard(h, options.speed, rail, prefix),
+    speedCard(
+      h,
+      options.speed,
+      rail,
+      prefix,
+      rail ? null : limitMenu(h, options, `${prefix}-limit`),
+    ),
     h.div.class("mt-2 space-y-1 border-t border-slate-200 pt-2 dark:border-slate-800").children(
       serverState(h, options.health, rail),
       h.div.class(`flex items-center gap-1 ${rail ? "flex-col" : ""}`).children(

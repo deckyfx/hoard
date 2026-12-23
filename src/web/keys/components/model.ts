@@ -18,11 +18,11 @@ export const KeysMessage = UiSchema.TaggedEnum({
   SucceededCreateKey: { name: Schema.String, secret: Secret },
   FailedCreateKey: { status: Schema.Finite, reason: Schema.String },
   ClosedSecretDialog: {},
-  ClickedRevoke: { name: Schema.String },
-  ClosedRevokeDialog: {},
-  ConfirmedRevoke: {},
-  SucceededRevokeKey: { name: Schema.String },
-  FailedRevokeKey: { status: Schema.Finite, reason: Schema.String },
+  ClickedDelete: { name: Schema.String },
+  ClosedDeleteDialog: {},
+  ConfirmedDelete: {},
+  SucceededDeleteKey: { name: Schema.String },
+  FailedDeleteKey: { status: Schema.Finite, reason: Schema.String },
   LostSession: {},
   Ticked: { now: Schema.Finite },
   ClickedNewKey: {},
@@ -54,7 +54,8 @@ export const KeysModel = Schema.Struct({
   creating: Schema.Boolean,
   /** A new key, until its dialog is closed: the only time its secret is shown. */
   created: Schema.NullOr(Schema.Struct({ name: Schema.String, secret: Secret })),
-  revoking: Schema.NullOr(Schema.String),
+  /** The key whose deletion waits for a yes. */
+  deleting: Schema.NullOr(Schema.String),
   notice: KeysNotice,
   now: Schema.Finite,
 });

@@ -32,11 +32,15 @@ export const tags = role("textbox", { name: "Tags (optional)" });
 export const search = role("searchbox", { name: "Search downloads" });
 /** The add dialog. */
 export const addDialog = role("dialog", { name: "Add a download" });
-/** The bulk actions' toolbar. */
-export const toolbar = role("toolbar", { name: "Selected downloads" });
-/** A button of the bulk toolbar. */
-export const inToolbar = (name: string | RegExp) =>
-  Locator.inside(toolbar, role("button", { name }));
+/** The With selected menu button, which shows the count. */
+export const withSelected = role("button", { name: /^With selected/ });
+/** Opens With selected and picks `item` (Resume selected, Pause selected, Remove selected…). */
+export const chooseSelected = (
+  page: { readonly click: (locator: Locator.Locator) => Effect.Effect<void> },
+  item: string,
+) => Effect.andThen(page.click(withSelected), page.click(button(item)));
+/** The question before a removal of several, by its title. */
+export const removeDialog = (title: string) => role("dialog", { name: title });
 /** The rows of jobs, not the head. */
 export const jobRows = Locator.and(Locator.tag("tr"), Locator.attr("data-id"));
 /** A row's menu button. */

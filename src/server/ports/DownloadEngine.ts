@@ -32,7 +32,7 @@ export class EngineError extends Schema.TaggedError<EngineError>()("EngineError"
 }) {}
 
 /**
- * A way of downloading. Pause, resume and cancel belong to the job service:
+ * A way of downloading. Pause, resume and remove belong to the job service:
  * it interrupts the stream, runs it again, or interrupts and discards.
  */
 export class DownloadEngine extends Context.Service<

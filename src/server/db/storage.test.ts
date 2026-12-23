@@ -244,7 +244,7 @@ describe("ApiKeys", () => {
   test("creates a key that authenticates after reopen, storing no secret", async () => {
     const { secret, key } = await run(ApiKeys.use((keys) => keys.create("chrome")));
     expect(secret).toMatch(/^hk_[A-Za-z0-9_-]{43}$/);
-    expect(key).toMatchObject({ name: "chrome", revokedAt: null, lastUsedAt: null });
+    expect(key).toMatchObject({ name: "chrome", lastUsedAt: null });
     const used = await run(ApiKeys.use((keys) => keys.authenticate(secret)));
     expect(used).toEqual({ ...key, lastUsedAt: expect.any(String) });
     expect(await onDisk(secret.slice(3))).toBe(false);
@@ -653,7 +653,7 @@ describe("migrations", () => {
     old.close();
 
     const key = await run(ApiKeys.use((keys) => keys.authenticate(secret)));
-    expect(key).toMatchObject({ name: "laptop", revokedAt: null });
+    expect(key).toMatchObject({ name: "laptop" });
     const job = Option.getOrThrow(await run(JobRepository.use((jobs) => jobs.find("old"))));
     expect(job).toMatchObject({ state: "paused", createdBy: null, createdByKeyId: null });
     expect(await run(Admins.use((admins) => admins.configured))).toBe(false);
@@ -664,7 +664,7 @@ describe("migrations", () => {
     expect(columns.map((column) => column.name)).not.toContain("scopes");
   });
 
-  test("bring a database from the release with revoked keys up to date, keeping its jobs", async () => {
+  test("bring a database from the release with revoked keys up to date, keeping its jobs but the cancelled ones", async () => {
     // Every migration up to 0001, as release 0.1.0 before key deletion left it.
     const old = await olderDatabase(2);
     const insertKey = old.query(
@@ -683,14 +683,15 @@ describe("migrations", () => {
        created_at, cookies, created_by, created_by_key_id)
        VALUES (?, ?, ?, ?, '["t"]', 10, ?, 0, ?, ?, ?, ?, ?)`,
     );
-    const rows = [
+    const kept = [
       ["done", "a.bin", "done", 10, null, null, "phone", 3],
       ["paused", "b.bin", "paused", 4, null, new Uint8Array([1, 2, 3]), "laptop", 1],
       ["failed", null, "failed", 0, "The server answered 404", null, "laptop", 2],
-      ["cancelled", null, "cancelled", 0, null, null, "dashboard", null],
       ["queued", null, "queued", 0, null, new Uint8Array([4]), null, null],
     ] as const;
-    for (const [id, fileName, state, done, error, cookies, by, keyId] of rows) {
+    // There is no cancelled state any more: such a job goes.
+    const cancelled = ["cancelled", null, "cancelled", 0, null, null, "dashboard", null] as const;
+    for (const [id, fileName, state, done, error, cookies, by, keyId] of [...kept, cancelled]) {
       insertJob.run(
         id,
         `https://example.com/${id}`,
@@ -707,9 +708,9 @@ describe("migrations", () => {
     old.close();
 
     const keys = await run(ApiKeys.use((store) => store.list));
-    expect(keys.map(({ id, name, revokedAt }) => ({ id, name, revokedAt }))).toEqual([
-      { id: 2, name: "laptop", revokedAt: null },
-      { id: 4, name: "desktop", revokedAt: null },
+    expect(keys.map(({ id, name }) => ({ id, name }))).toEqual([
+      { id: 2, name: "laptop" },
+      { id: 4, name: "desktop" },
     ]);
     expect((await run(ApiKeys.use((store) => store.authenticate("hk_new_laptop")))).id).toBe(2);
     for (const gone of ["hk_old_laptop", "hk_old_phone", "hk_old_tablet"]) {
@@ -730,7 +731,7 @@ describe("migrations", () => {
         hasCookies,
       })),
     ).toEqual(
-      rows.map(([id, fileName, state, , , cookies, createdBy, createdByKeyId]) => ({
+      kept.map(([id, fileName, state, , , cookies, createdBy, createdByKeyId]) => ({
         id,
         state,
         fileName,

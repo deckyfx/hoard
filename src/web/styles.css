@@ -515,7 +515,6 @@
     & .c-tile {
       inline-size: 3.5rem;
     }
-    & .c-status,
     & .c-made,
     & .c-used {
       inline-size: 9rem;
@@ -679,7 +678,7 @@
   }
 
   .menu-item {
-    &:hover,
+    &:hover:not(:disabled),
     &:focus-visible {
       background: light-dark(#f1f5f9, #1e293b);
     }
@@ -751,6 +750,25 @@
     }
     to {
       background-position: -50% 0;
+    }
+  }
+
+  /* ---------------------------------------------------------------------
+   * The Settings page: its cards side by side once the panel is wide enough.
+   * ------------------------------------------------------------------- */
+
+  .settings-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+    padding: 1rem 1.5rem 1.5rem;
+
+    @container list (width >= 52rem) {
+      grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr);
+    }
+
+    @container list (width < 40rem) {
+      padding-inline: 1rem;
     }
   }
 }
@@ -917,7 +935,6 @@
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas:
       "tile name actions"
-      "tile status actions"
       "tile made actions"
       "tile used actions";
 
@@ -927,9 +944,6 @@
     }
     & .c-name {
       grid-area: name;
-    }
-    & .c-status {
-      grid-area: status;
     }
     & .c-made {
       grid-area: made;
@@ -1059,6 +1073,11 @@
     gap: 0.5rem;
     min-block-size: 2rem;
     font-size: 0.6875rem;
+  }
+
+  /* No room for both: a set speed limit says more than when the list was fetched. */
+  .status-bar:has([data-limit]) .status-updated {
+    display: none;
   }
 
   .view-header {

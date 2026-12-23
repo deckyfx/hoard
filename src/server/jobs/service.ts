@@ -383,7 +383,7 @@ export const jobCoreLayer = (
         );
 
       // Only the transfer can be interrupted. Publishing and recording the outcome
-      // cannot, so a pause or cancel never hides a file that is already in place.
+      // cannot, so a pause or remove never hides a file that is already in place.
       const run = (record: JobRecord) =>
         Effect.uninterruptibleMask((restore) =>
           restore(transfer(record)).pipe(
@@ -613,23 +613,6 @@ export const jobCoreLayer = (
             ),
           ),
 
-        cancel: (id) =>
-          change(
-            Effect.gen(function* () {
-              const cancellable = (state: JobState) => !isFinished(state);
-              yield* findIn(id, cancellable);
-              yield* stop(id);
-              yield* flush(id);
-              const record = yield* findIn(id, cancellable);
-              // Recorded as stopped before anything is deleted: if deleting fails,
-              // or Hoard stops here, the job stays put and can be cancelled again.
-              yield* save(id, { state: "paused", speedBps: 0 });
-              // Files before the final state: a crash must not leave them orphaned.
-              yield* discard(record);
-              return toJob(yield* save(id, ending("cancelled")));
-            }),
-          ),
-
         remove: (id, { deleteFile }) =>
           change(
             Effect.gen(function* () {
@@ -644,8 +627,8 @@ export const jobCoreLayer = (
                 // First: a refused file leaves the job as it was.
                 yield* checkFinishedFile(record);
               } else if (!isFinished(record.state) && record.state !== "paused") {
-                // Recorded as stopped before anything is deleted, as a cancel is: if
-                // deleting fails, or Hoard stops here, the job stays and can be removed again.
+                // Recorded as stopped before anything is deleted: if deleting fails, or
+                // Hoard stops here, the job stays and can be removed again.
                 yield* save(id, { state: "paused", speedBps: 0 });
               }
               // Partial files and the note under .hoard; never a published file. The

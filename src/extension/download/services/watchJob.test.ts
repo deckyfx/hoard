@@ -34,6 +34,7 @@ const api = (
     list: unused,
     create: () => unused,
     control: () => unused,
+    remove: () => unused,
     events: () => events,
     get: () =>
       Effect.suspend(() => {
@@ -79,11 +80,51 @@ describe("watchJob", () => {
   });
 
   test("polls when the live stream ends before the job does", async () => {
-    const seen = await collect(api(Stream.make(job("queued")), [job("cancelled")]));
+    const seen = await collect(api(Stream.make(job("queued")), [job("failed")]));
 
     expect(seen.map(({ job, polling }) => [job.state, polling])).toEqual([
       ["queued", null],
-      ["cancelled", "The live connection closed"],
+      ["failed", "The live connection closed"],
+    ]);
+  });
+
+  test("a job that is gone after it was seen was removed: the last value says so", async () => {
+    const gone = new ApiError({ status: 404, reason: "No such job" });
+    // The server ends the live stream when the job is removed; polling then finds it gone.
+    const seen = await collect(api(Stream.make(job("downloading", 40)), [gone]));
+
+    expect(
+      seen.map(({ job, polling, removed }) => [job.state, job.doneBytes, polling, removed]),
+    ).toEqual([
+      ["downloading", 40, null, false],
+      ["downloading", 40, null, true],
+    ]);
+  });
+
+  test("a removal found by polling ends on the job as last polled, not as last seen live", async () => {
+    const gone = new ApiError({ status: 404, reason: "No such job" });
+    const seen = await collect(
+      api(Stream.make(job("queued")), [job("downloading", 30), job("downloading", 70), gone]),
+      2,
+    );
+
+    expect(
+      seen.map(({ job, polling, removed }) => [job.state, job.doneBytes, polling, removed]),
+    ).toEqual([
+      ["queued", 0, null, false],
+      ["downloading", 30, "The live connection closed", false],
+      ["downloading", 70, "The live connection closed", false],
+      ["downloading", 70, null, true],
+    ]);
+  });
+
+  test("a job seen only by polling still counts as seen when it is removed", async () => {
+    const gone = new ApiError({ status: 404, reason: "No such job" });
+    const seen = await collect(api(Stream.fail(lost), [job("paused", 20), gone]), 1);
+
+    expect(seen.map(({ job, removed }) => [job.state, job.doneBytes, removed])).toEqual([
+      ["paused", 20, false],
+      ["paused", 20, true],
     ]);
   });
 

@@ -1,5 +1,6 @@
 /** The sidebar's live parts: the total speed card and whether the server answers. */
 import type { AsyncResult } from "effect/reactivity";
+import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
 import type { ApiError } from "../../domain/ApiError.ts";
@@ -15,12 +16,16 @@ export interface SpeedFacts {
   readonly queued: number;
 }
 
-/** The total speed: a large number, a sparkline of the last minute and what runs. */
+/**
+ * The total speed: a large number, a sparkline of the last minute, what runs,
+ * and `limit` under them (the speed limit's control). The rail shows the number only.
+ */
 export const speedCard = <M>(
   h: Html.H<M>,
   speed: SpeedFacts | null,
   rail: boolean,
   prefix: string,
+  limit: View.Input<M, never> = null,
 ) => {
   const [value, unit] = speedParts(speed?.bps ?? 0);
   const titleId = h.id(prefix, "speed-title");
@@ -72,15 +77,20 @@ export const speedCard = <M>(
         .children(
           speed === null ? "…" : `${speed.downloading} downloading · ${speed.queued} queued`,
         ),
+      limit,
     );
 };
 
-/** Whether the server answers: a dot and words, never colour alone. */
+/**
+ * Whether the server answers: a dot and words, never colour alone, and the
+ * version it runs (`Hoard v0.1.0`) once it answered.
+ */
 export const serverState = <M>(
   h: Html.H<M>,
   result: AsyncResult.AsyncResult<Health, ApiError>,
   rail: boolean,
 ) => {
+  const version = result._tag === "Success" ? `Hoard v${result.value.version}` : null;
   const [tone, text] =
     result._tag === "Initial"
       ? (["bg-slate-400", "Checking server"] as const)
@@ -93,7 +103,10 @@ export const serverState = <M>(
         rail ? "justify-center" : ""
       }`,
     )
-    .attrs({ role: "status", title: rail ? text : undefined })
+    .attrs({
+      role: "status",
+      title: rail ? (version === null ? text : `${text} · ${version}`) : undefined,
+    })
     .children(
       h.span
         .class(
@@ -101,5 +114,11 @@ export const serverState = <M>(
         )
         .attr("aria-hidden", "true"),
       h.span.class(rail ? "sr-only" : "truncate").children(text),
+      version === null
+        ? null
+        : h.span
+            .class(rail ? "sr-only" : "ml-auto shrink-0 tabular-nums text-slate-500")
+            .attr("data-version", "")
+            .children(rail ? ` · ${version}` : version),
     );
 };

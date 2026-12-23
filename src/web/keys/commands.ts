@@ -1,4 +1,4 @@
-/** The keys page's Commands: making and revoking keys. */
+/** The keys page's Commands: making and deleting keys. */
 import { Effect, Redacted, Schema } from "effect";
 import { Command } from "effect/ui";
 
@@ -28,8 +28,8 @@ export class CreateKey extends Command.Service<CreateKey>()("keys/CreateKey", {
   );
 }
 
-/** Revokes a key. Its jobs keep running. */
-export class RevokeKey extends Command.Service<RevokeKey>()("keys/RevokeKey", {
+/** Deletes a key: whatever uses it stops working at once. Its jobs keep running. */
+export class DeleteKey extends Command.Service<DeleteKey>()("keys/DeleteKey", {
   args: { name: Schema.String },
   success: KeysMessage,
   invalidates: () => [ListKeys],
@@ -39,10 +39,10 @@ export class RevokeKey extends Command.Service<RevokeKey>()("keys/RevokeKey", {
     Effect.gen(function* () {
       const api = yield* KeysApi;
       return ({ name }) =>
-        api.revoke(name).pipe(
+        api.remove(name).pipe(
           Effect.match({
-            onSuccess: (key) => KeysMessage.SucceededRevokeKey({ name: key.name }),
-            onFailure: ({ status, reason }) => KeysMessage.FailedRevokeKey({ status, reason }),
+            onSuccess: (key) => KeysMessage.SucceededDeleteKey({ name: key.name }),
+            onFailure: ({ status, reason }) => KeysMessage.FailedDeleteKey({ status, reason }),
           }),
         );
     }),

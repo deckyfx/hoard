@@ -7,6 +7,8 @@ import { EVERY_STATE, job } from "../testing.ts";
 import {
   allows,
   countByView,
+  countRunning,
+  inView,
   matchesSearch,
   parseTags,
   sourceLabel,
@@ -23,37 +25,36 @@ const STATES: ReadonlyArray<JobState> = [
   "done",
   "failed",
   "paused",
-  "cancelled",
 ];
 
 describe("views", () => {
-  test("count by the server's states", () => {
-    expect(countByView(STATES.map((state, index) => job({ id: String(index), state })))).toEqual({
-      all: 8,
-      unfinished: 5,
-      downloading: 3,
-      queued: 1,
-      paused: 1,
-      finished: 1,
-      failed: 1,
-      cancelled: 1,
-    });
+  test("finished is done; every other state, failed too, is unfinished", () => {
+    expect(STATES.filter((state) => inView("finished", state))).toEqual(["done"]);
+    expect(STATES.filter((state) => inView("unfinished", state))).toEqual([
+      "queued",
+      "resolving",
+      "downloading",
+      "post-processing",
+      "failed",
+      "paused",
+    ]);
+    expect(STATES.every((state) => inView("all", state))).toBe(true);
+  });
+
+  test("count by view, and what runs for the status bar", () => {
+    const jobs = STATES.map((state, index) => job({ id: String(index), state }));
+    expect(countByView(jobs)).toEqual({ all: 7, unfinished: 6, finished: 1 });
+    expect(countRunning(jobs)).toEqual({ downloading: 3, queued: 1, paused: 1 });
   });
 });
 
 describe("allows", () => {
   test("follows the server's rules for each action", () => {
-    const allowed = (action: "pause" | "resume" | "cancel") =>
+    const allowed = (action: "pause" | "resume" | "remove") =>
       STATES.filter((state) => allows(action, state));
     expect(allowed("pause")).toEqual(["queued", "resolving", "downloading", "post-processing"]);
     expect(allowed("resume")).toEqual(["paused"]);
-    expect(allowed("cancel")).toEqual([
-      "queued",
-      "resolving",
-      "downloading",
-      "post-processing",
-      "paused",
-    ]);
+    expect(allowed("remove")).toEqual([...STATES]);
   });
 });
 
@@ -95,7 +96,6 @@ describe("sorting", () => {
       "paused",
       "queued",
       "failed",
-      "cancelled",
     ]);
   });
 
@@ -130,7 +130,6 @@ describe("sorting", () => {
       "paused",
       "failed",
       "done",
-      "cancelled",
     ]);
   });
 
@@ -152,7 +151,7 @@ describe("sorting", () => {
 
 describe("summaries", () => {
   test("count items, known sizes and what runs", () => {
-    expect(summarize(EVERY_STATE)).toBe("6 items · 4.0 GiB total · 1 downloading");
+    expect(summarize(EVERY_STATE)).toBe("5 items · 4.0 GiB total · 1 downloading");
     expect(summarize([job({ id: "a" })])).toBe("1 item");
     expect(summarize([])).toBe("0 items");
   });
@@ -171,13 +170,10 @@ describe("parseTags", () => {
 });
 
 describe("sourceLabel", () => {
-  const laptop = { id: 1, name: "laptop", createdAt: "", lastUsedAt: null, revokedAt: null };
+  const laptop = { id: 1, name: "laptop", createdAt: "", lastUsedAt: null };
   const fromLaptop = job({ id: "a", createdBy: "laptop", createdByKeyId: 1 });
   test("names the key, the dashboard, or nothing for old jobs", () => {
     expect(sourceLabel(fromLaptop, Option.some([laptop]))).toBe("from laptop");
-    expect(
-      sourceLabel(fromLaptop, Option.some([{ ...laptop, revokedAt: "2026-12-21T00:00:00.000Z" }])),
-    ).toBe("from laptop (revoked)");
     expect(sourceLabel(job({ id: "a" }), Option.some([]))).toBe("from dashboard");
     expect(sourceLabel(job({ id: "a", createdBy: null }), Option.some([]))).toBeNull();
   });

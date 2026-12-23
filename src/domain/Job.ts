@@ -2,8 +2,9 @@ import { Schema } from "effect";
 
 /**
  * Where a job is in its life.
- * `queued → downloading → done | failed | paused | cancelled`.
- * `resolving` and `post-processing` are reserved for yt-dlp.
+ * `queued → downloading → done | failed | paused`. There is no cancelled state:
+ * removing a job takes it off the list. `resolving` and `post-processing` are
+ * reserved for yt-dlp.
  */
 export const JobState = Schema.Literals([
   "queued",
@@ -13,15 +14,13 @@ export const JobState = Schema.Literals([
   "done",
   "failed",
   "paused",
-  "cancelled",
 ]);
 
 /** Decoded form of {@link JobState}. */
 export type JobState = typeof JobState.Type;
 
 /** Whether a job can never run again. Its cookies must be deleted by then. */
-export const isFinished = (state: JobState): boolean =>
-  state === "done" || state === "failed" || state === "cancelled";
+export const isFinished = (state: JobState): boolean => state === "done" || state === "failed";
 
 /** Limits that keep one API key from exhausting the server. */
 export const LIMITS = {
@@ -68,8 +67,9 @@ export const Job = Schema.Struct({
    */
   createdBy: Schema.NullOr(Schema.String),
   /**
-   * The id of the key that added it, so a revoked key's reused name is told
-   * apart: compare with `id` in `GET /api/keys`. `null` when no key did.
+   * The id of the key that added it, so a deleted key's name, taken again by a
+   * new key, is told apart: compare with `id` in `GET /api/keys`; a missing id
+   * is a deleted key. `null` when no key did.
    */
   createdByKeyId: Schema.NullOr(Schema.Finite),
 });

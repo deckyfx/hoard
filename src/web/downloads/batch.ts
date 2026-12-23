@@ -1,33 +1,79 @@
 /**
- * Bulk actions, apart from drawing them: which ticked jobs an action takes, a
- * batch's start, each reply filling its slot, the deadline, and the report.
- * Pure, so the page's handlers stay one or two lines and the tests need no page.
+ * Bulk actions, apart from drawing them: which jobs an action takes, the
+ * question before a removal, a batch's start, each reply filling its slot, the
+ * deadline, and the report. Pure, so the page's handlers stay one or two lines
+ * and the tests need no page.
  */
-import type { Job } from "../../domain/Job.ts";
+import type { Job, RemovedFile } from "../../domain/Job.ts";
 import { jobName } from "../shared/parts.ts";
-import type { Batch, BatchReport, Model, Outcome, Target } from "./components/model.ts";
+import type { Batch, BatchReport, Model, Outcome, Removal, Target } from "./components/model.ts";
 import { allows, type JobAction, plural } from "./list.ts";
 
-/** The ticked jobs `action` applies to. */
-export const eligible = (action: JobAction, ticked: ReadonlyArray<Job>): ReadonlyArray<Job> =>
-  ticked.filter((job) => allows(action, job.state));
+/** The jobs `action` applies to, of those given. */
+export const eligible = (action: JobAction, jobs: ReadonlyArray<Job>): ReadonlyArray<Job> =>
+  jobs.filter((job) => allows(action, job.state));
 
-/** How each action reads in a report. */
+/** How each action reads in a report, and what it counts. */
 const VERBS: Readonly<
-  Record<JobAction, { readonly done: string; readonly not: string; readonly past: string }>
+  Record<
+    JobAction,
+    {
+      readonly done: string;
+      readonly not: string;
+      readonly past: string;
+      readonly noun: string;
+    }
+  >
 > = {
-  cancel: { done: "Cancelled", not: "Not cancelled", past: "cancelled" },
-  pause: { done: "Paused", not: "Not paused", past: "paused" },
-  resume: { done: "Resumed", not: "Not resumed", past: "resumed" },
+  remove: { done: "Removed", not: "Not removed", past: "removed", noun: "job" },
+  pause: { done: "Paused", not: "Not paused", past: "paused", noun: "download" },
+  resume: { done: "Resumed", not: "Not resumed", past: "resumed", noun: "download" },
 };
 
 /** Names listed in a report before "and N more". */
 export const REPORT_NAMES = 5;
 
+/** How each file outcome is counted in a report, in the order it is told. */
+const FILE_WORDS: ReadonlyArray<readonly [RemovedFile, string]> = [
+  ["deleted", "files deleted"],
+  ["missing", "already missing"],
+  ["kept", "kept"],
+  ["partial-deleted", "partial files deleted"],
+];
+
+/**
+ * What the removals did to the files, from the server's answers:
+ * `Files deleted: 7, already missing: 2, kept: 3.`; empty when none answered.
+ */
+export const fileSummary = (results: ReadonlyArray<typeof Outcome.Type>): string => {
+  const parts = FILE_WORDS.flatMap(([file, words]) => {
+    const count = results.filter((result) => result.file === file).length;
+    return count === 0 ? [] : [`${words}: ${count}`];
+  });
+  if (parts.length === 0) return "";
+  const text = parts.join(", ");
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
+};
+
+/** What one row's removal did, from the server's answer. */
+export const removalText = (name: string, file: RemovedFile): string => {
+  switch (file) {
+    case "deleted":
+      return `Removed ${name} and deleted its file from the server.`;
+    case "missing":
+      return `Removed ${name}. Its file was already gone from the server.`;
+    case "kept":
+      return `Removed ${name} from the list. Its file stays on the server.`;
+    case "partial-deleted":
+      return `Removed ${name} and its partly downloaded file.`;
+  }
+};
+
 /**
  * What a finished bulk action says, each target against its result: how many
- * worked, then the ones that didn't, a refusal with the server's reason told
- * apart from no answer, where the job may or may not have changed.
+ * worked (and for a removal, what happened to the files), then the ones that
+ * didn't, a refusal with the server's reason told apart from no answer, where
+ * the job may or may not have changed.
  */
 export const batchReport = (
   action: JobAction,
@@ -36,9 +82,19 @@ export const batchReport = (
 ): typeof BatchReport.Type => {
   const verb = VERBS[action];
   const outcome = new Map(results.map((result) => [result.id, result]));
-  const done = targets.filter((target) => outcome.get(target.id)?.outcome === "done").length;
+  const succeeded = targets.flatMap((target) => {
+    const result = outcome.get(target.id);
+    return result?.outcome === "done" ? [result] : [];
+  });
+  const done = succeeded.length;
+  const files = action === "remove" ? fileSummary(succeeded) : "";
+  const withFiles = (text: string) => (files === "" ? text : `${text} ${files}`);
   if (done === targets.length) {
-    return { tone: "success", text: `${verb.done} ${plural(done, "download")}.`, failures: [] };
+    return {
+      tone: "success",
+      text: withFiles(`${verb.done} ${plural(done, verb.noun)}.`),
+      failures: [],
+    };
   }
   const failures = targets.flatMap((target) => {
     const result = outcome.get(target.id);
@@ -59,7 +115,7 @@ export const batchReport = (
   const more = failures.length - shown.length;
   return {
     tone: done === 0 ? "failure" : "partial",
-    text: `${verb.done} ${done} of ${targets.length}. ${verb.not}: ${shown.join(", ")}${
+    text: `${withFiles(`${verb.done} ${done} of ${targets.length}.`)} ${verb.not}: ${shown.join(", ")}${
       more > 0 ? `, and ${more} more` : ""
     }.`,
     failures,
@@ -76,7 +132,12 @@ export const expireBatch = (batch: typeof Batch.Type): typeof Batch.Type => ({
     ...batch.results,
     ...batch.targets
       .filter((target) => !batch.results.some((result) => result.id === target.id))
-      .map((target) => ({ id: target.id, outcome: "unconfirmed" as const, reason: "" })),
+      .map((target) => ({
+        id: target.id,
+        outcome: "unconfirmed" as const,
+        reason: "",
+        file: null,
+      })),
   ],
 });
 
@@ -111,6 +172,17 @@ export const withResult = (model: Model, batchId: number, result: typeof Outcome
 export const expireNow = (model: Model): Model =>
   model.batch === null ? model : reported(model, expireBatch(model.batch));
 
+/** The model with one row's removal answered: a report of its own, beside any batch in flight. */
+export const withRemoved = (model: Model, name: string, file: RemovedFile): Model => {
+  const text = removalText(name, file);
+  return {
+    ...model,
+    report: { tone: "success", text, failures: [] },
+    reportOpen: false,
+    announcement: text,
+  };
+};
+
 /**
  * The model with a new bulk action in flight on `targets`. The live region is
  * emptied, so the next report is announced even with the same words.
@@ -119,6 +191,7 @@ export const startBatch = (
   model: Model,
   action: JobAction,
   targets: ReadonlyArray<typeof Target.Type>,
+  deleteFiles = false,
 ): Model & { readonly batch: typeof Batch.Type } => {
   const id = model.batchCount + 1;
   return {
@@ -127,52 +200,70 @@ export const startBatch = (
     report: null,
     announcement: "",
     trackingEnded: false,
+    menuFor: null,
     batchCount: id,
-    batch: { id, action, targets, results: [] },
-  };
-};
-
-/** What a click on a bulk button comes to. */
-export type BulkPlan =
-  /** Nothing it applies to, or a bulk action still waits: one at a time. */
-  | { readonly _tag: "Ignore" }
-  /** A cancel asks first, naming its targets. */
-  | { readonly _tag: "Confirm"; readonly confirming: NonNullable<Model["confirming"]> }
-  /** Pause or resume runs at once. */
-  | { readonly _tag: "Run"; readonly model: ReturnType<typeof startBatch> };
-
-/** What a click on `action` in the bulk toolbar does, given the ticked jobs it can see. */
-export const planBulk = (model: Model, ticked: ReadonlyArray<Job>, action: JobAction): BulkPlan => {
-  const targets = eligible(action, ticked);
-  if (targets.length === 0 || model.batch !== null) return { _tag: "Ignore" };
-  if (action === "cancel") {
-    return {
-      _tag: "Confirm",
-      confirming: { ids: targets.map((job) => job.id), names: targets.map(jobName), bulk: true },
-    };
-  }
-  return {
-    _tag: "Run",
-    model: startBatch(
-      model,
-      action,
-      targets.map((job) => ({ id: job.id, name: jobName(job) })),
-    ),
+    batch: { id, action, deleteFiles, targets, results: [] },
   };
 };
 
 /**
- * The confirmed cancel's batch: its targets stay with the action until each
- * has answered. `null` while another bulk action still waits.
+ * Pause or resume on `jobs` (the view's, or the ticked ones'): a new batch on
+ * those whose state allows it, or `null` when none does or a bulk action still
+ * waits, one at a time.
+ */
+export const planRun = (
+  model: Model,
+  jobs: ReadonlyArray<Job>,
+  action: "pause" | "resume",
+): ReturnType<typeof startBatch> | null => {
+  const targets = eligible(action, jobs);
+  if (targets.length === 0 || model.batch !== null) return null;
+  return startBatch(
+    model,
+    action,
+    targets.map((job) => ({ id: job.id, name: jobName(job) })),
+  );
+};
+
+/**
+ * The model asking before removing `jobs`: how many, how many are finished,
+ * and the checkbox unticked; menus closed and the last row error gone. Nothing
+ * is asked for nothing to remove, or for a bulk removal while another bulk
+ * action still waits; a row's own removal may go meanwhile.
+ */
+export const askRemoval = (
+  model: Model,
+  jobs: ReadonlyArray<Job>,
+  scope: Removal["scope"],
+): Model =>
+  jobs.length === 0 || (scope !== "row" && model.batch !== null)
+    ? { ...model, menuFor: null }
+    : {
+        ...model,
+        actionError: null,
+        menuFor: null,
+        confirming: {
+          ids: jobs.map((job) => job.id),
+          names: jobs.map(jobName),
+          finished: jobs.filter((job) => job.state === "done").length,
+          scope,
+          deleteFiles: false,
+        },
+      };
+
+/**
+ * The confirmed bulk removal's batch: its targets stay with the action until
+ * each has answered. `null` while another bulk action still waits.
  */
 export const confirmedBatch = (
   model: Model,
-  confirming: NonNullable<Model["confirming"]>,
+  removal: Removal,
 ): ReturnType<typeof startBatch> | null =>
   model.batch !== null
     ? null
     : startBatch(
         { ...model, confirming: null },
-        "cancel",
-        confirming.ids.map((id, index) => ({ id, name: confirming.names[index] ?? id })),
+        "remove",
+        removal.ids.map((id, index) => ({ id, name: removal.names[index] ?? id })),
+        removal.deleteFiles && removal.finished > 0,
       );

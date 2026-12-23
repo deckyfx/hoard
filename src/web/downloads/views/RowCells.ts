@@ -17,7 +17,6 @@ const STATE_LOOK: Readonly<
   done: { icon: "done", tone: "text-emerald-700 dark:text-emerald-400" },
   failed: { icon: "failed", tone: "text-red-700 dark:text-red-400" },
   paused: { icon: "paused", tone: "text-amber-700 dark:text-amber-400" },
-  cancelled: { icon: "cancelled", tone: "text-slate-500 dark:text-slate-400" },
 };
 
 /** An en dash for a number that doesn't apply, hidden from screen readers with words instead. */
