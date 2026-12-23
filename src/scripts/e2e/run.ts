@@ -611,9 +611,15 @@ const scenario = async (workdir: string, tools: Tools) => {
     });
     if (!slow.ok) fail(`adding the limited job answered ${slow.status}`);
     const slowJob: { id: string } = await slow.json();
+    /** The limited job's bytes so far: a finite count from a successful answer, or the run fails. */
     const doneBytes = async (): Promise<number> => {
       const response = await fetch(`${address}/api/jobs/${slowJob.id}`, { headers: asKey });
-      return ((await response.json()) as { doneBytes: number }).doneBytes;
+      if (!response.ok) fail(`reading the limited job answered ${response.status}`);
+      const { doneBytes: bytes } = (await response.json()) as { doneBytes?: unknown };
+      if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) {
+        fail(`the limited job reported ${String(bytes)} bytes done`);
+      }
+      return Number(bytes);
     };
     await Bun.sleep(2000);
     if (!aria2Commands(workdir).includes(`--max-download-limit=${LIMIT}`)) {
@@ -623,7 +629,9 @@ const scenario = async (workdir: string, tools: Tools) => {
     await Bun.sleep(4000);
     const rate = ((await doneBytes()) - from) / 4;
     note(`limited to ${LIMIT} B/s: ${Math.round(rate)} B/s (the site alone sends about 480 KB/s)`);
-    if (rate > LIMIT * 2) fail(`the limited download ran at ${Math.round(rate)} B/s`);
+    // It must move, or a stalled transfer would pass, and stay near the limit.
+    if (!(rate > 0)) fail(`the limited download made no progress (${rate} B/s)`);
+    if (rate > LIMIT * 1.5) fail(`the limited download ran at ${Math.round(rate)} B/s`);
     step("a speed limit set through the settings API reaches aria2 and slows the download");
 
     if (!(await setLimit(null)).ok) fail("turning the speed limit off failed");
@@ -631,8 +639,10 @@ const scenario = async (workdir: string, tools: Tools) => {
       method: "POST",
       headers: asAdmin,
     });
-    const restarted = (await applied.json()) as { restarted: number };
-    if (restarted.restarted !== 1) fail(`applying restarted ${restarted.restarted} downloads`);
+    if (!applied.ok) fail(`applying the settings answered ${applied.status}`);
+    const restarted = (await applied.json()) as { restarted?: unknown };
+    if (restarted.restarted !== 1)
+      fail(`applying restarted ${String(restarted.restarted)} downloads`);
     await Bun.sleep(1500);
     if (aria2Commands(workdir).includes("--max-download-limit")) {
       fail("aria2 still runs with the limit after it was turned off and applied");
@@ -641,7 +651,9 @@ const scenario = async (workdir: string, tools: Tools) => {
     await Bun.sleep(2000);
     const faster = ((await doneBytes()) - beforeApply) / 2;
     note(`after the limit was turned off and applied: ${Math.round(faster)} B/s`);
-    if (faster <= LIMIT * 2) fail("the download did not speed up once the limit was off");
+    if (!Number.isFinite(faster) || !(faster > LIMIT * 2)) {
+      fail(`the download did not speed up once the limit was off (${faster} B/s)`);
+    }
     step("applying the settings restarts the running download without the limit");
 
     if ((await remove(slowJob.id, false)).file !== "partial-deleted") {

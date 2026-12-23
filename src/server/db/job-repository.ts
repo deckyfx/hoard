@@ -4,6 +4,7 @@ import { Effect, Option } from "effect";
 
 import { JobNotFound } from "../../domain/Job.ts";
 import type { JobPatch, JobRecord, JobRepository } from "../ports/JobRepository.ts";
+import { bestEffort } from "./best-effort.ts";
 import { jobs } from "./schema.ts";
 
 /** A stored row without its ordering column. */
@@ -35,6 +36,10 @@ const toChanges = (
   referer: patch.referer,
   userAgent: patch.userAgent,
   cookies: patch.cookies,
+  publishedDev: patch.publishedDev,
+  publishedIno: patch.publishedIno,
+  publishedSize: patch.publishedSize,
+  publishedMtimeMs: patch.publishedMtimeMs,
 });
 
 /** {@link JobRepository} on SQLite. */
@@ -44,14 +49,21 @@ export const makeJobRepository = (db: BunSQLiteDatabase): JobRepository["Service
   /**
    * Empties the write-ahead log, which still holds cookies just deleted. A
    * process reading the database blocks that; SQLite reports it without throwing.
+   * It runs after the change is committed, so it is best effort: a checkpoint
+   * that throws is logged by kind and never fails the change, which callers
+   * must go on to report, as a removal tells its watchers.
    */
-  const emptyLog = Effect.suspend(() => {
-    const [result] = db.all<{ busy: number }>(sql`PRAGMA wal_checkpoint(TRUNCATE)`);
-    return result?.busy
-      ? Effect.logWarning(
-          "Deleted cookies may remain in the write-ahead log: another process is reading the database",
-        )
-      : Effect.void;
+  const emptyLog = Effect.gen(function* () {
+    let busy = false;
+    yield* bestEffort("empty the write-ahead log, which may still hold deleted cookies", () => {
+      const [result] = db.all<{ busy: number }>(sql`PRAGMA wal_checkpoint(TRUNCATE)`);
+      busy = Boolean(result?.busy);
+    });
+    if (busy) {
+      yield* Effect.logWarning(
+        "Deleted cookies may remain in the write-ahead log: another process is reading the database",
+      );
+    }
   });
 
   return {

@@ -33,7 +33,13 @@ export const DEFAULT_SETTINGS: ServerSettings = { downloadSpeedLimit: null };
 
 /** The answer of `POST /api/settings/apply`. */
 export const AppliedSettings = Schema.Struct({
-  /** Running downloads that were stopped and started again, to continue from their partial file. */
+  /**
+   * How many running downloads were stopped and rescheduled. Counted once each
+   * new run is forked, before aria2 relaunches. Each one takes the limit stored
+   * at the moment it starts; if the settings cannot be read then, the last value
+   * read is used (logged). A download whose server cannot resume starts over
+   * from the first byte.
+   */
   restarted: Schema.Finite,
 });
 

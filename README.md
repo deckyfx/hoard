@@ -80,6 +80,14 @@ it is a regular file: a link (wherever it points), a folder, or a name with `..`
 refused with 409 and the job is left as it was. No such job is 404. The `cancel` route still
 works for now.
 
+A name alone does not prove which file a job published: you may have deleted it and a newer
+job published the same name, a case-insensitive volume treats `Foo.bin` and `foo.bin` as one
+file, or the file may have changed since. So when a job publishes its file, Hoard records the
+file's device, inode, size and modification time, and `deleteFile` deletes the file only while
+all four still match; otherwise the file is left alone and the answer is `kept`. Jobs that
+finished under an earlier build, before Hoard recorded this, have no identity, so their files
+are always `kept`: delete those by hand if you want them gone.
+
 ### Speed limit
 
 The limit applies to each download on its own, in bytes per second, from 1 KiB/s to 10 GiB/s,
@@ -87,7 +95,11 @@ or off. It is not a total across downloads: aria2 runs one process per download 
 limit on its command line, so a per-download limit is exact, while a total would need aria2's
 RPC to rebalance running downloads. A change reaches a download when it starts or resumes;
 `POST /api/settings/apply` restarts the running ones at once, and they continue from their
-partial files. All three routes are for the signed-in admin only (an API key gets 401), and a
+partial files. Its answer, `{"restarted":n}`, is the number of running downloads that were
+stopped and rescheduled; it comes back before aria2 has relaunched them. Each one takes the
+limit stored at the moment it starts again; if the settings cannot be read then, the last value
+read is used and a warning is logged. A download whose server cannot resume (no range
+requests) starts over from the first byte, as it would after a pause. All three routes are for the signed-in admin only (an API key gets 401), and a
 change carries the dashboard's `Origin`:
 
 ```sh

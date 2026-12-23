@@ -64,6 +64,10 @@ const record = (id: string, fields: Partial<JobRecord> = {}): JobRecord => ({
   cookies: new TextEncoder().encode("sealed-cookie-marker"),
   createdBy: "laptop",
   createdByKeyId: 1,
+  publishedDev: null,
+  publishedIno: null,
+  publishedSize: null,
+  publishedMtimeMs: null,
   ...fields,
 });
 
@@ -79,7 +83,15 @@ const onDisk = async (text: string): Promise<boolean> => {
 
 describe("JobRepository", () => {
   test("keeps every field across close and reopen", async () => {
-    const stored = record("one", { sizeBytes: 5_000_000_000, fileName: "one.bin" });
+    const stored = record("one", {
+      sizeBytes: 5_000_000_000,
+      fileName: "one.bin",
+      // A published file's identity, with a modification time to a fraction of a millisecond.
+      publishedDev: 66306,
+      publishedIno: 2_251_799_813_685_249,
+      publishedSize: 5_000_000_000,
+      publishedMtimeMs: 1_798_006_276_269.8303,
+    });
     await run(JobRepository.use((jobs) => jobs.insert(stored)));
 
     const found = await run(JobRepository.use((jobs) => jobs.find("one")));
@@ -194,6 +206,36 @@ describe("JobRepository", () => {
 
     expect(updated.cookies).toBeNull();
     expect(warnings).toEqual([expect.stringContaining("write-ahead log")]);
+  });
+
+  test("a checkpoint that throws after a committed delete or update never fails it", async () => {
+    const sqlite = openDatabase(databasePath);
+    const db = drizzle(sqlite);
+    const jobs = makeJobRepository(db);
+    await Effect.runPromise(jobs.insert(record("one")));
+    await Effect.runPromise(jobs.insert(record("two")));
+    // Only the checkpoint goes through `db.all`; queries use their builders.
+    const checkpoint = spyOn(db, "all").mockImplementation(() => {
+      throw Object.assign(new Error("disk I/O error near sealed-cookie-marker"), {
+        code: "SQLITE_IOERR",
+      });
+    });
+    const logged: unknown[][] = [];
+    const error = spyOn(console, "error").mockImplementation((...args) => void logged.push(args));
+    try {
+      expect(await Effect.runPromise(jobs.remove("one"))).toBe(true);
+      const updated = await Effect.runPromise(jobs.update("two", { cookies: null }));
+      expect(updated.cookies).toBeNull();
+      expect(checkpoint).toHaveBeenCalledTimes(2);
+    } finally {
+      error.mockRestore();
+      checkpoint.mockRestore();
+    }
+    expect((await Effect.runPromise(jobs.list)).map((job) => job.id)).toEqual(["two"]);
+    sqlite.close(true);
+    expect(logText(logged)).toContain("Could not empty the write-ahead log");
+    expect(logText(logged)).toContain("SQLITE_IOERR");
+    expect(logText(logged)).not.toContain("sealed-cookie-marker");
   });
 
   test("closes the database with the Layer", async () => {

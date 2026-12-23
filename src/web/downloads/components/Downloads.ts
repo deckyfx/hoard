@@ -259,7 +259,8 @@ export const DownloadsNoDeps = Html.component({
   head: ($) => [Head.title(viewInfo($.props.route.search.view).title)],
   view: (h, model) => {
     const route = h.props.route;
-    const keys = Option.getOrElse(AsyncResult.value(h.queries.keys), () => []);
+    // None until the keys have loaded, so no job is marked as from a deleted key meanwhile.
+    const keys = AsyncResult.value(h.queries.keys);
     const facts = listFacts(h.queries.jobs, route, model.query);
     const { jobs, info, shown } = facts;
     const ticked = tickedOf(shown, model.selected);

@@ -21,8 +21,12 @@ const settingsBody = t.Object({
  * - `GET /api/settings`: the settings now
  * - `PUT /api/settings`: replaces them; downloads take a new speed limit when
  *   they start or resume
- * - `POST /api/settings/apply`: restarts the running downloads, which continue
- *   from their partial files with the settings now; answers how many restarted
+ * - `POST /api/settings/apply`: stops the running downloads and reschedules
+ *   them, to continue from their partial files; answers `restarted`, how many
+ *   were stopped and rescheduled, before aria2 has relaunched. Each takes the
+ *   limit stored at the moment it starts (the last value read, logged, if the
+ *   settings cannot be read then). One whose server cannot resume starts over
+ *   from the first byte.
  */
 export const settingsRoutes = (access: Access) =>
   access

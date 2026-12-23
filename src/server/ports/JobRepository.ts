@@ -8,6 +8,16 @@ export interface JobRecord extends Job {
   readonly userAgent: string | null;
   /** Encrypted cookies; `null` when there are none or the job is finished. */
   readonly cookies: Uint8Array | null;
+  /**
+   * Identity of the file a done job published, read when it was published: its
+   * device, inode, size and modification time (ms). Deleting the file with the
+   * job requires all four to match. `null` while unfinished, and for jobs that
+   * finished before this was recorded, whose files are then never deleted.
+   */
+  readonly publishedDev: number | null;
+  readonly publishedIno: number | null;
+  readonly publishedSize: number | null;
+  readonly publishedMtimeMs: number | null;
 }
 
 /** A job in a listing: its cookie blob stays in storage. */

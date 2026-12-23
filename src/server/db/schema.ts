@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, customType, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { check, customType, integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 // Types only: drizzle-kit loads this file on its own.
 import type { JobState } from "../../domain/Job.ts";
@@ -35,6 +35,14 @@ export const jobs = sqliteTable("jobs", {
   createdBy: text("created_by"),
   /** The creating key's id, without a foreign key, so a reused name is told apart. */
   createdByKeyId: integer("created_by_key_id"),
+  /**
+   * Identity of the published file, read when it was published, so removing the
+   * job deletes only that file. `null` for jobs finished before it was recorded.
+   */
+  publishedDev: integer("published_dev"),
+  publishedIno: integer("published_ino"),
+  publishedSize: integer("published_size"),
+  publishedMtimeMs: real("published_mtime_ms"),
 });
 
 /**

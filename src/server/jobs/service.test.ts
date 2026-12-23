@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
   existsSync,
+  linkSync,
   lstatSync,
   mkdtempSync,
   readFileSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -411,8 +413,9 @@ describe("removing a job", () => {
 
   /**
    * A job named `x.bin` in `state`, with cookies, and a file `x.bin` in the download
-   * folder: the job's own published file when done, else another file that happens to
-   * have its name, which removing an unfinished job must not touch.
+   * folder: the job's own published file when done, its identity recorded, else
+   * another file that happens to have its name, which removing an unfinished job
+   * must not touch.
    */
   const prepare = async (state: JobState) => {
     const test = setup({ concurrency: 1 });
@@ -439,7 +442,7 @@ describe("removing a job", () => {
       await jobs.until(id, (next) => next.state === state);
     }
     expect(test.repository.records.get(id)?.state).toBe(state);
-    writeFileSync(join(test.downloadDir, "x.bin"), "bytes");
+    if (state !== "done") writeFileSync(join(test.downloadDir, "x.bin"), "bytes");
     return { ...test, jobs, id, blocker };
   };
 
@@ -489,15 +492,42 @@ describe("removing a job", () => {
     expect(repository.records.has(id)).toBe(false);
   });
 
-  test("removing an old job keeps a file that a newer done job published under its name", async () => {
-    const { jobs, id: older, repository, engine, downloadDir, create } = await prepare("done");
+  /** A newer job named `fileName`, run until its file is published as `contents`. */
+  const publishNewer = async (
+    test: Awaited<ReturnType<typeof prepare>>,
+    fileName: string,
+    contents: string,
+  ) => {
+    test.engine.control.publishedContents = contents;
+    const newer = await test.create(test.jobs, "x", { fileName });
+    await eventually(() => test.engine.running.has(newer.id));
+    return newer;
+  };
+
+  test("records the published file's identity with the done job", async () => {
+    const { id, repository, downloadDir } = await prepare("done");
+    const stats = lstatSync(join(downloadDir, "x.bin"));
+    expect(repository.records.get(id)).toMatchObject({
+      publishedDev: stats.dev,
+      publishedIno: stats.ino,
+      publishedSize: stats.size,
+      publishedMtimeMs: stats.mtimeMs,
+    });
+  });
+
+  test("an old job keeps a newer job's file under its name, after the newer job was removed", async () => {
+    const test = await prepare("done");
+    const { jobs, id: older, repository, engine, downloadDir } = test;
     // The owner deleted the old job's file by hand, then a newer job published the name again.
     rmSync(join(downloadDir, "x.bin"));
-    const newer = await create(jobs, "x", { fileName: "x.bin" });
-    await eventually(() => engine.running.has(newer.id));
+    const newer = await publishNewer(test, "x.bin", "newer");
     engine.complete(newer.id);
     await jobs.until(newer.id, (job) => job.state === "done");
-    writeFileSync(join(downloadDir, "x.bin"), "newer");
+    // The newer job goes, its file kept: no record names the file any more.
+    expect(await jobs.run((service) => service.remove(newer.id, { deleteFile: false }))).toEqual({
+      removed: true,
+      file: "kept",
+    });
 
     expect(await jobs.run((service) => service.remove(older, { deleteFile: true }))).toEqual({
       removed: true,
@@ -505,7 +535,86 @@ describe("removing a job", () => {
     });
     expect(repository.records.has(older)).toBe(false);
     expect(readFileSync(join(downloadDir, "x.bin"), "utf8")).toBe("newer");
-    expect(repository.records.get(newer.id)?.state).toBe("done");
+  });
+
+  test("an old job keeps a newer job's file that a case-insensitive volume shows under its name", async () => {
+    const test = setup();
+    const jobs = test.start();
+    const older = await test.create(jobs, "x", { fileName: "Foo.bin" });
+    await eventually(() => test.engine.running.has(older.id));
+    test.engine.complete(older.id);
+    await jobs.until(older.id, (job) => job.state === "done");
+    rmSync(join(test.downloadDir, "Foo.bin"));
+    test.engine.control.publishedContents = "newer";
+    const newer = await test.create(jobs, "x", { fileName: "foo.bin" });
+    await eventually(() => test.engine.running.has(newer.id));
+    test.engine.complete(newer.id);
+    await jobs.until(newer.id, (job) => job.state === "done");
+    // A case-insensitive volume opens `foo.bin` for `Foo.bin`: one file, two spellings.
+    linkSync(join(test.downloadDir, "foo.bin"), join(test.downloadDir, "Foo.bin"));
+
+    expect(await jobs.run((service) => service.remove(older.id, { deleteFile: true }))).toEqual({
+      removed: true,
+      file: "kept",
+    });
+    expect(lstatSync(join(test.downloadDir, "Foo.bin")).nlink).toBe(2);
+  });
+
+  test("an old job keeps a file a newer job published but has not recorded yet", async () => {
+    const test = await prepare("done");
+    const { jobs, id: older, repository, engine, downloadDir } = test;
+    rmSync(join(downloadDir, "x.bin"));
+    const newer = await publishNewer(test, "x.bin", "newer");
+    // Storage refuses the newer job's outcome: its file is in place, its record says downloading.
+    repository.faults.updates = Number.MAX_SAFE_INTEGER;
+    engine.complete(newer.id);
+    await eventually(
+      () =>
+        existsSync(join(downloadDir, "x.bin")) &&
+        readFileSync(join(downloadDir, "x.bin"), "utf8") === "newer",
+    );
+    await Bun.sleep(20);
+    expect(repository.records.get(newer.id)?.state).toBe("downloading");
+
+    expect(await jobs.run((service) => service.remove(older, { deleteFile: true }))).toEqual({
+      removed: true,
+      file: "kept",
+    });
+    repository.faults.updates = 0;
+    await eventually(() => repository.records.get(newer.id)?.state === "done");
+    expect(readFileSync(join(downloadDir, "x.bin"), "utf8")).toBe("newer");
+  });
+
+  test.each([
+    ["changed since it was published", (path: string) => utimesSync(path, 1, 1)],
+    ["grown since it was published", (path: string) => writeFileSync(path, "bytes and more")],
+  ])("a finished file %s is kept", async (_, change) => {
+    const { jobs, id, repository, downloadDir } = await prepare("done");
+    change(join(downloadDir, "x.bin"));
+    expect(await jobs.run((service) => service.remove(id, { deleteFile: true }))).toEqual({
+      removed: true,
+      file: "kept",
+    });
+    expect(repository.records.has(id)).toBe(false);
+    expect(existsSync(join(downloadDir, "x.bin"))).toBe(true);
+  });
+
+  test("the file of a job finished before identities were recorded is kept", async () => {
+    const { jobs, id, repository, downloadDir } = await prepare("done");
+    const record = repository.records.get(id);
+    if (!record) throw new Error("No record");
+    repository.records.set(id, {
+      ...record,
+      publishedDev: null,
+      publishedIno: null,
+      publishedSize: null,
+      publishedMtimeMs: null,
+    });
+    expect(await jobs.run((service) => service.remove(id, { deleteFile: true }))).toEqual({
+      removed: true,
+      file: "kept",
+    });
+    expect(existsSync(join(downloadDir, "x.bin"))).toBe(true);
   });
 
   test("a finished file Hoard may not delete leaves the job as it was", async () => {
@@ -542,8 +651,6 @@ describe("removing a job", () => {
       await eventually(() => engine.running.has(job.id));
       engine.complete(job.id);
       await eventually(() => engine.control.publishing);
-      // What the publish puts in place.
-      writeFileSync(join(downloadDir, "x.bin"), "bytes");
 
       const reads = repository.calls.find;
       const removal = jobs.run((service) => service.remove(job.id, { deleteFile }));

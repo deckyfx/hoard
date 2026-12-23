@@ -565,6 +565,11 @@ describe("pause, restart and cancel", () => {
 
     test.settings.control.current = { downloadSpeedLimit: null };
     expect(await jobs.run((service) => service.restartRunning)).toBe(1);
+    // The restart returns once the new aria2 is forked, not once it runs. The old one
+    // has stopped by now, so it stores no more progress: bytes past this count can
+    // only come from the new process, which is then running with its arguments.
+    const stoppedAt = test.repository.records.get(id)?.doneBytes ?? 0;
+    await jobs.until(id, (next) => next.doneBytes > stoppedAt);
     expect(limits()).toEqual([undefined]);
     await jobs.until(id, (next) => next.state === "done");
     // It continued its partial file rather than starting again.

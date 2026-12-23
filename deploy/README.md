@@ -183,13 +183,24 @@ path, so a mounted or linked folder works); a link, a folder or a name that lead
 elsewhere is refused and the job is kept. A file that is already gone is reported
 as `missing` and the job is removed anyway.
 
+Hoard records each published file's device, inode, size and modification time,
+and deletes it only while all four still match: a file that has taken the name
+since (you deleted the first and a newer job published the name again, or a
+case-insensitive volume maps another spelling to it), or one changed since, is
+`kept`. Jobs that finished before Hoard recorded this always keep their files;
+delete those by hand.
+
 ## Speed limit
 
 Set the download speed limit in the dashboard's Settings page (until it exists:
 `PUT /api/settings` with the admin's session, see the main README). It is per
 download, not a total, and stored in the database, not in `.env`. Downloads take a
 change when they start or resume; "apply" (`POST /api/settings/apply`) restarts
-the running ones, which continue from their partial files.
+the running ones, which continue from their partial files. Its `restarted` count
+is how many running downloads were stopped and rescheduled, counted before aria2
+relaunches them; each takes the limit stored when it starts again (the last
+value read, with a warning in the log, if the database cannot be read then). A
+download from a server that cannot resume starts over from the first byte.
 
 ## Quick reference
 

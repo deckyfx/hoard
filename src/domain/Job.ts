@@ -132,7 +132,10 @@ export class UrlRefused extends Schema.TaggedError<UrlRefused>()("UrlRefused", {
  * What removing a job did to its files.
  * - `deleted`: the finished file was deleted, as asked
  * - `missing`: deleting was asked, but the file was already gone; not an error
- * - `kept`: a finished job, removed without deleting its file
+ * - `kept`: a finished job, removed without deleting its file; or deleting was
+ *   asked, but the file under its name is not the one it published (its device,
+ *   inode, size or modification time differ from those recorded at publish), or
+ *   the job finished before that identity was recorded
  * - `partial-deleted`: an unfinished job, stopped, with its partial files deleted
  */
 export const RemovedFile = Schema.Literals(["deleted", "missing", "kept", "partial-deleted"]);

@@ -37,8 +37,11 @@ export class Jobs extends Context.Service<
     /**
      * Removes the job in any state. An unfinished one is stopped first and its
      * partial files are deleted; a finished one keeps its file unless
-     * `deleteFile`. A job that finishes while it is being stopped counts as
-     * finished. Fails, changing nothing, when the file may not be deleted.
+     * `deleteFile`, and then only while it is the very file the job published,
+     * by the identity recorded at publish: else, or with no identity recorded,
+     * it is kept and the answer says `kept`. A job that finishes while it is
+     * being stopped counts as finished. Fails, changing nothing, when the file
+     * may not be deleted.
      */
     remove(
       id: string,
@@ -46,7 +49,13 @@ export class Jobs extends Context.Service<
     ): Effect.Effect<RemovedJob, JobNotFound | FileRefused>;
     /**
      * Stops every running download and starts it again in its own slot, from its
-     * partial file, so it takes the current settings. Returns how many restarted.
+     * partial file, so it takes the current settings. Returns how many were
+     * stopped and rescheduled: it answers once each new run is forked, before
+     * aria2 has relaunched, so the count is not proof that a new process runs.
+     * Each restarted download takes the limit stored at the moment it starts; if
+     * the settings cannot be read then, the last value read is used (logged). A
+     * download whose server cannot resume starts over from the first byte, as
+     * any resume does (the engine deletes the partial file and fetches it anew).
      */
     readonly restartRunning: Effect.Effect<number>;
     /** The job now, then every change. Ends once the job is finished or removed. */

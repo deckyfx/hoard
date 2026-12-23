@@ -2,6 +2,8 @@
  * The downloads table: a real `<table>` with a sticky head, sortable columns
  * and a tick box per row, and the states around it: loading, empty, no match.
  */
+import type { Option } from "effect";
+
 import type { ApiKeyInfo } from "../../../domain/ApiKey.ts";
 import type { Job } from "../../../domain/Job.ts";
 import { button } from "../../../ui/IconButton.ts";
@@ -88,7 +90,8 @@ export const jobTable = (
   shown: ReadonlyArray<Job>,
   model: Model,
   route: DownloadsRoute,
-  keys: ReadonlyArray<ApiKeyInfo>,
+  /** The API keys; none until they have loaded. */
+  keys: Option.Option<ReadonlyArray<ApiKeyInfo>>,
   busy: (id: string) => boolean,
 ) => {
   const selected = new Set(model.selected);

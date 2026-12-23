@@ -46,7 +46,7 @@ import { Settings } from "../ports/Settings.ts";
 import { type CookiesUnreadable, makeCookieCipher } from "./cookieCipher.ts";
 import { sanitizeFileName } from "./fileName.ts";
 import { HostGuard } from "./hostGuard.ts";
-import { deletePublishedFile } from "./publishedFile.ts";
+import { deletePublishedFile, type FileIdentity, identifyPublishedFile } from "./publishedFile.ts";
 
 /** Settings of the job core itself. */
 export interface JobCoreOptions {
@@ -104,6 +104,14 @@ const toJob = (record: JobRecord | ListedJob): Job => ({
  * as a URL or cookie, so only the error's class name is used.
  */
 const defectKind = (defect: unknown): string => (defect instanceof Error ? defect.name : "defect");
+
+/** The identity columns of a job that has published nothing yet. */
+const NOTHING_PUBLISHED = {
+  publishedDev: null,
+  publishedIno: null,
+  publishedSize: null,
+  publishedMtimeMs: null,
+} satisfies Pick<JobRecord, "publishedDev" | "publishedIno" | "publishedSize" | "publishedMtimeMs">;
 
 /** States in which a job was running when the server stopped. */
 const INTERRUPTED: ReadonlyArray<JobState> = ["downloading", "resolving", "post-processing"];
@@ -325,8 +333,61 @@ export const jobCoreLayer = (
       const publish = (record: JobRecord | ListedJob) =>
         engine.publish(engineRequest(record, [])).pipe(Effect.catchCause(unpublishable));
 
-      const recordPublished = (id: string, published: EngineProgress) =>
-        recordOutcome(id, ending("done", { ...progressPatch(published), error: null }));
+      /**
+       * Reads the identity of the file just published, so removing the job later
+       * deletes that file and no other that took its name. Not readable: `null`,
+       * logged by kind, and the file is then kept when the job is removed.
+       */
+      const identify = (record: JobRecord | ListedJob, published: EngineProgress) =>
+        Effect.try({
+          try: () => identifyPublishedFile(downloadDir, published.fileName ?? record.fileName),
+          catch: defectKind,
+        }).pipe(
+          Effect.catch((kind) =>
+            Effect.logWarning(
+              `Job ${record.id}: its published file could not be read (${kind}); removing the job will keep it`,
+            ).pipe(Effect.as(null)),
+          ),
+        );
+
+      /** The columns that record a published file's identity. */
+      const identityPatch = (identity: FileIdentity | null): JobPatch => ({
+        publishedDev: identity?.dev ?? null,
+        publishedIno: identity?.ino ?? null,
+        publishedSize: identity?.size ?? null,
+        publishedMtimeMs: identity?.mtimeMs ?? null,
+      });
+
+      /** The identity recorded with a job, if all of it was. */
+      const recordedIdentity = (record: JobRecord): FileIdentity | null => {
+        const { publishedDev, publishedIno, publishedSize, publishedMtimeMs } = record;
+        return publishedDev === null ||
+          publishedIno === null ||
+          publishedSize === null ||
+          publishedMtimeMs === null
+          ? null
+          : {
+              dev: publishedDev,
+              ino: publishedIno,
+              size: publishedSize,
+              mtimeMs: publishedMtimeMs,
+            };
+      };
+
+      /** Records a published file, with its identity, as the job's outcome. */
+      const recordPublished = (record: JobRecord | ListedJob, published: EngineProgress) =>
+        identify(record, published).pipe(
+          Effect.flatMap((identity) =>
+            recordOutcome(
+              record.id,
+              ending("done", {
+                ...progressPatch(published),
+                ...identityPatch(identity),
+                error: null,
+              }),
+            ),
+          ),
+        );
 
       /** The bytes are kept: resuming tries to publish them again. */
       const recordUnpublished = (id: string, { reason }: PublishFailed) =>
@@ -343,7 +404,7 @@ export const jobCoreLayer = (
         Effect.gen(function* () {
           if (Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)) return;
           if (Exit.isSuccess(exit)) {
-            return yield* recordPublished(record.id, exit.value);
+            return yield* recordPublished(record, exit.value);
           }
           const failure = Exit.findErrorOption(exit);
           if (Option.isSome(failure) && failure.value._tag === "PublishFailed") {
@@ -459,38 +520,21 @@ export const jobCoreLayer = (
         );
 
       /**
-       * Deletes a finished job's file, only inside the download folder. A file
-       * that is gone already is `missing`; one Hoard may not delete fails the
-       * removal before anything changes.
+       * Deletes a finished job's file, only inside the download folder and only if
+       * it is still the file the job published, by its recorded identity: a name
+       * alone is no proof (see {@link deletePublishedFile}), so any other file
+       * under it, or any file of a job with no recorded identity, is `kept`. A
+       * file that is gone already is `missing`; one Hoard may not delete fails
+       * the removal before anything changes.
        */
       const deleteFinishedFile = (record: JobRecord) =>
-        Effect.sync(() => deletePublishedFile(downloadDir, record.fileName)).pipe(
+        Effect.sync(() =>
+          deletePublishedFile(downloadDir, record.fileName, recordedIdentity(record)),
+        ).pipe(
           Effect.flatMap((outcome): Effect.Effect<RemovedFile, FileRefused> =>
             outcome.kind === "refused"
               ? Effect.fail(new FileRefused({ reason: outcome.reason }))
               : Effect.succeed(outcome.kind),
-          ),
-        );
-
-      /**
-       * Whether another done job claims the same file name. Every job publishes
-       * into the one download folder, so the name alone names the file. A file can
-       * outlive the job that first published it under its name: the owner deleted
-       * it by hand and a newer job published the name again. The file on disk may
-       * then be the newer job's, so removing the older job keeps it. This simple
-       * rule is preferred to storing file identities; at worst a file stays that
-       * the owner can delete by hand.
-       */
-      const claimedByAnother = (record: JobRecord) =>
-        repository.list.pipe(
-          Effect.map((records) =>
-            records.some(
-              (other) =>
-                record.fileName !== null &&
-                other.id !== record.id &&
-                other.state === "done" &&
-                other.fileName === record.fileName,
-            ),
           ),
         );
 
@@ -520,7 +564,7 @@ export const jobCoreLayer = (
             Effect.flatMap((complete) =>
               complete
                 ? publish(record).pipe(
-                    Effect.flatMap((published) => recordPublished(record.id, published)),
+                    Effect.flatMap((published) => recordPublished(record, published)),
                   )
                 : recordOutcome(record.id, { state: "queued", speedBps: 0 }),
             ),
@@ -569,6 +613,7 @@ export const jobCoreLayer = (
               cookies: input.cookies.length > 0 ? yield* cipher.seal(id, input.cookies) : null,
               createdBy,
               createdByKeyId,
+              ...NOTHING_PUBLISHED,
             };
             yield* change(
               Effect.gen(function* () {
@@ -637,12 +682,9 @@ export const jobCoreLayer = (
               const record = yield* find(id);
               let file: RemovedFile = "partial-deleted";
               if (record.state === "done") {
-                // First: a refused file leaves the job as it was. A file another done
-                // job claims by name may be that job's, so it is kept.
-                file =
-                  deleteFile && !(yield* claimedByAnother(record))
-                    ? yield* deleteFinishedFile(record)
-                    : "kept";
+                // First: a refused file leaves the job as it was. A file that is not
+                // the one this job published, by identity, is kept.
+                file = deleteFile ? yield* deleteFinishedFile(record) : "kept";
               } else if (!isFinished(record.state) && record.state !== "paused") {
                 // Recorded as stopped before anything is deleted, as a cancel is: if
                 // deleting fails, or Hoard stops here, the job stays and can be removed again.

@@ -257,12 +257,18 @@ reviews:
         lstat says it is a regular file: a link is refused wherever it points, and so is a
         folder; a refusal is 409 and changes nothing. The time between lstat and unlink is
         accepted: unlink never follows a link, and the callers are trusted. A file that is
-        already gone is `missing`, not an error, and the job is removed. If any other done job
-        has the same file name (all jobs share one download folder), the file is kept and the
-        answer is `kept`: the owner may have deleted the old job's file by hand and a newer job
-        published the name again, so the file may be the newer job's. This name rule is chosen
-        over storing file identities; at worst a file stays for the owner to delete by hand.
-        The progress stream of
+        already gone is `missing`, not an error, and the job is removed. A name is not proof of
+        which file a job published (the owner may have deleted it and a newer job published the
+        name again, a newer job's outcome may still be unrecorded, a case-insensitive volume maps
+        another spelling to it, or the file changed since), so when the job core records a done
+        outcome it stores the published file's identity from lstat: dev, ino, size and mtimeMs
+        (nullable columns, no backfill). `deleteFile` deletes the file only when, through the
+        same plain-name and regular-file guard, all four match; otherwise it is kept and the
+        answer is `kept`. A job that finished before identities were recorded has none and
+        always keeps its file, the safe direction; the owner deletes such files by hand. No
+        check of other jobs' names remains: the identity makes it redundant. If the identity
+        cannot be read at publish, the job is done with none (logged by kind). The time between
+        the lstat and the unlink is accepted, as above. The progress stream of
         a removed job ends; there is no "removed" event, a client learns it from the 404 that
         follows. The cancel route and the cancelled state stay until the dashboard and the
         extension switch to remove.
@@ -280,9 +286,22 @@ reviews:
         downloads, each in its own slot (a waiting queued job does not take it), by the pause
         path (interrupt, aria2 saves its control file) and a new run that continues the partial
         file; a download that finished or failed meanwhile is not started again, and the answer
-        counts only the ones restarted. A stored value outside the bounds (edited by hand) is a
+        counts only the ones restarted. `restarted` means exactly: how many running downloads were
+        stopped and rescheduled; it is counted once each new run is forked, before aria2
+        relaunches, and the name stays because the dashboard reads it. Each takes the limit
+        stored at the moment it starts; if settings cannot be read then, the last value read is
+        used (logged). No machinery confirms the relaunch, by design. A download whose server
+        cannot resume starts over from the first byte on an apply, as on any resume (aria2 exits
+        with "cannot resume" and the engine discards the partial file): accepted, and the
+        dashboard's Apply wording warns of it. A stored value outside the bounds (edited by hand) is a
         defect, not a limit handed to aria2. Elysia reads a numeric string in the body as its
         number, as on the other routes.
+
+        Settled design for job storage, so do not report it: the WAL checkpoint that empties
+        deleted cookies from the write-ahead log runs after the delete or update has committed,
+        so it is best effort (`bestEffort`, logged by kind, never values): a checkpoint that
+        throws never fails the removal, which goes on to report `Removed` to watchers and answer
+        the caller; the cookies may then stay in the log, as when a reader blocks it.
 
         Settled design for API keys and versions, so do not report it: keys are deleted, not
         revoked; the migration purges keys revoked before, which also frees their names for the
