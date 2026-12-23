@@ -24,16 +24,35 @@ const memory = (): KeyValues & { readonly map: Map<string, string> } => {
 describe("preferences", () => {
   test("round-trip through storage", () => {
     const storage = memory();
-    writePrefs(storage, { theme: "dark", collapsed: true });
-    expect(readPrefs(storage)).toEqual({ theme: "dark", collapsed: true });
+    writePrefs(storage, { theme: "dark", collapsed: true, folded: [] });
+    expect(readPrefs(storage)).toEqual({ theme: "dark", collapsed: true, folded: [] });
   });
 
   test("the defaults store nothing, so the system keeps deciding", () => {
     const storage = memory();
-    writePrefs(storage, { theme: "light", collapsed: true });
+    writePrefs(storage, { theme: "light", collapsed: true, folded: [] });
     writePrefs(storage, DEFAULT_PREFS);
     expect(storage.map.size).toBe(0);
     expect(readPrefs(storage)).toEqual(DEFAULT_PREFS);
+  });
+
+  test("folded sections round-trip, and none folded removes the key", () => {
+    const storage = memory();
+    writePrefs(storage, { theme: "system", collapsed: false, folded: ["settings", "downloads"] });
+    expect(storage.map.get(STORAGE_KEYS.folded)).toBe('["settings","downloads"]');
+    expect(readPrefs(storage).folded).toEqual(["settings", "downloads"]);
+    writePrefs(storage, { theme: "system", collapsed: false, folded: [] });
+    expect(storage.map.has(STORAGE_KEYS.folded)).toBe(false);
+    expect(readPrefs(storage)).toEqual(DEFAULT_PREFS);
+  });
+
+  test("unreadable folded sections unfold everything, and keep the other choices", () => {
+    const storage = memory();
+    writePrefs(storage, { theme: "dark", collapsed: true, folded: [] });
+    for (const stored of ["settings", "[1, 2]", '{"downloads":true}', '["settings"']) {
+      storage.setItem(STORAGE_KEYS.folded, stored);
+      expect(readPrefs(storage)).toEqual({ theme: "dark", collapsed: true, folded: [] });
+    }
   });
 
   test("anything unreadable gives the defaults", () => {
@@ -56,20 +75,20 @@ describe("preferences", () => {
       throw new DOMException("The operation is insecure.", "SecurityError");
     });
     expect(readPrefs(denied)).toEqual(DEFAULT_PREFS);
-    expect(() => writePrefs(denied, { theme: "dark", collapsed: true })).not.toThrow();
+    expect(() => writePrefs(denied, { theme: "dark", collapsed: true, folded: [] })).not.toThrow();
   });
 
   test("a full storage skips the save, and what was stored is still read", () => {
     const storage = memory();
-    writePrefs(storage, { theme: "dark", collapsed: false });
+    writePrefs(storage, { theme: "dark", collapsed: false, folded: [] });
     const full = guardedStorage(() => ({
       ...storage,
       setItem: () => {
         throw new DOMException("Quota exceeded", "QuotaExceededError");
       },
     }));
-    expect(() => writePrefs(full, { theme: "light", collapsed: true })).not.toThrow();
-    expect(readPrefs(full)).toEqual({ theme: "dark", collapsed: false });
+    expect(() => writePrefs(full, { theme: "light", collapsed: true, folded: [] })).not.toThrow();
+    expect(readPrefs(full)).toEqual({ theme: "dark", collapsed: false, folded: [] });
   });
 
   test("a page whose localStorage throws on access still starts with the defaults", () => {
@@ -84,7 +103,9 @@ describe("preferences", () => {
     });
     try {
       expect(readPrefs(browserStorage())).toEqual(DEFAULT_PREFS);
-      expect(() => writePrefs(browserStorage(), { theme: "dark", collapsed: true })).not.toThrow();
+      expect(() =>
+        writePrefs(browserStorage(), { theme: "dark", collapsed: true, folded: [] }),
+      ).not.toThrow();
     } finally {
       Reflect.deleteProperty(globalThis, "window");
     }

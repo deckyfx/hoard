@@ -1,7 +1,6 @@
 /**
- * The Settings page's Schemas: its Model, messages and events. Their own
- * module, so the form and the about block draw with them without importing
- * the page.
+ * The Speed limit page's Schemas: its Model, messages and events. Their own
+ * module, so the form draws with them without importing the page.
  */
 import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
@@ -16,7 +15,7 @@ export const LimitUnit = Schema.Literals(LIMIT_UNITS);
 /** Off, or a limit for each download. */
 export const LimitMode = Schema.Literals(["off", "limit"]);
 
-/** Facts the Settings page reacts to. */
+/** Facts the Speed limit page reacts to. */
 export const SettingsMessage = UiSchema.TaggedEnum({
   /** The server's settings arrived: the form starts from them, once. */
   LoadedSettings: { settings: ServerSettings },
@@ -51,7 +50,7 @@ export const SettingsNotice = UiSchema.TaggedEnum({
   Refused: { reason: Schema.String },
 });
 
-/** The Settings page's Model. The saved settings live in the query; this is the form. */
+/** The Speed limit page's Model. The saved settings live in the query; this is the form. */
 export const SettingsModel = Schema.Struct({
   mode: LimitMode,
   /** The number as typed. */

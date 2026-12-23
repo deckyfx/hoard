@@ -6,15 +6,12 @@ import { Html, HtmlCommand } from "effect/ui/html";
 import type { ServerSettings } from "../../../domain/Settings.ts";
 import { Notice } from "../../../ui/Notice.ts";
 import { plural } from "../../downloads/list.ts";
-import { GetHealth } from "../../health/queries/GetHealth.ts";
-import { HealthApi } from "../../health/services/HealthApi.ts";
 import { isSignedOut } from "../../shared/request.ts";
 import { panel, topBar, viewHeader } from "../../shell/Panel.ts";
 import { ApplySettings, SaveSettings } from "../commands.ts";
 import { GetSettings } from "../queries/GetSettings.ts";
 import { SettingsApi } from "../services/SettingsApi.ts";
 import { formatLimit, limitError, parseLimit, splitLimit } from "../speedLimit.ts";
-import { aboutCard } from "../views/About.ts";
 import { AmountRef, limitForm } from "../views/LimitForm.ts";
 import { SettingsEvents, SettingsMessage, SettingsModel, SettingsNotice } from "./model.ts";
 
@@ -50,9 +47,9 @@ export const restoreSettings = (model: SettingsModel): SettingsModel => ({
   notice: SettingsNotice.Idle(),
 });
 
-/** The Settings page, without its Layers, for tests. */
-export const SettingsNoDeps = Html.component({
-  name: "Settings",
+/** The Speed limit page, without its Layers, for tests. */
+export const SpeedLimitNoDeps = Html.component({
+  name: "SpeedLimit",
   model: SettingsModel,
   message: SettingsMessage,
   events: SettingsEvents,
@@ -67,7 +64,6 @@ export const SettingsNoDeps = Html.component({
             ? SettingsMessage.LostSession()
             : undefined,
     },
-    health: { query: GetHealth, args: () => ({}) },
   },
   restore: restoreSettings,
 }).make({
@@ -149,26 +145,23 @@ export const SettingsNoDeps = Html.component({
     LostSession: ($) => $.emit(SettingsEvents.LostSession()),
     ClickedOpenNavigation: ($) => $.emit(SettingsEvents.OpenedNavigation()),
   },
-  head: () => [Head.title("Settings")],
+  head: () => [Head.title("Speed limit")],
   view: (h, model) => {
     const saved = Option.match(AsyncResult.value(h.queries.settings), {
       onNone: () => undefined,
       onSome: (settings) => settings.downloadSpeedLimit,
     });
-    const version = Option.getOrNull(
-      Option.map(AsyncResult.value(h.queries.health), (health) => health.version),
-    );
     return panel(
       h,
       topBar(h, SettingsMessage.ClickedOpenNavigation()),
       viewHeader(
         h,
-        "Settings",
-        saved === undefined ? "Loading…" : `Speed limit: ${formatLimit(saved)}`,
+        "Speed limit",
+        saved === undefined ? "Loading…" : `Each download: ${formatLimit(saved)}`,
       ),
       h.div
         .class("list-scroller")
-        .attrs({ role: "region", "aria-label": "Settings", tabindex: "0" })
+        .attrs({ role: "region", "aria-label": "Speed limit", tabindex: "0" })
         .children(
           h.div.class("settings-grid").children(
             AsyncResult.isFailure(h.queries.settings) && saved === undefined
@@ -183,19 +176,17 @@ export const SettingsNoDeps = Html.component({
                   saving: h.isRunning(SaveSettings),
                   applying: h.isRunning(ApplySettings),
                 }),
-            aboutCard(h, version),
           ),
         ),
     );
   },
 });
 
-/** The Settings page with its Layers. The root provides the Eden client. */
-export const Settings = SettingsNoDeps.pipe(
+/** The Speed limit page with its Layers. The root provides the Eden client. */
+export const SpeedLimit = SpeedLimitNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(GetSettings.layer, SaveSettings.layer, ApplySettings.layer).pipe(
       Layer.provide(SettingsApi.layer),
-      Layer.merge(GetHealth.layer.pipe(Layer.provide(HealthApi.layer))),
     ),
   ),
 );

@@ -1,7 +1,7 @@
 /**
  * The download speed limit as the dashboard shows and takes it: a number and a
  * unit (KiB/s or MiB/s), a few presets, and the server's bytes per second.
- * Pure, so the Settings page, the speed card's Limit menu and the status bar
+ * Pure, so the Speed limit page, the speed card's Limit menu and the status bar
  * share one set of words and rules.
  */
 import { SPEED_LIMIT } from "../../domain/Settings.ts";

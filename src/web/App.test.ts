@@ -197,7 +197,7 @@ describe("App: stored choices across sign-ins", () => {
         yield* eventually(page.expect(heading("All downloads")).toExist());
         yield* page.click(role("button", { name: "Theme: System" }));
         yield* page.click(role("menuitemradio", { name: "Dark" }));
-        expect(server.state.prefs.at(-1)).toEqual({ theme: "dark", collapsed: false });
+        expect(server.state.prefs.at(-1)).toEqual({ theme: "dark", collapsed: false, folded: [] });
 
         yield* signOut(page);
         yield* eventually(page.expect(heading("Sign in")).toExist());
@@ -205,7 +205,7 @@ describe("App: stored choices across sign-ins", () => {
         yield* eventually(page.expect(role("button", { name: "Theme: Dark" })).toExist());
         // Collapsing writes the theme as it is now, not as it was at start.
         yield* page.click(role("button", { name: "Collapse sidebar" }));
-        expect(server.state.prefs.at(-1)).toEqual({ theme: "dark", collapsed: true });
+        expect(server.state.prefs.at(-1)).toEqual({ theme: "dark", collapsed: true, folded: [] });
       }),
     ));
 });

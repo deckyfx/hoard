@@ -9,7 +9,7 @@ import { GetSession, RecheckSession } from "./session/queries/GetSession.ts";
 import { SessionApi, SessionState } from "./session/services/SessionApi.ts";
 import { Setup } from "./setup/components/Setup.ts";
 import { Shell } from "./Shell.ts";
-import { DEFAULT_PREFS, Prefs, Theme } from "./shell/Preferences.ts";
+import { DEFAULT_PREFS, Prefs } from "./shell/Preferences.ts";
 import { brandMark, waiting } from "./shared/parts.ts";
 import { Notice } from "../ui/Notice.ts";
 import { button } from "../ui/IconButton.ts";
@@ -29,8 +29,12 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** The server says an admin exists already. */
   AlreadySetUp: {},
   /** The shell stored a new theme or sidebar choice. */
-  ChangedPrefs: { theme: Theme, collapsed: Schema.Boolean },
+  ChangedPrefs: Prefs.fields,
 });
+
+/** The speed limit page for the old `/settings` address, else `null`. */
+const settingsMoved = (route: AppRoute): AppRoute | null =>
+  route._tag === "Settings" ? AppRoute.SpeedLimit() : null;
 
 /** Replaces the current history entry with `route`, reporting nothing back. */
 const replaceWith = (route: AppRoute) => Router.replace(AppRoute, route).pipe(Command.asNoop);
@@ -38,7 +42,8 @@ const replaceWith = (route: AppRoute) => Router.replace(AppRoute, route).pipe(Co
 /**
  * Where the address should be, or `null` when it is right. With no admin every
  * path is the setup wizard; with one, `/setup` is only for the wizard still
- * running, and sends everybody else to the dashboard.
+ * running, and sends everybody else to the dashboard. The old `/settings`
+ * address is the speed limit page now.
  */
 export const redirectFor = (
   route: AppRoute,
@@ -47,8 +52,9 @@ export const redirectFor = (
 ): AppRoute | null =>
   SessionState.match(session, {
     NoAdmin: () => (route._tag === "Setup" ? null : AppRoute.Setup()),
-    SignedOut: () => (route._tag === "Setup" ? AppRoute.Downloads() : null),
-    SignedIn: () => (route._tag === "Setup" && !settingUp ? AppRoute.Downloads() : null),
+    SignedOut: () => (route._tag === "Setup" ? AppRoute.Downloads() : settingsMoved(route)),
+    SignedIn: () =>
+      route._tag === "Setup" && !settingUp ? AppRoute.Downloads() : settingsMoved(route),
   });
 
 /** A page with only the brand and one message, before anything else can show. */
@@ -127,8 +133,8 @@ export const AppNoDeps = Html.component({
       $.evolve({ settingUp: false, route: AppRoute.Downloads() }).run(
         replaceWith(AppRoute.Downloads()),
       ),
-    ChangedPrefs: ($, prefs) =>
-      $.evolve({ prefs: () => ({ theme: prefs.theme, collapsed: prefs.collapsed }) }),
+    ChangedPrefs: ($, { theme, collapsed, folded }) =>
+      $.evolve({ prefs: () => ({ theme, collapsed, folded }) }),
     AlreadySetUp: ($) => $.evolve({ settingUp: false }).run(RecheckSession.make()),
   },
   subscriptions: ({ model }) => [
@@ -194,8 +200,8 @@ export const AppNoDeps = Html.component({
                   },
                   onEmit: {
                     LostSession: () => AppMessage.LostSession(),
-                    ChangedPrefs: (prefs) =>
-                      AppMessage.ChangedPrefs({ theme: prefs.theme, collapsed: prefs.collapsed }),
+                    ChangedPrefs: ({ theme, collapsed, folded }) =>
+                      AppMessage.ChangedPrefs({ theme, collapsed, folded }),
                   },
                 }),
         });

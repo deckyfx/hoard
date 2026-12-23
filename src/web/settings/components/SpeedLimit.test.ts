@@ -3,9 +3,8 @@ import { Effect, type Layer, type Scope } from "effect";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
-import { version } from "../../../../package.json" with { type: "json" };
 import { EVERY_STATE, eventually, type ServerSetup, testServer } from "../../testing.ts";
-import { Settings } from "./Settings.ts";
+import { SpeedLimit } from "./SpeedLimit.ts";
 
 const role = HtmlLocator.role;
 const button = (name: string) => role("button", { name });
@@ -18,9 +17,9 @@ const summary = (text: string) => Locator.text(text);
 type Server = ReturnType<typeof testServer>;
 
 /** Mounts the page. */
-const mount = HtmlPlay.make(Settings, {});
+const mount = HtmlPlay.make(SpeedLimit, {});
 
-/** Runs `program` with the Settings page over the real app in memory, signed in. */
+/** Runs `program` with the Speed limit page over the real app in memory, signed in. */
 const play = <E>(
   setup: ServerSetup & { readonly prepare?: (server: Server) => Promise<void> },
   program: (
@@ -34,7 +33,7 @@ const play = <E>(
       yield* Effect.promise(() => server.signIn());
       if (setup.prepare) yield* Effect.promise(() => setup.prepare!(server));
       const page = yield* mount;
-      yield* eventually(page.expect(role("heading", { name: "Settings", level: 1 })).toExist());
+      yield* eventually(page.expect(role("heading", { name: "Speed limit", level: 1 })).toExist());
       yield* program(server, page);
     }).pipe(Effect.provide(server.layer), Effect.scoped),
   );
@@ -52,11 +51,11 @@ const savedLimit = (server: Server) =>
     return body.downloadSpeedLimit;
   });
 
-describe("Settings: the speed limit", () => {
+describe("Speed limit: the form", () => {
   test("starts Off, says what it applies to, and a preset fills the form until Save", () =>
     play({}, (server, page) =>
       Effect.gen(function* () {
-        yield* eventually(page.expect(summary("Speed limit: Off")).toExist());
+        yield* eventually(page.expect(summary("Each download: Off")).toExist());
         yield* page.expect(off).toBeChecked(true);
         yield* page
           .expect(
@@ -80,7 +79,7 @@ describe("Settings: the speed limit", () => {
             .toHaveText("Saved. Each download is limited to 1 MiB/s as it starts or resumes."),
         );
         expect(yield* savedLimit(server)).toBe(1024 ** 2);
-        yield* eventually(page.expect(summary("Speed limit: 1 MiB/s")).toExist());
+        yield* eventually(page.expect(summary("Each download: 1 MiB/s")).toExist());
       }),
     ));
 
@@ -100,7 +99,7 @@ describe("Settings: the speed limit", () => {
         yield* page.type(speed, "1.5");
         yield* page.change(unit, "MiB");
         yield* page.click(button("Save"));
-        yield* eventually(page.expect(summary("Speed limit: 1.5 MiB/s")).toExist());
+        yield* eventually(page.expect(summary("Each download: 1.5 MiB/s")).toExist());
         expect(yield* savedLimit(server)).toBe(1572864);
 
         yield* page.click(off);
@@ -136,7 +135,7 @@ describe("Settings: the speed limit", () => {
         yield* eventually(page.expect(limited).toBeChecked(true));
         yield* page.expect(speed).toHaveValue("256");
         yield* page.expect(unit).toHaveValue("KiB");
-        yield* page.expect(summary("Speed limit: 256 KiB/s")).toExist();
+        yield* page.expect(summary("Each download: 256 KiB/s")).toExist();
       }),
     ));
 
@@ -156,7 +155,7 @@ describe("Settings: the speed limit", () => {
     ));
 });
 
-describe("Settings: applying to running downloads", () => {
+describe("Speed limit: applying to running downloads", () => {
   test("restarts the running ones and says how many", () =>
     play({ jobs: EVERY_STATE }, (server, page) =>
       Effect.gen(function* () {
@@ -178,12 +177,5 @@ describe("Settings: applying to running downloads", () => {
           page.expect(role("status")).toHaveText("No download was running, so none was restarted."),
         );
       }),
-    ));
-});
-
-describe("Settings: About", () => {
-  test("names the version the server runs", () =>
-    play({}, (_, page) =>
-      eventually(page.expect(Locator.attr("data-version")).toHaveText(`Hoard v${version}`)),
     ));
 });

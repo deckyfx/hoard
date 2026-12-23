@@ -6,7 +6,7 @@ import { ServerSettings } from "../../../domain/Settings.ts";
 import { SettingsApi } from "../services/SettingsApi.ts";
 
 /**
- * The server's settings. The Settings page edits them; the speed card's Limit
+ * The server's settings. The Speed limit page edits them; the speed card's Limit
  * menu and the downloads page's status bar show the speed limit.
  */
 export class GetSettings extends Query.Service<GetSettings>()("settings/GetSettings", {

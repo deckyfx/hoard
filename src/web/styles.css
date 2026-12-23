@@ -754,7 +754,7 @@
   }
 
   /* ---------------------------------------------------------------------
-   * The Settings page: its cards side by side once the panel is wide enough.
+   * The settings pages (Speed limit, About): their cards, full width.
    * ------------------------------------------------------------------- */
 
   .settings-grid {
@@ -762,10 +762,6 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 1rem;
     padding: 1rem 1.5rem 1.5rem;
-
-    @container list (width >= 52rem) {
-      grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr);
-    }
 
     @container list (width < 40rem) {
       padding-inline: 1rem;

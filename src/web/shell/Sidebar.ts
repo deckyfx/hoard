@@ -1,5 +1,5 @@
 /**
- * The sidebar: the mark, the navigation built from data, the total speed and
+ * The sidebar: the mark, the navigation (`Nav.ts`), the total speed and
  * a footer with the server's state, the theme and the account. The same view
  * draws the wide sidebar, the collapsed icon rail and the narrow screen's
  * drawer.
@@ -9,94 +9,18 @@ import type { Html } from "effect/ui/html";
 
 import type { ApiError } from "../../domain/ApiError.ts";
 import type { Health } from "../../domain/Health.ts";
-import { button, nativeHints } from "../../ui/IconButton.ts";
-import { icon, type IconName } from "../../ui/icons.ts";
-import { type DownloadsView, VIEWS } from "../downloads/list.ts";
+import { button } from "../../ui/IconButton.ts";
+import type { IconName } from "../../ui/icons.ts";
 import { AppRoute } from "../routes.ts";
 import { menu } from "../shared/Menu.ts";
 import { brandMark } from "../shared/parts.ts";
 import { formatLimit, LIMIT_PRESETS } from "../settings/speedLimit.ts";
 import { FOCUS } from "../../ui/tokens.ts";
 import type { Theme } from "./Preferences.ts";
+import { followed, navigation, type NavSection } from "./Nav.ts";
 import { serverState, speedCard, type SpeedFacts } from "./SidebarStatus.ts";
 
 export type { SpeedFacts } from "./SidebarStatus.ts";
-
-/** One link of the navigation. */
-export interface NavItem {
-  /** Unique in the navigation. */
-  readonly key: string;
-  readonly label: string;
-  readonly icon: IconName;
-  readonly href: string;
-  /** `null` while not known yet. */
-  readonly count: number | null;
-  readonly current: boolean;
-}
-
-/** A group of links; the first needs no heading. */
-export interface NavSection {
-  readonly key: string;
-  readonly heading: string;
-  /** Show the heading, or keep it for screen readers only. */
-  readonly headingShown: boolean;
-  readonly items: ReadonlyArray<NavItem>;
-}
-
-/** What the navigation counts. */
-export interface NavCounts {
-  readonly views: Readonly<Record<DownloadsView, number>> | null;
-  readonly keys: number | null;
-}
-
-/**
- * The navigation as data. A new group, such as categories or queues, is one
- * more entry here; the view draws whatever is listed.
- */
-export const navSections = (route: AppRoute, counts: NavCounts): ReadonlyArray<NavSection> => {
-  // A view link keeps the current sort, so moving between views keeps the order.
-  const sort = route._tag === "Downloads" ? route.search : null;
-  return [
-    {
-      key: "downloads",
-      heading: "Downloads",
-      headingShown: false,
-      items: VIEWS.map(({ view, label, icon }) => ({
-        key: view,
-        label,
-        icon,
-        href: AppRoute.Downloads.href({
-          search: { view, sort: sort?.sort ?? "added", dir: sort?.dir ?? "desc" },
-        }),
-        count: counts.views?.[view] ?? null,
-        current: route._tag === "Downloads" && route.search.view === view,
-      })),
-    },
-    {
-      key: "manage",
-      heading: "Manage",
-      headingShown: true,
-      items: [
-        {
-          key: "keys",
-          label: "API keys",
-          icon: "key",
-          href: AppRoute.Keys.href(),
-          count: counts.keys,
-          current: route._tag === "Keys",
-        },
-        {
-          key: "settings",
-          label: "Settings",
-          icon: "settings",
-          href: AppRoute.Settings.href(),
-          count: null,
-          current: route._tag === "Settings",
-        },
-      ],
-    },
-  ];
-};
 
 /** The theme control's icon and words, by the stored choice. */
 export const THEME_LOOK: Readonly<
@@ -110,6 +34,8 @@ export const THEME_LOOK: Readonly<
 /** What the sidebar draws, and the messages it sends. */
 export interface SidebarOptions<M> {
   readonly sections: ReadonlyArray<NavSection>;
+  /** The folded sections, by key; the rail shows every link regardless. */
+  readonly folded: ReadonlyArray<string>;
   readonly collapsed: boolean;
   /** Drawn in the drawer: never collapsed, with a Close button and distinct ids. */
   readonly inDrawer: boolean;
@@ -124,18 +50,20 @@ export interface SidebarOptions<M> {
   readonly onToggleCollapse: M;
   readonly onCloseDrawer: M;
   readonly onFollowLink: M | null;
+  /** A section's heading was pressed: fold it, or unfold it. */
+  readonly onToggleSection: (section: string) => M;
   readonly onToggleMenu: (menu: string, open: boolean) => M;
   readonly onChooseTheme: (theme: Theme) => M;
   readonly onSignOut: M;
   /** A limit chosen from the speed card's menu: bytes per second, or `null` for off. */
   readonly onChooseLimit: (bytes: number | null) => M;
-  /** Custom… in that menu: the Settings page. */
+  /** Custom… in that menu: the Speed limit page. */
   readonly onCustomLimit: M;
 }
 
 /**
  * The speed card's Limit control: the limit now, opening a menu of Off, the
- * presets and Custom…, which goes to the Settings page.
+ * presets and Custom…, which goes to the Speed limit page.
  */
 const limitMenu = <M>(h: Html.H<M>, options: SidebarOptions<M>, id: string) => {
   const limit = options.limit;
@@ -164,65 +92,6 @@ const limitMenu = <M>(h: Html.H<M>, options: SidebarOptions<M>, id: string) => {
       ],
     }),
   );
-};
-
-/** A link that also sends `onFollow` when followed: in the drawer, the drawer closes. */
-const followed = <M, L extends { on: (event: "click", message: M) => L }>(
-  link: L,
-  onFollow: M | null,
-): L => (onFollow === null ? link : link.on("click", onFollow));
-
-/** A link of the navigation; in the rail, its label is a tooltip. */
-const navLink = <M>(h: Html.H<M>, item: NavItem, rail: boolean, options: SidebarOptions<M>) => {
-  const hint = rail && nativeHints() ? h.id("nav-hint", item.key) : undefined;
-  const link = h.a
-    .class(
-      `nav-link group relative flex min-h-9 items-center gap-3 rounded-lg px-2.5 text-sm font-medium ${FOCUS} ${
-        item.current
-          ? "bg-white text-slate-950 shadow-xs ring-1 ring-slate-900/6 dark:bg-white/10 dark:text-white dark:ring-white/8"
-          : "text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/6 dark:hover:text-slate-100"
-      }`,
-    )
-    .attrs({
-      href: item.href,
-      "aria-current": item.current ? "page" : undefined,
-      title: rail && hint === undefined ? item.label : undefined,
-      interestfor: hint,
-    })
-    .children(
-      h.span
-        .class(
-          item.current
-            ? "text-emerald-600 dark:text-emerald-400"
-            : "text-slate-500 group-hover:text-slate-700 dark:text-slate-500 dark:group-hover:text-slate-300",
-        )
-        .children(icon(h, item.icon, { size: "size-4.5" })),
-      h.span.class(rail ? "sr-only" : "flex-1 truncate").children(item.label),
-      // A space, so the link reads "Paused 2" rather than "Paused2".
-      " ",
-      item.count === null
-        ? null
-        : h.span
-            .class(
-              rail
-                ? "sr-only"
-                : `ml-auto text-xs tabular-nums ${
-                    item.current
-                      ? "text-slate-700 dark:text-slate-200"
-                      : "text-slate-500 dark:text-slate-500"
-                  }`,
-            )
-            .children(String(item.count)),
-    );
-  const clickable = followed(link, options.onFollowLink);
-  return h.li
-    .key(item.key)
-    .children(
-      clickable,
-      hint === undefined
-        ? null
-        : h.span.class("hint hint-side").attrs({ id: hint, popover: "hint" }).children(item.label),
-    );
 };
 
 /** The whole sidebar. */
@@ -265,32 +134,14 @@ export const sidebar = <M>(h: Html.H<M>, options: SidebarOptions<M>) => {
             }),
       ),
     ),
-    h.nav
-      .class("mt-4 flex-1 space-y-5 overflow-y-auto")
-      .attrs({ "aria-label": "Sections", id: options.inDrawer ? undefined : "sidebar-nav" })
-      .children(
-        options.sections.map((section) =>
-          h.div.key(section.key).children(
-            h.h2
-              .class(
-                section.headingShown && !rail
-                  ? "mb-1.5 px-2.5 text-[0.6875rem] font-semibold tracking-wider text-slate-500 uppercase dark:text-slate-500"
-                  : "sr-only",
-              )
-              .attr("id", h.id(prefix, `section-${section.key}`))
-              .children(section.heading),
-            section.headingShown && rail
-              ? h.hr
-                  .class("mx-2 mb-2 border-slate-200 dark:border-slate-800")
-                  .attr("aria-hidden", "true")
-              : null,
-            h.ul
-              .class("space-y-0.5")
-              .attr("aria-labelledby", h.id(prefix, `section-${section.key}`))
-              .children(section.items.map((item) => navLink(h, item, rail, options))),
-          ),
-        ),
-      ),
+    navigation(h, {
+      sections: options.sections,
+      rail,
+      prefix,
+      folded: options.folded,
+      onToggleSection: options.onToggleSection,
+      onFollowLink: options.onFollowLink,
+    }),
     speedCard(
       h,
       options.speed,

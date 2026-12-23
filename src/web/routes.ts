@@ -11,6 +11,9 @@ import { SortDirection, SortKey } from "./downloads/sort.ts";
  * The downloads page keeps its view and its sort in the address, so a link
  * or a reload shows the same list. Each has a default that the address
  * leaves out: `/` is every download, newest first.
+ *
+ * `/settings` is the address the settings had as one page: the app replaces
+ * it with the speed limit page, so old links keep working.
  */
 export const AppRoute = Route.union({
   Downloads: Route.make("/", {
@@ -22,6 +25,8 @@ export const AppRoute = Route.union({
   }),
   Keys: Route.make("/keys"),
   Settings: Route.make("/settings"),
+  SpeedLimit: Route.make("/settings/speed-limit"),
+  About: Route.make("/settings/about"),
   Setup: Route.make("/setup"),
   NotFound: Route.make("/*"),
 });

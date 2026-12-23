@@ -14,7 +14,8 @@ import { ListKeys } from "./keys/queries/ListKeys.ts";
 import { KeysApi } from "./keys/services/KeysApi.ts";
 import { AppRoute } from "./routes.ts";
 import { SaveSettings } from "./settings/commands.ts";
-import { Settings } from "./settings/components/Settings.ts";
+import { AboutPage } from "./settings/components/AboutPage.ts";
+import { SpeedLimit } from "./settings/components/SpeedLimit.ts";
 import { GetSettings } from "./settings/queries/GetSettings.ts";
 import { SettingsApi } from "./settings/services/SettingsApi.ts";
 import { GetSession } from "./session/queries/GetSession.ts";
@@ -24,7 +25,8 @@ import { Notice } from "../ui/Notice.ts";
 import { FOCUS } from "../ui/tokens.ts";
 import { panel, topBar, viewHeader } from "./shell/Panel.ts";
 import { DEFAULT_PREFS, Prefs, SavePrefs, Theme } from "./shell/Preferences.ts";
-import { navSections, sidebar, type SpeedFacts } from "./shell/Sidebar.ts";
+import { navSections } from "./shell/Nav.ts";
+import { sidebar, type SpeedFacts } from "./shell/Sidebar.ts";
 
 /** Below this width the sidebar is a drawer; `styles.css` uses the same width. */
 export const NARROW = "(width < 56.25rem)";
@@ -40,6 +42,8 @@ export const ShellMessage = UiSchema.TaggedEnum({
   ClosedDrawer: {},
   ToggledMenu: { menu: Schema.String, open: Schema.Boolean },
   ChoseTheme: { theme: Theme },
+  /** A section heading of the sidebar was pressed: it folds, or unfolds. */
+  ToggledSection: { section: Schema.String },
   /** A poll's worth of time passed: the speed card takes a sample. */
   Sampled: {},
   /** A limit from the speed card's menu, in bytes per second; `null` turns it off. */
@@ -57,7 +61,7 @@ export const ShellMessage = UiSchema.TaggedEnum({
  */
 export const ShellEvents = UiSchema.TaggedEnum({
   LostSession: {},
-  ChangedPrefs: { theme: Theme, collapsed: Schema.Boolean },
+  ChangedPrefs: Prefs.fields,
 });
 
 /** Signs out. A success stores the signed-out state, which shows the sign-in form. */
@@ -85,6 +89,8 @@ export class SignOut extends Command.Service<SignOut>()("session/SignOut", {
 const Model = Schema.Struct({
   theme: Theme,
   collapsed: Schema.Boolean,
+  /** The folded sections of the sidebar, by key. */
+  folded: Prefs.fields.folded,
   drawer: Schema.Boolean,
   /** The open menu of the sidebar, by id, or `null`. */
   openMenu: Schema.NullOr(Schema.String),
@@ -94,6 +100,13 @@ const Model = Schema.Struct({
 });
 
 type H = Html.H<typeof ShellMessage.Type>;
+
+/** The stored choices as `model` holds them, with `change` applied. */
+const prefsOf = (model: typeof Model.Type, change: Partial<Prefs>): Prefs => ({
+  theme: change.theme ?? model.theme,
+  collapsed: change.collapsed ?? model.collapsed,
+  folded: change.folded ?? model.folded,
+});
 
 /** The page that isn't there. */
 const notFound = (h: H) =>
@@ -141,6 +154,7 @@ export const ShellNoDeps = Html.component({
     return {
       theme: prefs.theme,
       collapsed: prefs.collapsed,
+      folded: prefs.folded,
       drawer: false,
       openMenu: null,
       samples: [],
@@ -155,10 +169,17 @@ export const ShellNoDeps = Html.component({
     FailedSignOut: ($, { reason }) => $.evolve({ error: reason }),
     LostSession: ($) => $.emit(ShellEvents.LostSession()),
     ClickedCollapse: ($) => {
-      const collapsed = !$.model.collapsed;
-      return $.evolve({ collapsed, openMenu: null })
-        .run(SavePrefs.make({ theme: $.model.theme, collapsed }))
-        .emit(ShellEvents.ChangedPrefs({ theme: $.model.theme, collapsed }));
+      const prefs = prefsOf($.model, { collapsed: !$.model.collapsed });
+      return $.evolve({ collapsed: prefs.collapsed, openMenu: null })
+        .run(SavePrefs.make(prefs))
+        .emit(ShellEvents.ChangedPrefs(prefs));
+    },
+    ToggledSection: ($, { section }) => {
+      const folded = $.model.folded.includes(section)
+        ? $.model.folded.filter((key) => key !== section)
+        : [...$.model.folded, section];
+      const prefs = prefsOf($.model, { folded });
+      return $.evolve({ folded }).run(SavePrefs.make(prefs)).emit(ShellEvents.ChangedPrefs(prefs));
     },
     OpenedDrawer: ($) => $.evolve({ drawer: true }),
     ClosedDrawer: ($) => ($.model.drawer ? $.evolve({ drawer: false, openMenu: null }) : $.model),
@@ -168,10 +189,12 @@ export const ShellNoDeps = Html.component({
         : $.model.openMenu === menu
           ? $.evolve({ openMenu: null })
           : $.model,
-    ChoseTheme: ($, { theme }) =>
-      $.evolve({ theme, openMenu: null })
-        .run(SavePrefs.make({ theme, collapsed: $.model.collapsed }))
-        .emit(ShellEvents.ChangedPrefs({ theme, collapsed: $.model.collapsed })),
+    ChoseTheme: ($, { theme }) => {
+      const prefs = prefsOf($.model, { theme });
+      return $.evolve({ theme, openMenu: null })
+        .run(SavePrefs.make(prefs))
+        .emit(ShellEvents.ChangedPrefs(prefs));
+    },
     Sampled: ($) =>
       Option.match(AsyncResult.value($.queries.jobs), {
         onNone: () => $.model,
@@ -195,7 +218,7 @@ export const ShellNoDeps = Html.component({
         : $.evolve({ error: `The speed limit was not changed. ${reason}` }),
     ClickedCustomLimit: ($) =>
       $.evolve({ openMenu: null, drawer: false }).run(
-        Router.push(AppRoute, AppRoute.Settings()).pipe(Command.asNoop),
+        Router.push(AppRoute, AppRoute.SpeedLimit()).pipe(Command.asNoop),
       ),
     // A drawer has no place on a wide screen, where the sidebar shows.
     ChangedWidth: ($, { narrow }) =>
@@ -233,6 +256,7 @@ export const ShellNoDeps = Html.component({
     const side = (inDrawer: boolean) =>
       sidebar(h, {
         sections,
+        folded: model.folded,
         collapsed: model.collapsed,
         inDrawer,
         speed,
@@ -245,6 +269,7 @@ export const ShellNoDeps = Html.component({
         onToggleCollapse: ShellMessage.ClickedCollapse(),
         onCloseDrawer: ShellMessage.ClosedDrawer(),
         onFollowLink: inDrawer ? ShellMessage.ClosedDrawer() : null,
+        onToggleSection: (section) => ShellMessage.ToggledSection({ section }),
         onToggleMenu: (menu, open) => ShellMessage.ToggledMenu({ menu, open }),
         onChooseTheme: (theme) => ShellMessage.ChoseTheme({ theme }),
         onSignOut: ShellMessage.ClickedSignOut(),
@@ -278,7 +303,10 @@ export const ShellNoDeps = Html.component({
               Downloads: (downloads) =>
                 Downloads(h, { key: "downloads", props: { route: downloads }, onEmit: pageEvents }),
               Keys: () => Keys(h, { key: "keys", onEmit: pageEvents }),
-              Settings: () => Settings(h, { key: "settings", onEmit: pageEvents }),
+              // `/settings` shows the speed limit until the app replaces the address.
+              Settings: () => SpeedLimit(h, { key: "speed-limit", onEmit: pageEvents }),
+              SpeedLimit: () => SpeedLimit(h, { key: "speed-limit", onEmit: pageEvents }),
+              About: () => AboutPage(h, { key: "about", onEmit: pageEvents }),
               // The app shows the wizard before it ever draws the shell for this route.
               Setup: () => null,
               NotFound: () => notFound(h),

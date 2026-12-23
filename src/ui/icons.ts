@@ -12,6 +12,7 @@ import {
   ArrowRight,
   ArrowUp,
   Check,
+  ChevronDown,
   ChevronRight,
   ChevronsUpDown,
   CircleCheck,
@@ -35,6 +36,7 @@ import {
   FileText,
   Gauge,
   Inbox,
+  Info,
   KeyRound,
   LayoutGrid,
   ListChecks,
@@ -57,7 +59,6 @@ import {
   Save,
   Search,
   SearchX,
-  Settings,
   ShieldCheck,
   Sun,
   Trash2,
@@ -72,6 +73,7 @@ export type IconNode = ReadonlyArray<
 
 /** The icons in use, by what they mean here. */
 export const ICONS = {
+  about: Info,
   account: CircleUser,
   add: Plus,
   alert: TriangleAlert,
@@ -89,6 +91,8 @@ export const ICONS = {
   external: ExternalLink,
   failed: CircleX,
   file: File,
+  /** A section's fold: points down while open, turned to point at the label while folded. */
+  fold: ChevronDown,
   fileArchive: FileArchive,
   fileAudio: FileMusic,
   fileDisc: Disc3,
@@ -116,7 +120,6 @@ export const ICONS = {
   save: Save,
   search: Search,
   select: ListChecks,
-  settings: Settings,
   show: Eye,
   signIn: LogIn,
   signOut: LogOut,
