@@ -3,12 +3,12 @@
  * messages and events every part of the page sends. Their own module, so the
  * table, the rows and the dialogs draw with them without importing the page.
  */
-import { Schema } from "effect";
+import { Context, Schema } from "effect";
 import { UiSchema, Validation } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
 import { Job, LIMITS } from "../../../domain/Job.ts";
-import { parseTags, SortKey } from "../list.ts";
+import { parseTags, SortDirection, SortKey } from "../list.ts";
 
 /** Rules of the add form. */
 export const AddValidation = Validation.make(
@@ -49,6 +49,59 @@ export const FieldName = Schema.Literals(["url", "fileName", "tags"]);
 /** A change of state the user can ask for. */
 export const Action = Schema.Literals(["pause", "resume", "cancel"]);
 
+/** How long a bulk action waits for its answers before the silent ones count as no answer. */
+export const BATCH_DEADLINE_MS = 30_000;
+
+/** The deadline of a bulk action, {@link BATCH_DEADLINE_MS} unless a test gives a shorter one. */
+export const BatchDeadline = Context.Reference<number>("hoard/web/BatchDeadline", {
+  defaultValue: () => BATCH_DEADLINE_MS,
+});
+
+/** One target of a bulk action. */
+export const Target = Schema.Struct({ id: Schema.String, name: Schema.String });
+
+/**
+ * How one request of a bulk action ended:
+ * - `done`
+ * - `refused`: the server answered 4xx, so the change never started; with its reason
+ * - `incomplete`: the server answered 5xx, which can come after the job was
+ *   partly changed (a cancel that paused and deleted, then failed to save)
+ * - `unconfirmed`: no answer came, and the job may or may not have changed
+ */
+export const Outcome = Schema.Struct({
+  id: Schema.String,
+  outcome: Schema.Literals(["done", "refused", "incomplete", "unconfirmed"]),
+  reason: Schema.String,
+});
+
+/** How a failed request ended, by its HTTP status: 0 is no answer at all. */
+export const failedOutcome = (status: number): "refused" | "incomplete" | "unconfirmed" =>
+  status === 0 ? "unconfirmed" : status >= 500 ? "incomplete" : "refused";
+
+/** A bulk action in flight. */
+export const Batch = Schema.Struct({
+  /** Names this batch's requests: replies carry it, and only they fill its slots. */
+  id: Schema.Finite,
+  action: Action,
+  targets: Schema.Array(Target),
+  results: Schema.Array(Outcome),
+});
+
+/** What a finished bulk action says, and how it is coloured. */
+export const BatchReport = Schema.Struct({
+  tone: Schema.Literals(["success", "partial", "failure"]),
+  /** Short, for the banner and the live region: counts and the first few names. */
+  text: Schema.String,
+  /** Every target that didn't succeed, each with how it ended, in target order. */
+  failures: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      /** In words: `refused: <reason>`, `failed or incomplete: …` or `no answer: …`. */
+      detail: Schema.String,
+    }),
+  ),
+});
+
 /** Facts the downloads page reacts to. */
 export const DownloadsMessage = UiSchema.TaggedEnum({
   ChangedUrl: { value: Schema.String },
@@ -65,17 +118,32 @@ export const DownloadsMessage = UiSchema.TaggedEnum({
   ClickedCancel: { id: Schema.String, name: Schema.String },
   ClosedCancelDialog: {},
   ConfirmedCancel: {},
-  SucceededControlJob: {},
-  FailedControlJob: { status: Schema.Finite, reason: Schema.String },
+  /** `batch` is the bulk action that sent the request, or `null` for a single row's. */
+  SucceededControlJob: { id: Schema.String, batch: Schema.NullOr(Schema.Finite) },
+  FailedControlJob: {
+    id: Schema.String,
+    batch: Schema.NullOr(Schema.Finite),
+    status: Schema.Finite,
+    reason: Schema.String,
+  },
   ClickedRefresh: {},
+  /** The bulk action `batch` waited its time: the targets still silent count as no answer. */
+  ExpiredBatch: { batch: Schema.Finite },
+  /** The operator stopped waiting for the bulk action in flight. */
+  ClickedStopWaiting: {},
+  /** The full list of a report's failures was opened or closed. */
+  ToggledReport: {},
   ToggledRow: { id: Schema.String, checked: Schema.Boolean },
   ToggledAll: { ids: Schema.Array(Schema.String), checked: Schema.Boolean },
   ClickedSort: { key: SortKey },
+  /** The card layout's sort control: a column, or a direction, chosen from its menu. */
+  ChoseSort: { key: SortKey, dir: SortDirection },
   ChangedQuery: { value: Schema.String },
   ClearedQuery: {},
   PressedSearch: {},
   PressedAdd: {},
   FocusedSearch: {},
+  FocusedAdd: {},
   ToggledMenu: { id: Schema.String, open: Schema.Boolean },
   ClickedCopyLink: { url: Schema.String, name: Schema.String },
   CopiedLink: { name: Schema.String },
@@ -122,8 +190,23 @@ export const Model = Schema.Struct({
   selected: Schema.Array(Schema.String),
   /** The jobs whose cancel waits for a yes, with their names for the question. */
   confirming: Schema.NullOr(
-    Schema.Struct({ ids: Schema.Array(Schema.String), names: Schema.Array(Schema.String) }),
+    Schema.Struct({
+      ids: Schema.Array(Schema.String),
+      names: Schema.Array(Schema.String),
+      /** Asked from the bulk toolbar: its outcome is reported as a batch. */
+      bulk: Schema.Boolean,
+    }),
   ),
+  /** A bulk action in flight: its targets, and each result as it comes back. */
+  batch: Schema.NullOr(Batch),
+  /** What the last bulk action came to, until the next action. */
+  report: Schema.NullOr(BatchReport),
+  /** The full list of the report's failures is open. */
+  reportOpen: Schema.Boolean,
+  /** Counts bulk actions, so each has its own id. */
+  batchCount: Schema.Finite,
+  /** A pending bulk action was dropped from view (Back or forward): its outcome is unknown here. */
+  trackingEnded: Schema.Boolean,
   actionError: Schema.NullOr(Schema.String),
   /** Said once by the page's live region: a copy, a sort. */
   announcement: Schema.String,

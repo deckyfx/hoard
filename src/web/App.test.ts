@@ -189,6 +189,27 @@ describe("App: signing in and out", () => {
     ));
 });
 
+describe("App: stored choices across sign-ins", () => {
+  test("a shell after signing in again starts from the latest theme, and keeps it", () =>
+    play({ signedIn: true, jobs: EVERY_STATE }, (server) =>
+      Effect.gen(function* () {
+        const page = yield* mount;
+        yield* eventually(page.expect(heading("All downloads")).toExist());
+        yield* page.click(role("button", { name: "Theme: System" }));
+        yield* page.click(role("menuitemradio", { name: "Dark" }));
+        expect(server.state.prefs.at(-1)).toEqual({ theme: "dark", collapsed: false });
+
+        yield* signOut(page);
+        yield* eventually(page.expect(heading("Sign in")).toExist());
+        yield* signInWith(page, TEST_ADMIN.username, TEST_ADMIN.password);
+        yield* eventually(page.expect(role("button", { name: "Theme: Dark" })).toExist());
+        // Collapsing writes the theme as it is now, not as it was at start.
+        yield* page.click(role("button", { name: "Collapse sidebar" }));
+        expect(server.state.prefs.at(-1)).toEqual({ theme: "dark", collapsed: true });
+      }),
+    ));
+});
+
 describe("App: polling", () => {
   test(
     "stops once signed out",

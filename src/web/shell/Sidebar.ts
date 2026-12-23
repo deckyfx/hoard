@@ -125,6 +125,12 @@ export interface SidebarOptions<M> {
   readonly onSignOut: M;
 }
 
+/** A link that also sends `onFollow` when followed: in the drawer, the drawer closes. */
+const followed = <M, L extends { on: (event: "click", message: M) => L }>(
+  link: L,
+  onFollow: M | null,
+): L => (onFollow === null ? link : link.on("click", onFollow));
+
 /** A link of the navigation; in the rail, its label is a tooltip. */
 const navLink = <M>(h: Html.H<M>, item: NavItem, rail: boolean, options: SidebarOptions<M>) => {
   const hint = rail && nativeHints() ? h.id("nav-hint", item.key) : undefined;
@@ -167,7 +173,7 @@ const navLink = <M>(h: Html.H<M>, item: NavItem, rail: boolean, options: Sidebar
             )
             .children(String(item.count)),
     );
-  const clickable = options.onFollowLink === null ? link : link.on("click", options.onFollowLink);
+  const clickable = followed(link, options.onFollowLink);
   return h.li
     .key(item.key)
     .children(
@@ -272,13 +278,16 @@ export const sidebar = <M>(h: Html.H<M>, options: SidebarOptions<M>) => {
   return h.div.class(`sidebar-inner ${rail ? "is-rail" : ""}`).children(
     // The mark, the name and the collapse toggle (the Close button in the drawer).
     h.div.class(`flex min-h-11 items-center gap-2.5 ${rail ? "flex-col" : "px-1.5"}`).children(
-      h.a
-        .class(`flex min-w-0 items-center gap-2.5 rounded-lg ${FOCUS}`)
-        .attrs({ href: AppRoute.Downloads.href(), "aria-label": "Hoard, all downloads" })
-        .children(
-          brandMark(h, "size-7"),
-          rail ? null : h.span.class("text-base font-semibold tracking-tight").children("Hoard"),
-        ),
+      followed(
+        h.a
+          .class(`flex min-w-0 items-center gap-2.5 rounded-lg ${FOCUS}`)
+          .attrs({ href: AppRoute.Downloads.href(), "aria-label": "Hoard, all downloads" })
+          .children(
+            brandMark(h, "size-7"),
+            rail ? null : h.span.class("text-base font-semibold tracking-tight").children("Hoard"),
+          ),
+        options.onFollowLink,
+      ),
       h.div.class(rail ? "" : "ml-auto").children(
         options.inDrawer
           ? button(h, {

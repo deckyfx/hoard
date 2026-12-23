@@ -221,6 +221,17 @@ const metaLine = (h: H, job: Job, source: string | null, failed: boolean) => {
     );
 };
 
+/**
+ * A cell of controls (tick box, Pause or Resume, the menu and its popover).
+ * The host gives a pointer event to the innermost element with a handler, so
+ * a press here stops at this cell and never starts the card's long press:
+ * holding a button only presses the button.
+ */
+const controls = <C extends { on: (event: "pointerdown", handler: () => undefined) => C }>(
+  cell: C,
+  holdable: boolean,
+): C => (holdable ? cell.on("pointerdown", () => undefined) : cell);
+
 /** One row, keyed by the job's id, so a poll changes only what moved. */
 export const jobRow = (h: H, job: Job, context: RowContext) => {
   const name = jobName(job);
@@ -261,7 +272,7 @@ export const jobRow = (h: H, job: Job, context: RowContext) => {
     // The label around the box is the touch target, 44 px on touch screens.
     context.checkless
       ? null
-      : h.td.class("c-check").children(
+      : controls(h.td.class("c-check"), context.holdable).children(
           h.label.class("check-target").children(
             h.input
               .class("check")
@@ -304,16 +315,11 @@ export const jobRow = (h: H, job: Job, context: RowContext) => {
           .attrs({ datetime: job.createdAt, title: formatDateTime(job.createdAt) })
           .children(formatAdded(job.createdAt, context.now)),
       ),
-    h.td
-      .class("c-actions")
-      .children(
-        h.div
-          .class("flex items-center justify-end gap-0.5")
-          .children(
-            mainAction(h, job, name, context.busy),
-            rowMenu(h, job, name, context.menuOpen),
-          ),
-      ),
+    controls(h.td.class("c-actions"), context.holdable).children(
+      h.div
+        .class("flex items-center justify-end gap-0.5")
+        .children(mainAction(h, job, name, context.busy), rowMenu(h, job, name, context.menuOpen)),
+    ),
   );
 };
 

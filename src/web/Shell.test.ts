@@ -195,6 +195,18 @@ describe("Shell: the narrow screen's drawer", () => {
       }),
     ));
 
+  test("the drawer's brand link closes the drawer as it goes", () =>
+    run({ jobs: EVERY_STATE }, () =>
+      Effect.gen(function* () {
+        yield* TestMediaQueries.set(NARROW, true);
+        const page = yield* mountShell({ theme: "system", collapsed: false });
+        const drawer = role("dialog", { name: "Navigation" });
+        yield* page.click(button("Open navigation"));
+        yield* page.click(Locator.inside(drawer, link("Hoard, all downloads")));
+        yield* page.expect(drawer).toBeAbsent();
+      }),
+    ));
+
   test("signs out from the account menu", () =>
     run({}, (server) =>
       Effect.gen(function* () {

@@ -123,6 +123,9 @@
   }
 
   .panel {
+    /* The page's own width, which the view header's controls follow. */
+    container-name: panel;
+    container-type: inline-size;
     display: flex;
     flex-direction: column;
     min-block-size: 0;
@@ -144,6 +147,8 @@
   .panel-body {
     display: grid;
     flex: 1;
+    /* One column no wider than the panel: no row's intrinsic width may widen the page. */
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto minmax(0, 1fr) auto;
     min-block-size: 0;
   }
@@ -1285,4 +1290,35 @@
 /* The list ends clear of the floating button, so the last card's actions stay reachable. */
 .list-scroller.has-fab {
   padding-block-end: 5.5rem;
+}
+
+/*
+ * The cards have no column heads, so the view header shows a Sort control
+ * while the list may be cards. The panel's width includes the list's
+ * scrollbar while the list's own card query does not, so the control shows
+ * from 2.5rem wider than the cards: in that band both are there, and there is
+ * never a width with neither.
+ */
+.compact-sort {
+  display: none;
+}
+
+@container panel (width < 50rem) {
+  .compact-sort {
+    display: block;
+  }
+}
+
+/* A report's full list of failed downloads: it scrolls inside the banner rather than pushing the list away. */
+.report-list {
+  max-block-size: min(16rem, 40dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline-start: 1.25rem;
+  list-style: disc;
+  font-size: 0.875rem;
+
+  & > li + li {
+    margin-block-start: 0.25rem;
+  }
 }

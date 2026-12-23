@@ -229,7 +229,7 @@ export const sortJobs = (
 };
 
 /** The direction a column starts in when first chosen: names A to Z, the rest largest or newest first. */
-const FIRST_DIRECTION: Readonly<Record<SortKey, SortDirection>> = {
+export const FIRST_DIRECTION: Readonly<Record<SortKey, SortDirection>> = {
   name: "asc",
   size: "desc",
   status: "asc",
@@ -245,6 +245,20 @@ export const nextSort = (
   clicked === current
     ? { sort: clicked, dir: direction === "asc" ? "desc" : "asc" }
     : { sort: clicked, dir: FIRST_DIRECTION[clicked] };
+
+/** How each column is named in words, for the sort control and the announcement. */
+export const SORT_LABEL: Readonly<Record<SortKey, string>> = {
+  name: "Name",
+  size: "Size",
+  status: "Status",
+  added: "Added",
+};
+
+/** What a sort announces: "Sorted by date added, descending." */
+export const sortAnnouncement = (sort: SortKey, dir: SortDirection): string =>
+  `Sorted by ${sort === "added" ? "date added" : SORT_LABEL[sort].toLowerCase()}, ${
+    dir === "asc" ? "ascending" : "descending"
+  }.`;
 
 /** `1 item` or `3 items`. */
 export const plural = (count: number, one: string, many = `${one}s`): string =>

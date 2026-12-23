@@ -9,7 +9,7 @@ import { GetSession, RecheckSession } from "./session/queries/GetSession.ts";
 import { SessionApi, SessionState } from "./session/services/SessionApi.ts";
 import { Setup } from "./setup/components/Setup.ts";
 import { Shell } from "./Shell.ts";
-import { Prefs } from "./shell/Preferences.ts";
+import { DEFAULT_PREFS, Prefs, Theme } from "./shell/Preferences.ts";
 import { brandMark, waiting } from "./shared/parts.ts";
 import { FAILURE } from "./shared/styles.ts";
 import { button } from "../ui/IconButton.ts";
@@ -28,6 +28,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   FinishedSetup: {},
   /** The server says an admin exists already. */
   AlreadySetUp: {},
+  /** The shell stored a new theme or sidebar choice. */
+  ChangedPrefs: { theme: Theme, collapsed: Schema.Boolean },
 });
 
 /** Replaces the current history entry with `route`, reporting nothing back. */
@@ -76,6 +78,11 @@ export const AppNoDeps = Html.component({
     expired: Schema.Boolean,
     /** The setup wizard is running, signed in or not yet. */
     settingUp: Schema.Boolean,
+    /**
+     * The stored choices as they are now: read at start, then kept up to date
+     * by the shell, so a shell mounted after a sign-in starts from the latest.
+     */
+    prefs: Prefs,
   }),
   message: AppMessage,
   queries: {
@@ -87,7 +94,12 @@ export const AppNoDeps = Html.component({
     },
   },
 }).make({
-  init: ($) => ({ route: $.props.route, expired: false, settingUp: false }),
+  init: ($) => ({
+    route: $.props.route,
+    expired: false,
+    settingUp: false,
+    prefs: $.props.prefs ?? DEFAULT_PREFS,
+  }),
   update: {
     ChangedRoute: ($, { route }) => {
       const session = $.queries.session;
@@ -115,6 +127,8 @@ export const AppNoDeps = Html.component({
       $.evolve({ settingUp: false, route: AppRoute.Downloads() }).run(
         replaceWith(AppRoute.Downloads()),
       ),
+    ChangedPrefs: ($, prefs) =>
+      $.evolve({ prefs: () => ({ theme: prefs.theme, collapsed: prefs.collapsed }) }),
     AlreadySetUp: ($) => $.evolve({ settingUp: false }).run(RecheckSession.make()),
   },
   subscriptions: ({ model }) => [
@@ -179,9 +193,13 @@ export const AppNoDeps = Html.component({
                   props: {
                     username,
                     route: model.route._tag === "Setup" ? AppRoute.Downloads() : model.route,
-                    ...(h.props.prefs === undefined ? {} : { initialPrefs: h.props.prefs }),
+                    initialPrefs: model.prefs,
                   },
-                  onEmit: { LostSession: () => AppMessage.LostSession() },
+                  onEmit: {
+                    LostSession: () => AppMessage.LostSession(),
+                    ChangedPrefs: (prefs) =>
+                      AppMessage.ChangedPrefs({ theme: prefs.theme, collapsed: prefs.collapsed }),
+                  },
                 }),
         });
       },

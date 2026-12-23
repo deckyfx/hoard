@@ -13,14 +13,21 @@ import { Clipboard } from "../../shared/CopyButton.ts";
 import { formatClock } from "../../shared/format.ts";
 import { brandMark, dialogTitle, failure, jobName } from "../../shared/parts.ts";
 import { isSignedOut } from "../../shared/request.ts";
-import { DIALOG, WARNING } from "../../shared/styles.ts";
+import { DIALOG, FAILURE, SUCCESS, WARNING } from "../../shared/styles.ts";
 import { panel, PHONE, searchField, statusBar, topBar, viewHeader } from "../../shell/Panel.ts";
+import { menu } from "../../shared/Menu.ts";
 import {
   countByView,
+  FIRST_DIRECTION,
+  SORT_LABEL,
+  SortDirection,
+  SortKey,
+  sortAnnouncement,
   inView,
   matchesSearch,
   nextSort,
   parseTags,
+  plural,
   sortJobs,
   summarize,
   viewInfo,
@@ -28,15 +35,27 @@ import {
 import { ListJobs } from "../queries/ListJobs.ts";
 import { JobsApi } from "../services/JobsApi.ts";
 import { addDialog, AddFormRef } from "./AddDialog.ts";
-import { bulkActions, eligible, refreshButton, selectionBar } from "./BulkActions.ts";
+import {
+  batchReport,
+  bulkActions,
+  expireBatch,
+  REPORT_NAMES,
+  eligible,
+  recordResult,
+  refreshButton,
+  selectionBar,
+} from "./BulkActions.ts";
 import {
   Action,
   AddValidation,
   DownloadsEvents,
   DownloadsMessage,
   type H,
+  BatchDeadline,
+  failedOutcome,
   Model,
   Notice,
+  type Outcome,
 } from "./model.ts";
 import { emptyState, jobTable, skeletonTable } from "./Table.ts";
 
@@ -65,7 +84,7 @@ export class AddJob extends Command.Service<AddJob>()("downloads/AddJob", {
 
 /** Pauses, resumes or cancels a job. The list refetches after it. */
 export class ControlJob extends Command.Service<ControlJob>()("downloads/ControlJob", {
-  args: { id: Schema.String, action: Action },
+  args: { id: Schema.String, action: Action, batch: Schema.NullOr(Schema.Finite) },
   group: ["id"],
   success: DownloadsMessage,
   invalidates: () => [ListJobs],
@@ -74,12 +93,12 @@ export class ControlJob extends Command.Service<ControlJob>()("downloads/Control
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* JobsApi;
-      return ({ id, action }) =>
+      return ({ id, action, batch }) =>
         api.control(id, action).pipe(
           Effect.match({
-            onSuccess: () => DownloadsMessage.SucceededControlJob(),
+            onSuccess: () => DownloadsMessage.SucceededControlJob({ id, batch }),
             onFailure: ({ status, reason }) =>
-              DownloadsMessage.FailedControlJob({ status, reason }),
+              DownloadsMessage.FailedControlJob({ id, batch, status, reason }),
           }),
         );
     }),
@@ -130,6 +149,16 @@ export class CopyLink extends Command.Service<CopyLink>()("downloads/CopyLink", 
     }),
   );
 }
+
+/**
+ * The Add control shown in this layout: the top bar's Add URL, or a phone's
+ * floating button. Focus goes back to it when the add dialog closes, since
+ * the floating button is gone while the dialog is open.
+ */
+const AddButtonRef = Html.ref("AddButton", "button");
+
+/** Focuses the Add control, once the dialog that hid it has closed. */
+const focusAdd = HtmlCommand.focus(AddButtonRef, () => DownloadsMessage.FocusedAdd());
 
 /** The search field, for the `/` and Ctrl+K shortcuts. */
 const SearchRef = Html.ref("Search", "input");
@@ -218,6 +247,7 @@ const topBarItems = (h: H, model: Model, ticked: ReadonlyArray<Job>) => {
       kind: "icon-text",
       tone: "primary",
       key: "add-url",
+      ref: AddButtonRef,
       label: "Add URL",
       icon: "add",
       className: "add-url",
@@ -225,7 +255,12 @@ const topBarItems = (h: H, model: Model, ticked: ReadonlyArray<Job>) => {
       onClick: DownloadsMessage.ClickedAdd(),
     });
   if (!model.compact) {
-    return [add(), bulkActions(h, ticked, h.isRunning(RefreshJobs)), h.div.class("flex-1"), search];
+    return [
+      add(),
+      bulkActions(h, ticked, h.isRunning(RefreshJobs), model.batch !== null),
+      h.div.class("flex-1"),
+      search,
+    ];
   }
   if (model.searchOpen || model.query !== "") {
     return [
@@ -270,6 +305,47 @@ const topBarItems = (h: H, model: Model, ticked: ReadonlyArray<Job>) => {
   ];
 };
 
+/** The id of the sort control's menu, among the rows' menus. */
+const SORT_MENU = "::sort";
+
+/**
+ * The card layout's sort control. The cards have no column heads, so the
+ * view header gets a Sort button whose menu picks the column and the
+ * direction, writing the same address as the heads do. CSS shows it only
+ * while the list is cards.
+ */
+const compactSort = (h: H, model: Model, route: DownloadsRoute) => {
+  const { sort, dir } = route.search;
+  return h.div.class("compact-sort").children(
+    menu(h, {
+      id: SORT_MENU,
+      open: model.menuFor === SORT_MENU,
+      onToggle: (open) => DownloadsMessage.ToggledMenu({ id: SORT_MENU, open }),
+      trigger: {
+        kind: "icon-text",
+        label: `Sort: ${SORT_LABEL[sort]}`,
+        icon: dir === "asc" ? "sortAscending" : "sortDescending",
+      },
+      items: [
+        ...SortKey.literals.map((key) => ({
+          label: SORT_LABEL[key],
+          checked: key === sort,
+          onClick: DownloadsMessage.ChoseSort({
+            key,
+            dir: key === sort ? dir : FIRST_DIRECTION[key],
+          }),
+        })),
+        ...SortDirection.literals.map((each, index) => ({
+          label: each === "asc" ? "Ascending" : "Descending",
+          checked: each === dir,
+          separated: index === 0,
+          onClick: DownloadsMessage.ChoseSort({ key: sort, dir: each }),
+        })),
+      ],
+    }),
+  );
+};
+
 /**
  * A phone's Add: a floating button at the bottom end, above the status bar
  * and the home bar. It steps aside in selection mode and under a dialog.
@@ -280,12 +356,96 @@ const addFab = (h: H) =>
     filled: true,
     tone: "primary",
     key: "add-fab",
+    ref: AddButtonRef,
     label: "Add URL",
     icon: "add",
     className: "fab",
     attrs: { "aria-keyshortcuts": "n", "aria-haspopup": "dialog" },
     onClick: DownloadsMessage.ClickedAdd(),
   });
+
+/**
+ * The model after one result of a bulk action. Once every target has
+ * answered, the batch gives way to its report, which the live region says.
+ */
+export const withResult = (model: Model, batchId: number, result: typeof Outcome.Type): Model => {
+  // Only a reply to this batch's own request fills its slot; any other is not its answer.
+  if (model.batch === null || model.batch.id !== batchId) return model;
+  const batch = recordResult(model.batch, result);
+  if (batch.results.length < batch.targets.length) return { ...model, batch };
+  const report = batchReport(batch.action, batch.targets, batch.results);
+  return { ...model, batch: null, report, reportOpen: false, announcement: report.text };
+};
+
+/** The model once the bulk action in flight stops waiting: its silent targets count as no answer. */
+export const expireNow = (model: Model): Model => {
+  if (model.batch === null) return model;
+  const batch = expireBatch(model.batch);
+  const report = batchReport(batch.action, batch.targets, batch.results);
+  return { ...model, batch: null, report, reportOpen: false, announcement: report.text };
+};
+
+/** The note for a bulk action whose replies this page can no longer follow. */
+export const TRACKING_ENDED =
+  "Tracking of the last bulk action ended. Check the list for the outcome.";
+
+/**
+ * What Back and forward bring back: nothing in flight, no dialog or menu. A
+ * bulk action still waiting for answers can't be followed any more, so the
+ * page says so instead of guessing its outcome.
+ */
+export const restoreDownloads = (model: Model): Model => ({
+  ...model,
+  adding: false,
+  addOpen: false,
+  confirming: null,
+  menuFor: null,
+  notice: Notice.Idle(),
+  announcement: "",
+  pressing: null,
+  batch: null,
+  trackingEnded: model.trackingEnded || model.batch !== null,
+});
+
+/**
+ * A bulk action's report: the short text the live region says, and when more
+ * failed than it names, a toggle that opens every failed target with how it
+ * ended, so each can be found and checked.
+ */
+const reportBanner = (h: H, report: Model["report"] & object, open: boolean) => {
+  const tone = report.tone === "success" ? SUCCESS : report.tone === "partial" ? WARNING : FAILURE;
+  const more = report.failures.length > REPORT_NAMES;
+  const listId = h.id("report-list");
+  return h.div.class("banner").children(
+    h.div.class(`${tone} space-y-2`).children(
+      h.p.attr("data-report", report.tone).children(report.text),
+      more
+        ? button(h, {
+            kind: "text",
+            label: open ? "Show fewer" : `Show all ${report.failures.length}`,
+            className: "min-h-8 px-2 py-1 text-sm",
+            attrs: { "aria-expanded": open ? "true" : "false", "aria-controls": listId },
+            onClick: DownloadsMessage.ToggledReport(),
+          })
+        : null,
+      more && open
+        ? h.ul
+            .class("report-list")
+            .attrs({ id: listId, "aria-label": "Every download that didn't succeed" })
+            .children(
+              report.failures.map((failure, index) =>
+                h.li
+                  .key(`${index}`)
+                  .children(
+                    h.span.class("font-medium").children(failure.name),
+                    ` — ${failure.detail}`,
+                  ),
+              ),
+            )
+        : null,
+    ),
+  );
+};
 
 /** The downloads page, without its Layers, for tests. */
 export const DownloadsNoDeps = Html.component({
@@ -312,17 +472,7 @@ export const DownloadsNoDeps = Html.component({
           : undefined,
     },
   },
-  // Nothing in flight, and no dialog or menu, comes back with Back and forward.
-  restore: (model) => ({
-    ...model,
-    adding: false,
-    addOpen: false,
-    confirming: null,
-    menuFor: null,
-    notice: Notice.Idle(),
-    announcement: "",
-    pressing: null,
-  }),
+  restore: restoreDownloads,
 }).make({
   init: () => ({
     form: blank,
@@ -331,6 +481,11 @@ export const DownloadsNoDeps = Html.component({
     notice: Notice.Idle(),
     selected: [],
     confirming: null,
+    batch: null,
+    report: null,
+    batchCount: 0,
+    reportOpen: false,
+    trackingEnded: false,
     actionError: null,
     announcement: "",
     menuFor: null,
@@ -355,7 +510,8 @@ export const DownloadsNoDeps = Html.component({
     PressedAdd: ($) => $.evolve({ addOpen: true, notice: () => Notice.Idle() }),
     // Closing keeps what was typed, unless it is being sent.
     ClosedAddDialog: ($) =>
-      $.model.addOpen && !$.model.adding ? $.evolve({ addOpen: false }) : $.model,
+      $.model.addOpen && !$.model.adding ? $.evolve({ addOpen: false }).run(focusAdd) : $.model,
+    FocusedAdd: ($) => $.model,
     SubmittedAddForm: ($) => {
       const form = AddValidation.submit($.model.form);
       return Option.match(AddValidation.validate(form).value, {
@@ -379,15 +535,18 @@ export const DownloadsNoDeps = Html.component({
         highlight: job.id,
         query: (query) => (matchesSearch(job, query) ? query : ""),
         announcement: `Added ${jobName(job)}.`,
-      });
+      }).run(focusAdd);
       return inView(view, job.state) ? next : next.run(patch($.props.route, { view: undefined }));
     },
     FailedAddJob: ($, { status, reason }) =>
       status === 401
         ? $.evolve({ adding: false }).emit(DownloadsEvents.LostSession())
         : $.evolve({ adding: false, notice: () => Notice.Refused({ reason }) }),
+    // A single row's action: its reply goes to the row and the single banner, never a batch.
     ClickedControl: ($, { id, action }) =>
-      $.evolve({ actionError: null, menuFor: null }).run(ControlJob.make({ id, action })),
+      $.evolve({ actionError: null, menuFor: null, trackingEnded: false }).run(
+        ControlJob.make({ id, action, batch: null }),
+      ),
     ClickedBulk: ($, { action }) => {
       const jobs = Option.getOrElse(AsyncResult.value($.queries.jobs), () => []);
       const selected = new Set($.model.selected);
@@ -397,31 +556,88 @@ export const DownloadsNoDeps = Html.component({
           selected.has(job.id) && inView(view, job.state) && matchesSearch(job, $.model.query),
       );
       const targets = eligible(action, ticked);
-      if (targets.length === 0) return $.model;
+      // One bulk action at a time: a second waits until the first has its report.
+      if (targets.length === 0 || $.model.batch !== null) return $.model;
       if (action === "cancel") {
         return $.evolve({
-          confirming: { ids: targets.map((job) => job.id), names: targets.map(jobName) },
+          confirming: {
+            ids: targets.map((job) => job.id),
+            names: targets.map(jobName),
+            bulk: true,
+          },
           actionError: null,
         });
       }
-      return $.evolve({ actionError: null }).run(
-        ...targets.map((job) => ControlJob.make({ id: job.id, action })),
-      );
+      const batch = $.model.batchCount + 1;
+      // The live region is emptied, so the next report is announced even with the same words.
+      return $.evolve({
+        actionError: null,
+        report: null,
+        announcement: "",
+        trackingEnded: false,
+        batchCount: batch,
+        batch: {
+          id: batch,
+          action,
+          targets: targets.map((job) => ({ id: job.id, name: jobName(job) })),
+          results: [],
+        },
+      }).run(...targets.map((job) => ControlJob.make({ id: job.id, action, batch })));
     },
     ClickedCancel: ($, { id, name }) =>
-      $.evolve({ confirming: { ids: [id], names: [name] }, actionError: null, menuFor: null }),
+      $.evolve({
+        confirming: { ids: [id], names: [name], bulk: false },
+        actionError: null,
+        menuFor: null,
+      }),
     ClosedCancelDialog: ($) =>
       $.model.confirming === null ? $.model : $.evolve({ confirming: null }),
-    ConfirmedCancel: ($) =>
-      $.model.confirming === null
+    ConfirmedCancel: ($) => {
+      const confirming = $.model.confirming;
+      if (confirming === null) return $.model;
+      // A single row's cancel reports on its own and leaves a bulk action in flight alone.
+      if (!confirming.bulk) {
+        return $.evolve({ confirming: null, actionError: null, trackingEnded: false }).run(
+          ...confirming.ids.map((id) => ControlJob.make({ id, action: "cancel", batch: null })),
+        );
+      }
+      if ($.model.batch !== null) return $.evolve({ confirming: null });
+      const batch = $.model.batchCount + 1;
+      // The confirmed targets stay with the action until each has answered.
+      return $.evolve({
+        confirming: null,
+        actionError: null,
+        report: null,
+        announcement: "",
+        trackingEnded: false,
+        batchCount: batch,
+        batch: {
+          id: batch,
+          action: "cancel",
+          targets: confirming.ids.map((id, index) => ({ id, name: confirming.names[index] ?? id })),
+          results: [],
+        },
+      }).run(...confirming.ids.map((id) => ControlJob.make({ id, action: "cancel", batch })));
+    },
+    SucceededControlJob: ($, { id, batch }) =>
+      batch === null
         ? $.model
-        : $.evolve({ confirming: null }).run(
-            ...$.model.confirming.ids.map((id) => ControlJob.make({ id, action: "cancel" })),
-          ),
-    SucceededControlJob: ($) => $.model,
-    FailedControlJob: ($, { status, reason }) =>
-      status === 401 ? $.emit(DownloadsEvents.LostSession()) : $.evolve({ actionError: reason }),
+        : $.set(withResult($.model, batch, { id, outcome: "done", reason: "" })),
+    // A bulk reply fills its batch's slot, classed by status; a single row's sets its own banner.
+    // A late reply from a batch already reported is no one's answer any more.
+    FailedControlJob: ($, { id, batch, status, reason }) =>
+      status === 401
+        ? $.emit(DownloadsEvents.LostSession())
+        : batch === null
+          ? $.evolve({ actionError: reason })
+          : $.set(withResult($.model, batch, { id, outcome: failedOutcome(status), reason })),
     ClickedRefresh: ($) => $.run(RefreshJobs.make()),
+    // The silent targets count as no answer, the report comes, and the next bulk action may
+    // start. A reply that arrives later carries a batch id no longer active, and is ignored.
+    ExpiredBatch: ($, { batch }) =>
+      $.model.batch?.id === batch ? $.set(expireNow($.model)) : $.model,
+    ClickedStopWaiting: ($) => ($.model.batch === null ? $.model : $.set(expireNow($.model))),
+    ToggledReport: ($) => $.evolve({ reportOpen: (open) => !open }),
     // On a phone, unticking the last card leaves selection mode.
     ToggledRow: ($, { id, checked }) => {
       const selected = checked
@@ -442,11 +658,14 @@ export const DownloadsNoDeps = Html.component({
     ClickedSort: ($, { key }) => {
       const { sort, dir } = $.props.route.search;
       const next = nextSort(sort, dir, key);
-      const label = { name: "name", size: "size", status: "status", added: "date added" }[key];
-      return $.evolve({
-        announcement: `Sorted by ${label}, ${next.dir === "asc" ? "ascending" : "descending"}.`,
-      }).run(patch($.props.route, next));
+      return $.evolve({ announcement: sortAnnouncement(next.sort, next.dir) }).run(
+        patch($.props.route, next),
+      );
     },
+    ChoseSort: ($, { key, dir }) =>
+      $.evolve({ menuFor: null, announcement: sortAnnouncement(key, dir) }).run(
+        patch($.props.route, { sort: key, dir }),
+      ),
     ChangedQuery: ($, { value }) => $.evolve({ query: value }),
     ClearedQuery: ($) =>
       $.evolve({ query: "" }).run(
@@ -532,6 +751,17 @@ export const DownloadsNoDeps = Html.component({
       { key: "k", mod: true, whileTyping: true, message: DownloadsMessage.PressedSearch() },
     ]),
     HtmlSubscription.onMediaQuery(PHONE, (compact) => DownloadsMessage.ChangedLayout({ compact })),
+    // A bulk action's deadline, keyed on its id: a new batch starts a new one, and a
+    // batch that has its report ends the wait.
+    ...(model.batch === null
+      ? []
+      : [
+          Subscription.make("batch-deadline", model.batch.id, (batch) =>
+            Stream.fromEffect(Effect.flatMap(BatchDeadline, (ms) => Effect.sleep(ms))).pipe(
+              Stream.map(() => DownloadsMessage.ExpiredBatch({ batch })),
+            ),
+          ),
+        ]),
   ],
   head: ($) => [Head.title(viewInfo($.props.route.search.view).title)],
   view: (h, model) => {
@@ -617,6 +847,7 @@ export const DownloadsNoDeps = Html.component({
           : h.p
               .class("text-sm font-medium text-slate-600 tabular-nums dark:text-slate-300")
               .children(`${ticked.length} selected`),
+        compactSort(h, model, route),
       ),
       h.div
         .class("list-scroller", fab && "has-fab")
@@ -638,10 +869,44 @@ export const DownloadsNoDeps = Html.component({
           model.actionError === null
             ? null
             : h.div.class("banner").children(failure(h, model.actionError)),
+          // Back or forward dropped a bulk action still waiting: its outcome isn't known here.
+          model.trackingEnded
+            ? h.div
+                .class("banner")
+                .children(
+                  h.p
+                    .class(WARNING)
+                    .attrs({ role: "alert", "data-tracking": "" })
+                    .children(TRACKING_ENDED),
+                )
+            : null,
+          // While a bulk action waits for its answers, the next one waits too: say so.
+          model.batch === null
+            ? null
+            : h.div.class("banner flex flex-wrap items-center gap-x-3 gap-y-1").children(
+                h.p
+                  .class("text-sm text-slate-600 dark:text-slate-300")
+                  .attr("data-pending", "")
+                  .children(
+                    `Waiting for ${plural(
+                      model.batch.targets.length - model.batch.results.length,
+                      "answer",
+                    )}; the next bulk action can start after.`,
+                  ),
+                // The operator need not wait out the deadline: what hasn't answered counts as no answer.
+                button(h, {
+                  kind: "text",
+                  label: "Stop waiting",
+                  className: "min-h-8 px-2 py-1 text-sm",
+                  onClick: DownloadsMessage.ClickedStopWaiting(),
+                }),
+              ),
+          // The live region says it; the banner keeps it in sight.
+          model.report === null ? null : reportBanner(h, model.report, model.reportOpen),
           content,
         ),
       model.compact && (model.selecting || ticked.length > 0)
-        ? selectionBar(h, ticked)
+        ? selectionBar(h, ticked, model.batch !== null)
         : statusBar(
             h,
             [
@@ -665,7 +930,7 @@ export const DownloadsNoDeps = Html.component({
           ),
       // One live region for the page: a copy, a sort, a new download. Loading has its own words.
       h.p
-        .class("sr-only")
+        .class("sr-only live-region")
         .attr("role", "status")
         .children(
           Option.isNone(jobs) && !AsyncResult.isFailure(result)

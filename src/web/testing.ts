@@ -26,6 +26,7 @@ import { SESSION_COOKIE } from "../server/routes/access.ts";
 import { memoryStorage, TEST_ADMIN, TEST_ORIGIN } from "../server/testing.ts";
 import { AppRoute } from "./routes.ts";
 import { ServerAddress } from "./setup/services/SetupApi.ts";
+import { BatchDeadline } from "./downloads/components/model.ts";
 import { Clipboard } from "./shared/CopyButton.ts";
 import { type Prefs, Preferences } from "./shell/Preferences.ts";
 
@@ -150,6 +151,8 @@ export interface ServerSetup {
   /** A fresh install: no admin and no keys. */
   readonly fresh?: boolean;
   readonly loginLimiter?: LoginLimiter;
+  /** How long a bulk action waits for its answers, in ms; the real 30 s unless a test is in a hurry. */
+  readonly batchDeadline?: number;
   /** Where the dashboard starts; given the setup key of a fresh install, a link that holds it. */
   readonly url?: string | ((setupKey: string) => string);
 }
@@ -165,6 +168,7 @@ export const testServer = ({
   fresh = false,
   loginLimiter,
   url = "/",
+  batchDeadline,
 }: ServerSetup = {}) => {
   const runtime = ManagedRuntime.make(
     Layer.merge(seededJobs(jobs), fresh ? emptyStorage : memoryStorage),
@@ -183,11 +187,36 @@ export const testServer = ({
     prefs: [] as Array<Prefs>,
     /** While set, every request fails as if the server were down. */
     offline: false,
+    /** Paths, such as `/api/jobs/queued/cancel`, whose requests get no answer. */
+    drop: new Set<string>(),
+    /** Paths the server fails with this status (such as 500), with no reason given. */
+    fail: new Map<string, number>(),
+    /** Paths whose answers come this many milliseconds late. */
+    slow: new Map<string, number>(),
+    /** Paths the server refuses, with the `{ error, detail }` it answers 409 with. */
+    refuse: new Map<string, { readonly error: string; readonly detail: string }>(),
   };
 
   const send = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     if (state.offline) throw new TypeError("Unable to connect");
     const outgoing = new Request(input, init);
+    const path = new URL(outgoing.url).pathname;
+    const late = state.slow.get(path);
+    if (late !== undefined) await Bun.sleep(late);
+    if (state.drop.has(path)) throw new TypeError("The connection was reset");
+    const failure = state.fail.get(path);
+    if (failure !== undefined) {
+      state.requests.push(`${outgoing.method} ${path}`);
+      return Response.json(
+        { error: "Internal", detail: "The server hit an unexpected error" },
+        { status: failure },
+      );
+    }
+    const refusal = state.refuse.get(path);
+    if (refusal !== undefined) {
+      state.requests.push(`${outgoing.method} ${path}`);
+      return Response.json(refusal, { status: 409 });
+    }
     const headers = new Headers(outgoing.headers);
     if (state.cookie !== null) headers.set("cookie", state.cookie);
     if (outgoing.method !== "GET" && outgoing.method !== "HEAD") headers.set("origin", TEST_ORIGIN);
@@ -213,6 +242,7 @@ export const testServer = ({
     Preferences.layerMemory(state.prefs),
     Router.memory({ routes: AppRoute, url: typeof url === "function" ? url(setupKey) : url }),
     TestMediaQueries.layer,
+    batchDeadline === undefined ? Layer.empty : Layer.succeed(BatchDeadline, batchDeadline),
   ).pipe(Layer.provideMerge(TestHost.layer()));
 
   /** Signs in as the test admin before the dashboard mounts. */
