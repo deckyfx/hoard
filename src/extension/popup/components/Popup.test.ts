@@ -10,6 +10,7 @@ const role = HtmlLocator.role;
 const status = role("status");
 const dashboard = role("button", { name: "Open Dashboard" });
 const settings = role("button", { name: "Settings" });
+const active = role("switch", { name: "Download with Hoard" });
 
 /** Runs a test over a fake browser and the real server app in memory. */
 const play = <E>(
@@ -121,6 +122,51 @@ describe("Popup", () => {
         yield* popup.expect(dashboard).toHaveAttribute("title", false);
         yield* popup.expect(Locator.inside(dashboard, Locator.tag("svg"))).toExist();
         yield* popup.expect(settings).toHaveAttribute("title", "Settings");
+      }),
+    ));
+
+  test("pauses Hoard with its switch, and turns it back on", () =>
+    play({}, ({ state }) =>
+      Effect.gen(function* () {
+        const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
+        yield* popup.expect(status).toHaveText(`Connected · v${VERSION}`);
+        yield* popup.expect(active).toBeChecked();
+        yield* popup
+          .expect(Locator.text("On: in the right-click menu.", { exact: false }))
+          .toExist();
+
+        yield* popup.click(active);
+        yield* popup.expect(active).toBeChecked(false);
+        expect(state.paused).toBe(true);
+        yield* popup
+          .expect(Locator.text("Paused: hidden from the right-click menu", { exact: false }))
+          .toExist();
+        yield* popup
+          .expect(Locator.text("Paused. Turn Hoard back on to send downloads to the server."))
+          .toExist();
+
+        yield* popup.click(active);
+        yield* popup.expect(active).toBeChecked();
+        expect(state.paused).toBe(false);
+      }),
+    ));
+
+  test("opens paused when it was left paused", () =>
+    play({ paused: true }, () =>
+      Effect.gen(function* () {
+        const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
+        yield* popup.expect(active).toBeChecked(false);
+      }),
+    ));
+
+  test("shows the stored state when Chrome refuses to write the switch", () =>
+    play({ pauseFails: true }, ({ state }) =>
+      Effect.gen(function* () {
+        const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
+        yield* popup.expect(active).toBeChecked();
+        yield* popup.click(active);
+        yield* popup.expect(active).toBeChecked();
+        expect(state.paused).toBe(false);
       }),
     ));
 });

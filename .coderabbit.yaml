@@ -120,7 +120,9 @@ reviews:
         change saved during a confirm, or while a job window is open, can send that confirm's
         cookies, or the window's Pause and Cancel, to the new server; editing the address keeps
         the old key, and Test connection sends it there, with Chrome's prompt naming the host. The
-        extension talks to one Hoard server, and switching it while a job window is open is
+        settings page checks the saved server on open and after Save: health goes without the
+        key, and a server that answers health gets the saved key on GET /api/me. The owner typed
+        that address and key, and checking them is the page's purpose. The extension talks to one Hoard server, and switching it while a job window is open is
         not supported: a 404 while the window polls, the first poll's included, means the job
         is gone, so the window shows Removed even if the saved server was changed to another
         Hoard meanwhile, including between confirming a download and the window's first poll.

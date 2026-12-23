@@ -279,6 +279,7 @@ describe("OptionsPage", () => {
         expect(Option.isNone(state.settings)).toBe(true);
         expect(ALL_SITES.some((site) => state.granted.has(site))).toBe(false);
         expect(state.granted.has("http://localhost/*")).toBe(false);
+        expect(state.granted.size).toBe(0);
         // Nothing to ask Chrome for: giving back needs no click.
         expect(state.requested).toEqual([]);
         // The form starts over, blank.
@@ -289,15 +290,39 @@ describe("OptionsPage", () => {
       }),
     ));
 
-  test("gives back access to both the server and all sites", () =>
+  test("gives back access to both the server and all sites, in one call", () =>
     play({ granted: [...ALL_SITES, "http://localhost/*"] }, ({ state }) =>
       Effect.gen(function* () {
         const page = yield* HtmlPlay.make(OptionsPage, PROPS);
         yield* page.click(reset);
         yield* page.click(role("button", { name: "Reset" }));
         yield* page.expect(status).toHaveText("Settings reset to defaults.");
-        expect(state.permissionCalls).toEqual(["remove", "remove"]);
+        expect(state.permissionCalls).toEqual(["remove"]);
         expect(state.granted.size).toBe(0);
+        expect(Option.isNone(state.settings)).toBe(true);
+      }),
+    ));
+
+  test("gives back a host the settings never saved, such as one Test connection was granted", () =>
+    play({ granted: ["https://other.example.com/*"] }, ({ state }) =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        yield* page.click(reset);
+        yield* page.click(role("button", { name: "Reset" }));
+        yield* page.expect(status).toHaveText("Settings reset to defaults.");
+        expect(state.granted.size).toBe(0);
+        expect(Option.isNone(state.settings)).toBe(true);
+      }),
+    ));
+
+  test("resets without asking Chrome when it lists no access", () =>
+    play({ granted: [] }, ({ state }) =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        yield* page.click(reset);
+        yield* page.click(role("button", { name: "Reset" }));
+        yield* page.expect(status).toHaveText("Settings reset to defaults.");
+        expect(state.permissionCalls).toEqual([]);
         expect(Option.isNone(state.settings)).toBe(true);
       }),
     ));
@@ -332,7 +357,7 @@ describe("OptionsPage", () => {
                 yield* page.click(reset);
                 yield* page.click(role("button", { name: "Reset" }));
                 yield* page.expect(status).toHaveText(why);
-                // Still saved, so a retry knows which server to give back.
+                // Still saved: nothing is forgotten while Chrome keeps access.
                 expect(Option.getOrThrow(state.settings).server).toBe("http://localhost");
                 yield* page.expect(server).toHaveValue("http://localhost");
               }),

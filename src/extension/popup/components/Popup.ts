@@ -1,11 +1,13 @@
-import { Layer, Schema } from "effect";
+import { Layer, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { button } from "../../../ui/IconButton.ts";
 import { Notice } from "../../../ui/Notice.ts";
+import { toggleSwitch } from "../../../ui/Switch.ts";
 import { CARD, HINT } from "../../../ui/tokens.ts";
+import { GetPaused, SetPaused } from "../../shared/capture.ts";
 import { OpenDashboard, OpenSettings } from "../../shared/commands.ts";
 import {
   Connection,
@@ -21,6 +23,7 @@ import { versionNote } from "../../shared/versions.ts";
 export const PopupMessage = UiSchema.TaggedEnum({
   ClickedOpenDashboard: {},
   ClickedOpenSettings: {},
+  ToggledPaused: {},
 });
 
 type H = Html.H<typeof PopupMessage.Type>;
@@ -29,7 +32,13 @@ type H = Html.H<typeof PopupMessage.Type>;
 export const hostOf = (server: string): string => URL.parse(server)?.host ?? server;
 
 /** What the popup says under its header, for each state, and what to do next. */
-const details = (h: H, connection: Connection, extensionVersion: string, hintId: string) => {
+const details = (
+  h: H,
+  connection: Connection,
+  extensionVersion: string,
+  hintId: string,
+  paused: boolean,
+) => {
   const server = serverOf(connection);
   const address =
     server === null || server === ""
@@ -67,7 +76,11 @@ const details = (h: H, connection: Connection, extensionVersion: string, hintId:
         .class("space-y-2")
         .children(
           address,
-          line("Right-click a link, image or video and choose Download with Hoard."),
+          line(
+            paused
+              ? "Paused. Turn Hoard back on to send downloads to the server."
+              : "Right-click a link, image or video and choose Download with Hoard.",
+          ),
           note === null ? null : Notice(h, "warning").children(note),
         );
     },
@@ -83,12 +96,19 @@ export const PopupNoDeps = Html.component({
   queries: {
     connection: { query: GetConnection, args: () => ({}) },
     dashboard: { query: GetDashboard, args: () => ({}) },
+    paused: { query: GetPaused, args: () => ({}) },
   },
 }).make({
   init: () => ({}),
   update: {
     ClickedOpenDashboard: ($) => $.run(OpenDashboard.make()),
     ClickedOpenSettings: ($) => $.run(OpenSettings.make()),
+    // The switch shows the stored state, so the new one is its opposite.
+    ToggledPaused: ($) =>
+      Option.match(AsyncResult.value($.queries.paused), {
+        onNone: () => $.model,
+        onSome: (paused) => $.run(SetPaused.make({ paused: !paused })),
+      }),
   },
   view: (h) => {
     const connection = AsyncResult.isSuccess(h.queries.connection)
@@ -100,6 +120,10 @@ export const PopupNoDeps = Html.component({
       ? h.queries.dashboard.value
       : undefined;
     const hintId = h.id("hint");
+    // `undefined` while storage is read; the switch waits for the stored answer.
+    const paused = AsyncResult.isSuccess(h.queries.paused) ? h.queries.paused.value : undefined;
+    const switchId = h.id("active");
+    const switchHint = h.id("active-hint");
     return h.main
       .class(
         "space-y-3 bg-linear-to-br from-emerald-50 via-white to-slate-100 p-4 dark:from-emerald-950/50 dark:via-slate-950 dark:to-slate-900",
@@ -132,7 +156,33 @@ export const PopupNoDeps = Html.component({
           .children(
             connection === null
               ? h.p.class(HINT).children("Asking the server…")
-              : details(h, connection, h.props.extensionVersion, hintId),
+              : details(h, connection, h.props.extensionVersion, hintId, paused === true),
+          ),
+        h.section
+          .class(`${CARD} flex items-start gap-3 p-4`)
+          .attr("aria-label", "Pause")
+          .children(
+            h.div.class("min-w-0 flex-1").children(
+              h.label
+                .class("text-sm font-medium")
+                .attr("for", switchId)
+                .children("Download with Hoard"),
+              h.p
+                .class(`mt-0.5 ${HINT}`)
+                .attr("id", switchHint)
+                .children(
+                  paused === true
+                    ? "Paused: hidden from the right-click menu, so other download extensions have the page to themselves."
+                    : "On: in the right-click menu. Turn off to stay out of the way of other download extensions.",
+                ),
+            ),
+            toggleSwitch(h, {
+              id: switchId,
+              checked: paused === false,
+              disabled: paused === undefined || h.isRunning(SetPaused),
+              describedBy: switchHint,
+              onChange: PopupMessage.ToggledPaused(),
+            }),
           ),
         // Drawn afresh once the settings are read, so `autofocus` lands on the next step.
         h.div
@@ -169,6 +219,8 @@ export const Popup = PopupNoDeps.pipe(
     Layer.mergeAll(
       GetConnection.layer,
       GetDashboard.layer,
+      GetPaused.layer,
+      SetPaused.layer,
       OpenDashboard.layer,
       OpenSettings.layer,
     ),

@@ -288,7 +288,7 @@ export const OptionsFormNoDeps = Html.component({
             .key("text")
             .class("mt-2 text-sm")
             .children(
-              "This forgets the server address and the API key, turns cookies off, and gives back Chrome's access to all sites. The key itself keeps working on the server.",
+              "This forgets the server address and the API key, turns cookies off, and gives back all site access Chrome lists for the extension. The key itself keeps working on the server.",
             ),
         ],
       }),

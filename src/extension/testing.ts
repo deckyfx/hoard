@@ -8,6 +8,7 @@ import type { ApiRuntime } from "../server/routes/access.ts";
 import { TEST_KEY, testRuntime } from "../server/testing.ts";
 import {
   BrowserError,
+  CaptureSwitch,
   CookieJar,
   ExtensionPage,
   HostAccess,
@@ -76,6 +77,10 @@ export interface Setup {
   readonly unreachable?: boolean;
   /** The server takes requests and never answers; `state.stalls` changes it later. */
   readonly stalls?: boolean;
+  /** The popup's pause switch is off: Hoard stays out of the way. */
+  readonly paused?: boolean;
+  /** Chrome refuses to write the pause switch. */
+  readonly pauseFails?: boolean;
 }
 
 /** The fake browser: its Layers, and what they recorded. */
@@ -92,6 +97,8 @@ export const testBrowser = ({
   runtime = testRuntime(),
   unreachable = false,
   stalls = false,
+  paused = false,
+  pauseFails = false,
 }: Setup = {}) => {
   const state = {
     settings: Option.fromNullishOr(settings),
@@ -110,6 +117,7 @@ export const testBrowser = ({
     /** Requests that reached the server: their path, and the `Authorization` header sent. */
     requests: [] as Array<{ readonly path: string; readonly authorization: string | null }>,
     stalls,
+    paused,
   };
   const everySite = () => ALL_SITES.every((site) => state.granted.has(site));
   const app = createApp(runtime);
@@ -142,6 +150,7 @@ export const testBrowser = ({
         Effect.sync(
           () => (coverage && everySite()) || origins.every((origin) => state.granted.has(origin)),
         ),
+      granted: Effect.sync(() => [...state.granted]),
       request: (origins) =>
         Effect.sync(() => {
           state.requested.push(origins);
@@ -162,6 +171,15 @@ export const testBrowser = ({
                 state.granted.clear();
               }
               return true;
+            }),
+    }),
+    Layer.succeed(CaptureSwitch, {
+      paused: Effect.sync(() => state.paused),
+      setPaused: (next) =>
+        pauseFails
+          ? Effect.fail(new BrowserError({ reason: "Chrome could not write the switch" }))
+          : Effect.sync(() => {
+              state.paused = next;
             }),
     }),
     Layer.succeed(PendingDownloads, {

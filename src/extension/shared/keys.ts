@@ -3,5 +3,11 @@
 /** `chrome.storage.local` key of the settings. */
 export const SETTINGS_KEY = "settings";
 
+/**
+ * `chrome.storage.local` key of the pause switch: `true` while Hoard stays out
+ * of the way of other download extensions.
+ */
+export const PAUSED_KEY = "paused";
+
 /** `chrome.storage.session` key of one pending download. */
 export const pendingKey = (id: string): string => `pending:${id}`;

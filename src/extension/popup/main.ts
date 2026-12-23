@@ -1,7 +1,7 @@
 import { Effect, Layer } from "effect";
 import { BrowserHost } from "effect/ui/html";
 
-import { ExtensionPage, SettingsStore } from "../shared/Browser.ts";
+import { CaptureSwitch, ExtensionPage, SettingsStore } from "../shared/Browser.ts";
 import { HoardClient } from "../shared/HoardClient.ts";
 import { Popup } from "./components/Popup.ts";
 
@@ -12,6 +12,15 @@ const Main = Layer.suspend(() =>
     { extensionVersion: chrome.runtime.getManifest().version },
     document.getElementById("root")!,
   ),
-).pipe(Layer.provide(Layer.mergeAll(SettingsStore.layer, ExtensionPage.layer, HoardClient.layer)));
+).pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      SettingsStore.layer,
+      CaptureSwitch.layer,
+      ExtensionPage.layer,
+      HoardClient.layer,
+    ),
+  ),
+);
 
 Layer.launch(Main).pipe(Effect.runFork);
