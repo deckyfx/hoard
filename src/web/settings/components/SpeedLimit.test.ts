@@ -270,6 +270,30 @@ describe("Speed limit: a limit changed elsewhere", () => {
     expect([s.model.amount, s.model.unit, s.model.edited]).toEqual(["5", "MiB", true]);
   });
 
+  test("a refetch while the save runs leaves the draft, so a refused save can be sent again", () => {
+    const s = Story.start(SpeedLimitNoDeps, {})
+      .pipe(loaded(null))
+      .send(SettingsMessage.ChosePreset({ bytes: 1024 ** 2 }))
+      .send(SettingsMessage.SubmittedSettings())
+      .keepPending(SaveSettings)
+      .pipe(loaded(64 * 1024))
+      .send(SettingsMessage.FailedSaveSettings({ status: 500, reason: "No" }));
+    expect([s.model.mode, s.model.amount, s.model.unit]).toEqual(["limit", "1", "MiB"]);
+  });
+
+  test("a save that succeeds fills the form from the saved limit and counts it unedited", () => {
+    const s = Story.start(SpeedLimitNoDeps, {})
+      .pipe(loaded(null))
+      .send(SettingsMessage.ChosePreset({ bytes: 1024 ** 2 }))
+      .send(SettingsMessage.SubmittedSettings())
+      .keepPending(SaveSettings)
+      .send(SettingsMessage.SucceededSaveSettings({ settings: { downloadSpeedLimit: 1024 ** 2 } }));
+    expect([s.model.edited, s.model.submitted]).toEqual([false, null]);
+    // Unedited again: the next result elsewhere fills it.
+    s.pipe(loaded(64 * 1024));
+    expect([s.model.amount, s.model.unit]).toEqual(["64", "KiB"]);
+  });
+
   test("a save the server refused leaves the form edited, so a refetch keeps it", () => {
     const s = Story.start(SpeedLimitNoDeps, {})
       .pipe(loaded(null))

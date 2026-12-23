@@ -60,10 +60,14 @@ export const SettingsModel = Schema.Struct({
   error: Schema.NullOr(Schema.String),
   /**
    * The person changed the form since it last showed the server's limit: a
-   * later load leaves it alone, so Save sends what they chose. Cleared by a
-   * successful save.
+   * later load leaves it alone, so Save sends what they chose. It stays set
+   * while a save runs, and a successful save of the form as it still is clears it.
    */
   edited: Schema.Boolean,
+  /** The form as it was submitted, while its save runs; `null` otherwise. */
+  submitted: Schema.NullOr(
+    Schema.Struct({ mode: LimitMode, amount: Schema.String, unit: LimitUnit }),
+  ),
   notice: SettingsNotice,
 });
 

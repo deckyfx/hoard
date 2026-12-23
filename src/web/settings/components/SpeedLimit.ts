@@ -44,6 +44,7 @@ const focusAmount = HtmlCommand.focus(AmountRef, () => SettingsMessage.FocusedAm
  */
 export const restoreSettings = (model: SettingsModel): SettingsModel => ({
   ...model,
+  submitted: null,
   notice: SettingsNotice.Idle(),
 });
 
@@ -73,6 +74,7 @@ export const SpeedLimitNoDeps = Html.component({
     unit: "MiB",
     error: null,
     edited: false,
+    submitted: null,
     notice: SettingsNotice.Idle(),
   }),
   update: {
@@ -114,8 +116,15 @@ export const SpeedLimitNoDeps = Html.component({
           : parseLimit($.model.amount, $.model.unit);
       if (!parsed.ok) return $.evolve({ error: parsed.error }).run(focusAmount);
       const settings: ServerSettings = { downloadSpeedLimit: parsed.bytes };
-      // Counted as unedited from here, so an edit made while the save runs is kept.
-      return $.evolve({ error: null, edited: false, notice: () => SettingsNotice.Idle() }).run(
+      // Kept as edited while the save runs, so no refetch replaces the draft before the server
+      // has taken it; what was sent is kept to compare with when the save succeeds.
+      const { mode, amount, unit } = $.model;
+      return $.evolve({
+        error: null,
+        edited: true,
+        submitted: () => ({ mode, amount, unit }),
+        notice: () => SettingsNotice.Idle(),
+      }).run(
         SaveSettings.make({ settings }).pipe(
           Command.match({
             onSuccess: (saved) => SettingsMessage.SucceededSaveSettings({ settings: saved }),
@@ -125,20 +134,29 @@ export const SpeedLimitNoDeps = Html.component({
         ),
       );
     },
-    // The controls are disabled while the save runs; should an edit still come in meanwhile, it
-    // is kept rather than replaced by the saved limit.
-    SucceededSaveSettings: ($, { settings }) =>
-      $.model.edited
-        ? $.evolve({ notice: () => SettingsNotice.Done({ text: savedText(settings) }) })
-        : $.evolve({
-            ...formOf(settings),
-            notice: () => SettingsNotice.Done({ text: savedText(settings) }),
-          }),
+    // The controls are disabled while the save runs. The form takes the saved limit only if it
+    // is still what was sent; an edit that came in meanwhile is kept, still unsaved.
+    SucceededSaveSettings: ($, { settings }) => {
+      const notice = () => SettingsNotice.Done({ text: savedText(settings) });
+      const sent = $.model.submitted;
+      const unchanged =
+        sent !== null &&
+        sent.mode === $.model.mode &&
+        sent.amount === $.model.amount &&
+        sent.unit === $.model.unit;
+      return unchanged
+        ? $.evolve({ ...formOf(settings), edited: false, submitted: null, notice })
+        : $.evolve({ submitted: null, notice });
+    },
     FailedSaveSettings: ($, { status, reason }) =>
       status === 401
         ? $.emit(SettingsEvents.LostSession())
         : // Not saved: the form still holds the person's choice, which a refetch must not replace.
-          $.evolve({ edited: true, notice: () => SettingsNotice.Refused({ reason }) }),
+          $.evolve({
+            edited: true,
+            submitted: null,
+            notice: () => SettingsNotice.Refused({ reason }),
+          }),
     ClickedApply: ($) =>
       $.evolve({ notice: () => SettingsNotice.Idle() }).run(
         ApplySettings.make().pipe(
