@@ -26,8 +26,8 @@ const formOf = ({ downloadSpeedLimit }: ServerSettings) =>
 /** What a save says it did. */
 const savedText = ({ downloadSpeedLimit }: ServerSettings): string =>
   downloadSpeedLimit === null
-    ? "Saved. Downloads are no longer limited as they start or resume."
-    : `Saved. Each download is limited to ${formatLimit(downloadSpeedLimit)} as it starts or resumes.`;
+    ? "Saved: Off. Downloads take the saved limit as they start or resume."
+    : `Saved: ${formatLimit(downloadSpeedLimit)} per download. Downloads take the saved limit as they start or resume.`;
 
 /** What applying says it did: the server counts the downloads it stopped and rescheduled. */
 const appliedText = (restarted: number): string =>
@@ -105,15 +105,17 @@ export const SpeedLimitNoDeps = Html.component({
     ChosePreset: ($, { bytes }) =>
       $.evolve({ mode: "limit", ...splitLimit(bytes), edited: true, error: null }),
     SubmittedSettings: ($) => {
-      // Not before the saved limit is known: the form's Off would overwrite one nobody saw.
-      if (!AsyncResult.isSuccess($.queries.settings)) return $.model;
+      // Not before the saved limit is known: the form's Off would overwrite one nobody saw. A
+      // limit read once stays known, even when a later refetch fails.
+      if (Option.isNone(AsyncResult.value($.queries.settings))) return $.model;
       const parsed =
         $.model.mode === "off"
           ? ({ ok: true, bytes: null } as const)
           : parseLimit($.model.amount, $.model.unit);
       if (!parsed.ok) return $.evolve({ error: parsed.error }).run(focusAmount);
       const settings: ServerSettings = { downloadSpeedLimit: parsed.bytes };
-      return $.evolve({ error: null, notice: () => SettingsNotice.Idle() }).run(
+      // Counted as unedited from here, so an edit made while the save runs is kept.
+      return $.evolve({ error: null, edited: false, notice: () => SettingsNotice.Idle() }).run(
         SaveSettings.make({ settings }).pipe(
           Command.match({
             onSuccess: (saved) => SettingsMessage.SucceededSaveSettings({ settings: saved }),
@@ -123,17 +125,20 @@ export const SpeedLimitNoDeps = Html.component({
         ),
       );
     },
-    // The form can't change while the save runs (its controls are disabled), so it takes the saved limit.
+    // The controls are disabled while the save runs; should an edit still come in meanwhile, it
+    // is kept rather than replaced by the saved limit.
     SucceededSaveSettings: ($, { settings }) =>
-      $.evolve({
-        ...formOf(settings),
-        edited: false,
-        notice: () => SettingsNotice.Done({ text: savedText(settings) }),
-      }),
+      $.model.edited
+        ? $.evolve({ notice: () => SettingsNotice.Done({ text: savedText(settings) }) })
+        : $.evolve({
+            ...formOf(settings),
+            notice: () => SettingsNotice.Done({ text: savedText(settings) }),
+          }),
     FailedSaveSettings: ($, { status, reason }) =>
       status === 401
         ? $.emit(SettingsEvents.LostSession())
-        : $.evolve({ notice: () => SettingsNotice.Refused({ reason }) }),
+        : // Not saved: the form still holds the person's choice, which a refetch must not replace.
+          $.evolve({ edited: true, notice: () => SettingsNotice.Refused({ reason }) }),
     ClickedApply: ($) =>
       $.evolve({ notice: () => SettingsNotice.Idle() }).run(
         ApplySettings.make().pipe(

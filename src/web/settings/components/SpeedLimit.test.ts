@@ -4,6 +4,8 @@ import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator, Story } from "effect/ui/testing";
 
 import { EVERY_STATE, eventually, type ServerSetup, testServer } from "../../testing.ts";
+import { ApiError } from "../../../domain/ApiError.ts";
+import { SaveSettings } from "../commands.ts";
 import { SettingsMessage, SpeedLimit, SpeedLimitNoDeps } from "./SpeedLimit.ts";
 
 const role = HtmlLocator.role;
@@ -76,7 +78,9 @@ describe("Speed limit: the form", () => {
         yield* eventually(
           page
             .expect(role("status"))
-            .toHaveText("Saved. Each download is limited to 1 MiB/s as it starts or resumes."),
+            .toHaveText(
+              "Saved: 1 MiB/s per download. Downloads take the saved limit as they start or resume.",
+            ),
         );
         expect(yield* savedLimit(server)).toBe(1024 ** 2);
         yield* eventually(page.expect(summary("Each download: 1 MiB/s")).toExist());
@@ -107,7 +111,7 @@ describe("Speed limit: the form", () => {
         yield* eventually(
           page
             .expect(role("status"))
-            .toHaveText("Saved. Downloads are no longer limited as they start or resume."),
+            .toHaveText("Saved: Off. Downloads take the saved limit as they start or resume."),
         );
         expect(yield* savedLimit(server)).toBeNull();
       }),
@@ -243,5 +247,37 @@ describe("Speed limit: a limit changed elsewhere", () => {
     expect(s.model.error).toBeNull();
     s.pipe(loaded(null)).send(SettingsMessage.SubmittedSettings());
     expect(s.model.error).not.toBeNull();
+  });
+
+  test("a failed refetch after a load keeps Save working with the limit read before", () => {
+    const s = Story.start(SpeedLimitNoDeps, {})
+      .pipe(loaded(1024 ** 2))
+      .loadFailed("settings", new ApiError({ status: 500, reason: "Down" }))
+      .send(SettingsMessage.ChangedAmount({ value: "abc" }))
+      .send(SettingsMessage.SubmittedSettings());
+    // Handled: the wrong number says so, where an ignored submit would say nothing.
+    expect(s.model.error).not.toBeNull();
+  });
+
+  test("an edit that comes in while a save runs is kept when the save succeeds", () => {
+    const s = Story.start(SpeedLimitNoDeps, {})
+      .pipe(loaded(null))
+      .send(SettingsMessage.ChosePreset({ bytes: 1024 ** 2 }))
+      .send(SettingsMessage.SubmittedSettings())
+      .keepPending(SaveSettings)
+      .send(SettingsMessage.ChangedAmount({ value: "5" }))
+      .send(SettingsMessage.SucceededSaveSettings({ settings: { downloadSpeedLimit: 1024 ** 2 } }));
+    expect([s.model.amount, s.model.unit, s.model.edited]).toEqual(["5", "MiB", true]);
+  });
+
+  test("a save the server refused leaves the form edited, so a refetch keeps it", () => {
+    const s = Story.start(SpeedLimitNoDeps, {})
+      .pipe(loaded(null))
+      .send(SettingsMessage.ChosePreset({ bytes: 1024 ** 2 }))
+      .send(SettingsMessage.SubmittedSettings())
+      .keepPending(SaveSettings)
+      .send(SettingsMessage.FailedSaveSettings({ status: 500, reason: "No" }))
+      .pipe(loaded(64 * 1024));
+    expect([s.model.mode, s.model.amount]).toEqual(["limit", "1"]);
   });
 });
