@@ -55,8 +55,13 @@ export const Batch = Schema.Struct({
   /** Names this batch's requests: replies carry it, and only they fill its slots. */
   id: Schema.Finite,
   action: Action,
-  /** A removal also deletes the finished files. */
-  deleteFiles: Schema.Boolean,
+  /**
+   * The targets whose file a removal also deletes: those finished when the
+   * question was asked, and only if the person ticked the box. Every other
+   * target is removed with `deleteFile=false`, so a job that finished while
+   * the question was open keeps its new file.
+   */
+  deleteFileIds: Schema.Array(Schema.String),
   targets: Schema.Array(Target),
   results: Schema.Array(Outcome),
 });
@@ -68,8 +73,11 @@ export const Batch = Schema.Struct({
 export const Removal = Schema.Struct({
   ids: Schema.Array(Schema.String),
   names: Schema.Array(Schema.String),
-  /** How many are finished, so have a file the checkbox may delete. */
-  finished: Schema.Finite,
+  /**
+   * The ones finished when the question was asked: the ones it counts as
+   * having a file, and the only ones whose file the checkbox deletes.
+   */
+  finishedIds: Schema.Array(Schema.String),
   scope: Schema.Literals(["row", "selected", "view"]),
   /** "Also delete the files from the server": unticked until the person ticks it. */
   deleteFiles: Schema.Boolean,

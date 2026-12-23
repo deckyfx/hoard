@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, type Layer, type Scope } from "effect";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+import { Locator, Story } from "effect/ui/testing";
 
 import { EVERY_STATE, eventually, type ServerSetup, testServer } from "../../testing.ts";
-import { SpeedLimit } from "./SpeedLimit.ts";
+import { SettingsMessage, SpeedLimit, SpeedLimitNoDeps } from "./SpeedLimit.ts";
 
 const role = HtmlLocator.role;
 const button = (name: string) => role("button", { name });
@@ -139,6 +139,25 @@ describe("Speed limit: the form", () => {
       }),
     ));
 
+  test("while a save runs, the form and Apply wait for it", () =>
+    play({}, (server, page) =>
+      Effect.gen(function* () {
+        const form = role("group", { name: "Download speed limit" });
+        const apply = button("Apply to running downloads now");
+        yield* eventually(page.expect(summary("Each download: Off")).toExist());
+        server.state.slow.set("/api/settings", 400);
+        yield* page.click(button("5 MiB/s"));
+        yield* page.click(button("Save"));
+        yield* page.expect(form).toHaveAttribute("disabled", "");
+        yield* page.expect(apply).toBeDisabled();
+        yield* eventually(page.expect(summary("Each download: 5 MiB/s")).toExist());
+        server.state.slow.clear();
+        yield* eventually(page.expect(form).toHaveAttribute("disabled", false));
+        yield* page.expect(apply).toBeDisabled(false);
+        yield* page.expect(speed).toHaveValue("5");
+      }),
+    ));
+
   test("a save the server fails says so in plain words", () =>
     play({}, (server, page) =>
       Effect.gen(function* () {
@@ -163,7 +182,7 @@ describe("Speed limit: applying to running downloads", () => {
         yield* eventually(
           page
             .expect(role("status"))
-            .toHaveText("Restarted 1 running download. Each continues from its partial file."),
+            .toHaveText("Rescheduled 1 running download with the new limit."),
         );
         expect(server.requests).toContain("POST /api/settings/apply");
       }),
@@ -174,8 +193,42 @@ describe("Speed limit: applying to running downloads", () => {
       Effect.gen(function* () {
         yield* page.click(button("Apply to running downloads now"));
         yield* eventually(
-          page.expect(role("status")).toHaveText("No download was running, so none was restarted."),
+          page.expect(role("status")).toHaveText("No running download was rescheduled."),
         );
       }),
     ));
+});
+
+describe("Speed limit: a limit changed elsewhere", () => {
+  /** The settings query answering with `bytes`, as each refetch does. */
+  const loaded = (bytes: number | null) => (s: Story.Steps<typeof SpeedLimitNoDeps>) =>
+    s.loaded("settings", { downloadSpeedLimit: bytes });
+
+  test("an untouched form follows each result, as when the speed card changed it", () => {
+    const s = Story.start(SpeedLimitNoDeps, {}).pipe(loaded(1024 ** 2));
+    expect([s.model.mode, s.model.amount, s.model.unit]).toEqual(["limit", "1", "MiB"]);
+    s.pipe(loaded(64 * 1024));
+    expect([s.model.mode, s.model.amount, s.model.unit]).toEqual(["limit", "64", "KiB"]);
+    s.pipe(loaded(null));
+    expect(s.model.mode).toBe("off");
+  });
+
+  test("an edited form keeps what was chosen, so Save sends it", () => {
+    const s = Story.start(SpeedLimitNoDeps, {})
+      .pipe(loaded(1024 ** 2))
+      .send(SettingsMessage.ChangedAmount({ value: "3" }))
+      .pipe(loaded(64 * 1024));
+    expect([s.model.amount, s.model.unit]).toEqual(["3", "MiB"]);
+    s.send(SettingsMessage.ChosePreset({ bytes: 5 * 1024 ** 2 })).pipe(loaded(null));
+    expect([s.model.mode, s.model.amount]).toEqual(["limit", "5"]);
+  });
+
+  test("a slow first result leaves what was typed while it loaded", () => {
+    const s = Story.start(SpeedLimitNoDeps, {})
+      .keepPending("settings")
+      .send(SettingsMessage.ChangedAmount({ value: "7" }))
+      .send(SettingsMessage.ChoseUnit({ unit: "KiB" }))
+      .pipe(loaded(1024 ** 2));
+    expect([s.model.mode, s.model.amount, s.model.unit]).toEqual(["limit", "7", "KiB"]);
+  });
 });

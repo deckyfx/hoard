@@ -42,26 +42,27 @@ export const removalSummary = (total: number, finished: number): string => {
 /** What the dialog asks, by how many it removes and from where. */
 export const removalWords = (removal: Removal): RemovalWords => {
   const total = removal.ids.length;
-  const unfinished = total - removal.finished;
+  const finished = removal.finishedIds.length;
+  const unfinished = total - finished;
   if (removal.scope === "row") {
     const name = removal.names[0] ?? "";
-    const finished = removal.finished > 0;
     return {
       title: "Remove this download?",
-      text: finished
-        ? `${name} leaves the list.`
-        : `${name} is stopped and leaves the list. Its partly downloaded file is deleted.`,
+      text:
+        finished > 0
+          ? `${name} leaves the list.`
+          : `${name} is stopped and leaves the list. Its partly downloaded file is deleted.`,
       confirm: "Remove download",
       keep: "Keep download",
-      deleteFiles: finished ? "Also delete the file from the server" : null,
+      deleteFiles: finished > 0 ? "Also delete the file from the server" : null,
       deleteHint: null,
       many: false,
     };
   }
   const deleteFiles =
-    removal.finished === 0
+    finished === 0
       ? null
-      : removal.finished === 1 && total === 1
+      : finished === 1 && total === 1
         ? "Also delete the file from the server"
         : "Also delete their files from the server";
   return {
@@ -69,7 +70,7 @@ export const removalWords = (removal: Removal): RemovalWords => {
       removal.scope === "view"
         ? "Clear the list?"
         : `Remove ${plural(total, "selected download")}?`,
-    text: `${removalSummary(total, removal.finished)}${
+    text: `${removalSummary(total, finished)}${
       unfinished > 0 ? " Partly downloaded files are deleted." : ""
     }`,
     confirm: removal.scope === "view" ? "Clear list" : `Remove ${plural(total, "download")}`,
@@ -77,8 +78,8 @@ export const removalWords = (removal: Removal): RemovalWords => {
     deleteFiles,
     deleteHint:
       deleteFiles !== null && unfinished > 0
-        ? `Only the ${plural(removal.finished, "finished job")} ${
-            removal.finished === 1 ? "has a file" : "have files"
+        ? `Only the ${plural(finished, "finished job")} ${
+            finished === 1 ? "has a file" : "have files"
           } to delete.`
         : null,
     many: total > 1,

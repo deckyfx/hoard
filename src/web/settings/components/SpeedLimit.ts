@@ -29,18 +29,18 @@ const savedText = ({ downloadSpeedLimit }: ServerSettings): string =>
     ? "Saved. Downloads are no longer limited as they start or resume."
     : `Saved. Each download is limited to ${formatLimit(downloadSpeedLimit)} as it starts or resumes.`;
 
-/** What applying says it did. */
+/** What applying says it did: the server counts the downloads it stopped and rescheduled. */
 const appliedText = (restarted: number): string =>
   restarted === 0
-    ? "No download was running, so none was restarted."
-    : `Restarted ${plural(restarted, "running download")}. Each continues from its partial file.`;
+    ? "No running download was rescheduled."
+    : `Rescheduled ${plural(restarted, "running download")} with the new limit.`;
 
 /** Focuses the number after a submit it failed. */
 const focusAmount = HtmlCommand.focus(AmountRef, () => SettingsMessage.FocusedAmount());
 
 /**
  * What Back and forward bring back: what is typed, and nothing said for a
- * moment. The form is filled again from the server only if it never was.
+ * moment. An untouched form follows the server's limit again as it loads.
  */
 export const restoreSettings = (model: SettingsModel): SettingsModel => ({
   ...model,
@@ -72,19 +72,22 @@ export const SpeedLimitNoDeps = Html.component({
     amount: "1",
     unit: "MiB",
     error: null,
-    loaded: false,
+    edited: false,
     notice: SettingsNotice.Idle(),
   }),
   update: {
+    // Each result refreshes an untouched form, as when the speed card changed the limit; an
+    // edited one, even one typed in before the first result came, stays as it is.
     LoadedSettings: ($, { settings }) =>
-      $.model.loaded ? $.model : $.evolve({ ...formOf(settings), error: null, loaded: true }),
+      $.model.edited ? $.model : $.evolve({ ...formOf(settings), error: null }),
     ChoseMode: ($, { mode }) =>
-      $.evolve({ mode, error: (error) => (mode === "off" ? null : error) }),
+      $.evolve({ mode, edited: true, error: (error) => (mode === "off" ? null : error) }),
     // Typing only clears an error, once the number is right; leaving the field says what is wrong.
     ChangedAmount: ($, { value }) =>
       $.evolve({
         mode: "limit",
         amount: value,
+        edited: true,
         error: (error) =>
           error !== null && limitError(value, $.model.unit) === null ? null : error,
       }),
@@ -96,9 +99,11 @@ export const SpeedLimitNoDeps = Html.component({
     ChoseUnit: ($, { unit }) =>
       $.evolve({
         unit,
+        edited: true,
         error: (error) => (error === null ? null : limitError($.model.amount, unit)),
       }),
-    ChosePreset: ($, { bytes }) => $.evolve({ mode: "limit", ...splitLimit(bytes), error: null }),
+    ChosePreset: ($, { bytes }) =>
+      $.evolve({ mode: "limit", ...splitLimit(bytes), edited: true, error: null }),
     SubmittedSettings: ($) => {
       const parsed =
         $.model.mode === "off"
@@ -116,10 +121,11 @@ export const SpeedLimitNoDeps = Html.component({
         ),
       );
     },
+    // The form can't change while the save runs (its controls are disabled), so it takes the saved limit.
     SucceededSaveSettings: ($, { settings }) =>
       $.evolve({
         ...formOf(settings),
-        loaded: true,
+        edited: false,
         notice: () => SettingsNotice.Done({ text: savedText(settings) }),
       }),
     FailedSaveSettings: ($, { status, reason }) =>

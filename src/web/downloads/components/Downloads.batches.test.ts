@@ -400,7 +400,7 @@ const model = (fields: Partial<Model> = {}): Model => ({
 const pending = {
   id: 2,
   action: "pause" as const,
-  deleteFiles: false,
+  deleteFileIds: [],
   targets: [
     { id: "a", name: "a.iso" },
     { id: "b", name: "b.iso" },

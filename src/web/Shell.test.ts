@@ -7,7 +7,7 @@ import { Locator, TestHost } from "effect/ui/testing";
 import { version } from "../../package.json" with { type: "json" };
 import { App } from "./App.ts";
 import { AppRoute } from "./routes.ts";
-import { NARROW, Shell } from "./Shell.ts";
+import { NARROW, Shell, ShellEvents } from "./Shell.ts";
 import type { Prefs } from "./shell/Preferences.ts";
 import { EVERY_STATE, eventually, type ServerSetup, testServer } from "./testing.ts";
 
@@ -162,6 +162,36 @@ describe("Shell: the Settings section and the speed limit", () => {
             .expect(Locator.inside(Locator.tag("main"), Locator.attr("data-version")))
             .toHaveText(VERSION),
         );
+      }),
+    ));
+
+  test("a sign-in that ends on the About page, whose page asks nothing, returns to the sign-in form", () =>
+    run({ jobs: EVERY_STATE, url: "/settings/about" }, (server) =>
+      Effect.gen(function* () {
+        const page = yield* mountApp;
+        yield* eventually(page.expect(role("heading", { name: "About", level: 1 })).toExist());
+        yield* Effect.promise(() => server.expireSession());
+        // The shell's job poll, within a second and a half, gets a 401.
+        yield* eventually(page.expect(role("heading", { name: "Sign in" })).toExist());
+      }),
+    ));
+
+  test("a 401 from the shell's settings query on the About page says the sign-in is gone", () =>
+    run({}, (server) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() => server.expireSession());
+        // The jobs and keys fail otherwise, so only the settings find the sign-in gone.
+        server.state.fail.set("/api/jobs", 500);
+        server.state.fail.set("/api/keys", 500);
+        const page = yield* mountShell(
+          { theme: "system", collapsed: false, folded: [] },
+          AppRoute.About(),
+        );
+        yield* eventually(
+          Effect.sync(() => expect(page.root.emitted).toContainEqual(ShellEvents.LostSession())),
+        );
+        expect(server.requests).toContain("GET /api/settings");
+        server.state.fail.clear();
       }),
     ));
 

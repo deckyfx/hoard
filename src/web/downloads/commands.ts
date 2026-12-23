@@ -63,7 +63,10 @@ export class RemoveJob extends Command.Service<RemoveJob>()("downloads/RemoveJob
   );
 }
 
-/** One request per target of a batch, each carrying the batch's id. */
+/**
+ * One request per target of a batch, each carrying the batch's id. A removal
+ * deletes a target's file only if the batch names it in `deleteFileIds`.
+ */
 export const batchRequests = (batch: typeof Batch.Type) => {
   const action = batch.action;
   return action === "remove"
@@ -71,7 +74,7 @@ export const batchRequests = (batch: typeof Batch.Type) => {
         RemoveJob.make({
           id: target.id,
           name: target.name,
-          deleteFile: batch.deleteFiles,
+          deleteFile: batch.deleteFileIds.includes(target.id),
           batch: batch.id,
         }),
       )

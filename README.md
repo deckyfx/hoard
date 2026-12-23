@@ -118,9 +118,9 @@ curl -b "hoard_session=..." -H "Origin: http://127.0.0.1:3000" -H "Content-Type:
 ```
 
 A low limit makes the restart check easy: start a large download, stop and start Hoard, and
-watch it continue from where it was. In the dashboard the limit is set under Manage >
-Settings, or from the Limit control on the total-speed card; the status bar shows it while
-one is set.
+watch it continue from where it was. In the dashboard the limit is set in the sidebar under
+**Settings → Speed limit** (`/settings/speed-limit`), or from the Limit control on the
+total-speed card; the status bar shows it while one is set.
 
 Behind a proxy, forward the browser's own host with its port (nginx
 `$http_host`, not `$host`); see `deploy/README.md`.

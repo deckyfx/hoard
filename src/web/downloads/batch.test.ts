@@ -150,7 +150,7 @@ describe("the files of a removal", () => {
 
 describe("recordResult", () => {
   test("keeps the first answer per target and ignores strangers", () => {
-    const batch = { id: 1, action: "remove" as const, deleteFiles: false, targets, results: [] };
+    const batch = { id: 1, action: "remove" as const, deleteFileIds: [], targets, results: [] };
     const once = recordResult(batch, done("0"));
     expect(recordResult(once, refused("0", "late")).results).toEqual([done("0")]);
     expect(recordResult(once, done("9")).results).toEqual([done("0")]);
@@ -162,7 +162,7 @@ describe("expireBatch", () => {
     const batch = {
       id: 1,
       action: "pause" as const,
-      deleteFiles: false,
+      deleteFileIds: [],
       targets,
       results: [done("1")],
     };
@@ -204,7 +204,7 @@ describe("starting a bulk action", () => {
     expect(next?.batch).toEqual({
       id: 5,
       action: "pause",
-      deleteFiles: false,
+      deleteFileIds: [],
       targets: [{ id: "run", name: "run.iso" }],
       results: [],
     });
@@ -219,12 +219,12 @@ describe("starting a bulk action", () => {
     expect(planRun(busy, jobs, "pause")).toBeNull();
   });
 
-  test("a removal asks first, counting the finished ones, the checkbox unticked", () => {
+  test("a removal asks first, noting the finished ones, the checkbox unticked", () => {
     expect(askRemoval({ ...INITIAL, actionError: "old" }, jobs, "view").actionError).toBeNull();
     expect(askRemoval(INITIAL, jobs, "view").confirming).toEqual({
       ids: ["run", "wait", "end"],
       names: ["run.iso", "wait.iso", "end.iso"],
-      finished: 1,
+      finishedIds: ["end"],
       scope: "view",
       deleteFiles: false,
     });
@@ -237,28 +237,45 @@ describe("starting a bulk action", () => {
     expect(askRemoval(busy, [jobs[0]!], "row").confirming?.ids).toEqual(["run"]);
   });
 
-  test("a confirmed removal becomes a batch, deleting files only if asked and any are finished", () => {
+  test("a confirmed removal becomes a batch, deleting files only if asked, of the finished ones", () => {
     const removal = {
       ids: ["a", "b"],
       names: ["a.iso"],
-      finished: 1,
+      finishedIds: ["a"],
       scope: "selected" as const,
       deleteFiles: true,
     };
     const next = confirmedBatch({ ...INITIAL, confirming: removal }, removal);
     expect(next?.confirming).toBeNull();
     expect(next?.batch.action).toBe("remove");
-    expect(next?.batch.deleteFiles).toBe(true);
+    expect(next?.batch.deleteFileIds).toEqual(["a"]);
     expect(next?.batch.targets).toEqual([
       { id: "a", name: "a.iso" },
       // A missing name falls back to the id.
       { id: "b", name: "b" },
     ]);
-    expect(confirmedBatch(INITIAL, { ...removal, deleteFiles: false })?.batch.deleteFiles).toBe(
-      false,
-    );
+    expect(
+      confirmedBatch(INITIAL, { ...removal, deleteFiles: false })?.batch.deleteFileIds,
+    ).toEqual([]);
     const busy = startBatch(INITIAL, "pause", [{ id: "x", name: "x" }]);
     expect(confirmedBatch(busy, removal)).toBeNull();
+  });
+
+  test("a job that finishes while the question is open keeps its file", () => {
+    const mixed = [
+      job({ id: "run", fileName: "run.iso", state: "downloading" }),
+      job({ id: "end", fileName: "end.iso", state: "done" }),
+    ];
+    const asked = askRemoval(INITIAL, mixed, "selected");
+    const removal = asked.confirming;
+    if (removal === null) throw new Error("no question");
+    // "run" finishes now, after the question; the box is ticked and the removal confirmed.
+    const next = confirmedBatch(asked, { ...removal, deleteFiles: true });
+    if (next === null) throw new Error("no batch");
+    expect(batchRequests(next.batch).map(({ args }) => args)).toEqual([
+      { id: "run", name: "run.iso", deleteFile: false, batch: 1 },
+      { id: "end", name: "end.iso", deleteFile: true, batch: 1 },
+    ]);
   });
 
   test("stopping the wait reports the silent targets as no answer", () => {
@@ -272,29 +289,27 @@ describe("starting a bulk action", () => {
 });
 
 describe("batchRequests", () => {
-  test("a removal sends one RemoveJob per target, each with the batch's file choice", () => {
-    for (const deleteFiles of [true, false]) {
-      const requests = batchRequests({
-        id: 4,
-        action: "remove",
-        deleteFiles,
-        targets,
-        results: [],
-      });
-      expect(requests.map(({ name, args }) => ({ name, args }))).toEqual(
-        targets.map(({ id, name }) => ({
-          name: "downloads/RemoveJob",
-          args: { id, name, deleteFile: deleteFiles, batch: 4 },
-        })),
-      );
-    }
+  test("a removal sends one RemoveJob per target, deleting the file of only those the batch names", () => {
+    const requests = batchRequests({
+      id: 4,
+      action: "remove",
+      deleteFileIds: ["1"],
+      targets,
+      results: [],
+    });
+    expect(requests.map(({ name, args }) => ({ name, args }))).toEqual(
+      targets.map(({ id, name }) => ({
+        name: "downloads/RemoveJob",
+        args: { id, name, deleteFile: id === "1", batch: 4 },
+      })),
+    );
   });
 
   test("pause and resume send one ControlJob per target", () => {
     const requests = batchRequests({
       id: 5,
       action: "pause",
-      deleteFiles: true,
+      deleteFileIds: ["0", "1", "2"],
       targets,
       results: [],
     });

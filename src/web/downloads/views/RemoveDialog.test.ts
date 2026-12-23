@@ -6,7 +6,7 @@ import { removalSummary, removalWords } from "./RemoveDialog.ts";
 const removal = (fields: Partial<Removal>): Removal => ({
   ids: ["a"],
   names: ["a.iso"],
-  finished: 0,
+  finishedIds: [],
   scope: "row",
   deleteFiles: false,
   ...fields,
@@ -36,7 +36,7 @@ describe("removalWords", () => {
   });
 
   test("one finished row: it leaves the list, and the checkbox offers its file", () => {
-    const words = removalWords(removal({ finished: 1 }));
+    const words = removalWords(removal({ finishedIds: ["a"] }));
     expect(words.text).toBe("a.iso leaves the list.");
     expect(words.deleteFiles).toBe("Also delete the file from the server");
   });
@@ -46,7 +46,7 @@ describe("removalWords", () => {
       removal({
         ids: ["a", "b", "c"],
         names: ["a", "b", "c"],
-        finished: 2,
+        finishedIds: ["a", "b"],
         scope: "view",
       }),
     );
@@ -63,7 +63,7 @@ describe("removalWords", () => {
 
   test("Remove selected names how many; no checkbox when none is finished", () => {
     const words = removalWords(
-      removal({ ids: ["a", "b"], names: ["a", "b"], finished: 0, scope: "selected" }),
+      removal({ ids: ["a", "b"], names: ["a", "b"], finishedIds: [], scope: "selected" }),
     );
     expect(words.title).toBe("Remove 2 selected downloads?");
     expect(words.confirm).toBe("Remove 2 downloads");

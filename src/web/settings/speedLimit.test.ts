@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import { SPEED_LIMIT } from "../../domain/Settings.ts";
 import { formatLimit, LIMIT_PRESETS, parseLimit, splitLimit } from "./speedLimit.ts";
 
 describe("speed limit words", () => {
@@ -21,6 +22,36 @@ describe("speed limit words", () => {
   test("splits a limit into the form's number and unit", () => {
     expect(splitLimit(256 * 1024)).toEqual({ amount: "256", unit: "KiB" });
     expect(splitLimit(5 * 1024 ** 2)).toEqual({ amount: "5", unit: "MiB" });
+    expect(splitLimit(1.25 * 1024 ** 2)).toEqual({ amount: "1.25", unit: "MiB" });
+    // Half a MiB/s is below one MiB/s, so it reads in KiB/s.
+    expect(splitLimit(512 * 1024)).toEqual({ amount: "512", unit: "KiB" });
+  });
+
+  test("fills the form without loss where two decimals can't hold the limit", () => {
+    expect(splitLimit(1500)).toEqual({ amount: "1.46484375", unit: "KiB" });
+    expect(splitLimit(1024 ** 2 + 1)).toEqual({ amount: "1024.0009765625", unit: "KiB" });
+    // The words stay at two decimals.
+    expect(formatLimit(1500)).toBe("1.46 KiB/s");
+  });
+
+  test("saving the form unchanged stores the same bytes", () => {
+    const limits = [
+      SPEED_LIMIT.min,
+      SPEED_LIMIT.min + 1,
+      1500,
+      65_537,
+      1024 ** 2 - 1,
+      1024 ** 2 + 1,
+      1_572_864,
+      123_456_789,
+      SPEED_LIMIT.max - 1,
+      SPEED_LIMIT.max,
+      ...LIMIT_PRESETS,
+    ];
+    for (const bytes of limits) {
+      const { amount, unit } = splitLimit(bytes);
+      expect(parseLimit(amount, unit)).toEqual({ ok: true, bytes });
+    }
   });
 });
 

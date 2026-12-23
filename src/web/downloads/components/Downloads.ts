@@ -156,7 +156,8 @@ export const DownloadsNoDeps = Html.component({
             RemoveJob.make({
               id,
               name: confirming.names[index] ?? id,
-              deleteFile: confirming.deleteFiles,
+              // Only a job finished when asked has a file the box may delete.
+              deleteFile: confirming.deleteFiles && confirming.finishedIds.includes(id),
               batch: null,
             }),
           ),

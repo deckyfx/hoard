@@ -1,7 +1,9 @@
 /**
  * The speed limit form: Off, or a number and a unit with a few presets, then
  * Save, and Apply to running downloads now. One fieldset with a legend, radios
- * with their labels after them, and the number's error tied to it.
+ * with their labels after them, and the number's error tied to it. While a
+ * save runs the fieldset is disabled, so nothing typed then is lost when the
+ * saved limit fills the form, and Apply waits for the save.
  */
 import { Html } from "effect/ui/html";
 
@@ -138,21 +140,24 @@ export const limitForm = (h: H, model: SettingsModel, state: LimitFormState) => 
         .attrs({ novalidate: "", "aria-labelledby": headingId })
         .on("submit", SettingsMessage.SubmittedSettings())
         .children(
-          h.fieldset.class("space-y-3").children(
-            h.legend.class(LABEL).children("Download speed limit"),
-            h.p
-              .class(HINT)
-              .attr("id", hintId)
-              .children(
-                "Applies to each download on its own, as it starts or resumes. ",
-                `Now: ${state.saved === undefined ? "…" : formatLimit(state.saved)}${
-                  state.saved === null || state.saved === undefined ? "" : " per download"
-                }.`,
-              ),
-            radio(h, "off", "Off", model.mode === "off", hintId),
-            radio(h, "limit", "Limit each download to", model.mode === "limit", hintId),
-            h.div.class("space-y-3 pl-6.5").children(amountRow(h, model), presets(h, model)),
-          ),
+          h.fieldset
+            .class("space-y-3 disabled:opacity-60")
+            .attr("disabled", state.saving ? "" : undefined)
+            .children(
+              h.legend.class(LABEL).children("Download speed limit"),
+              h.p
+                .class(HINT)
+                .attr("id", hintId)
+                .children(
+                  "Applies to each download on its own, as it starts or resumes. ",
+                  `Now: ${state.saved === undefined ? "…" : formatLimit(state.saved)}${
+                    state.saved === null || state.saved === undefined ? "" : " per download"
+                  }.`,
+                ),
+              radio(h, "off", "Off", model.mode === "off", hintId),
+              radio(h, "limit", "Limit each download to", model.mode === "limit", hintId),
+              h.div.class("space-y-3 pl-6.5").children(amountRow(h, model), presets(h, model)),
+            ),
           // Always in the page, so screen readers hear what appears in it.
           liveRegion(h, "status").children(
             SettingsNotice.match(model.notice, {
@@ -177,13 +182,14 @@ export const limitForm = (h: H, model: SettingsModel, state: LimitFormState) => 
               busyLabel: "Restarting…",
               icon: "refresh",
               busy: state.applying,
+              disabled: state.saving,
               onClick: SettingsMessage.ClickedApply(),
             }),
           ),
           h.p
             .class(`text-xs ${HINT}`)
             .children(
-              "Applying restarts the running downloads; each continues from its partial file.",
+              "Applying restarts the running downloads with the new limit. Most continue where they stopped; one from a server that can't resume starts over.",
             ),
         ),
     );

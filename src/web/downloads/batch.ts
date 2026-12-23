@@ -191,7 +191,7 @@ export const startBatch = (
   model: Model,
   action: JobAction,
   targets: ReadonlyArray<typeof Target.Type>,
-  deleteFiles = false,
+  deleteFileIds: ReadonlyArray<string> = [],
 ): Model & { readonly batch: typeof Batch.Type } => {
   const id = model.batchCount + 1;
   return {
@@ -202,7 +202,7 @@ export const startBatch = (
     trackingEnded: false,
     menuFor: null,
     batchCount: id,
-    batch: { id, action, deleteFiles, targets, results: [] },
+    batch: { id, action, deleteFileIds, targets, results: [] },
   };
 };
 
@@ -226,8 +226,8 @@ export const planRun = (
 };
 
 /**
- * The model asking before removing `jobs`: how many, how many are finished,
- * and the checkbox unticked; menus closed and the last row error gone. Nothing
+ * The model asking before removing `jobs`: how many, which are finished now
+ * (the files the checkbox may delete), and the checkbox unticked; menus closed and the last row error gone. Nothing
  * is asked for nothing to remove, or for a bulk removal while another bulk
  * action still waits; a row's own removal may go meanwhile.
  */
@@ -245,7 +245,7 @@ export const askRemoval = (
         confirming: {
           ids: jobs.map((job) => job.id),
           names: jobs.map(jobName),
-          finished: jobs.filter((job) => job.state === "done").length,
+          finishedIds: jobs.filter((job) => job.state === "done").map((job) => job.id),
           scope,
           deleteFiles: false,
         },
@@ -253,7 +253,9 @@ export const askRemoval = (
 
 /**
  * The confirmed bulk removal's batch: its targets stay with the action until
- * each has answered. `null` while another bulk action still waits.
+ * each has answered. With the box ticked it deletes the files of the jobs
+ * that were finished when asked, and no other. `null` while another bulk
+ * action still waits.
  */
 export const confirmedBatch = (
   model: Model,
@@ -265,5 +267,5 @@ export const confirmedBatch = (
         { ...model, confirming: null },
         "remove",
         removal.ids.map((id, index) => ({ id, name: removal.names[index] ?? id })),
-        removal.deleteFiles && removal.finished > 0,
+        removal.deleteFiles ? removal.finishedIds : [],
       );

@@ -186,7 +186,7 @@ describe("Downloads: With selected", () => {
       }),
     ));
 
-  test("Remove selected… with its box ticked deletes each selected job's file", () =>
+  test("Remove selected… with its box ticked deletes the files of only the finished ones", () =>
     play({ jobs: EVERY_STATE }, (server, page) =>
       Effect.gen(function* () {
         yield* eventually(page.expect(jobRows).toHaveCount(5));
@@ -199,9 +199,10 @@ describe("Downloads: With selected", () => {
         yield* page.click(deleteFiles);
         yield* page.click(button("Remove 2 downloads"));
         yield* eventually(page.expect(Locator.attr("data-report", "success")).toExist());
+        // The unfinished one is sent without it: should it finish meanwhile, its file stays.
         expect(sent(server.requests, /^DELETE/)).toEqual([
           "DELETE /api/jobs/done?deleteFile=true",
-          "DELETE /api/jobs/downloading?deleteFile=true",
+          "DELETE /api/jobs/downloading?deleteFile=false",
         ]);
         yield* eventually(page.expect(jobRows).toHaveCount(3));
       }),
@@ -258,9 +259,15 @@ describe("Downloads: Clear list", () => {
                 "Removed 6 jobs. Files deleted: 1, already missing: 1, partial files deleted: 4.",
               ),
           );
-          const deletes = sent(server.requests, /^DELETE/);
-          expect(deletes).toHaveLength(6);
-          expect(deletes.every((request) => request.endsWith("deleteFile=true"))).toBe(true);
+          // Only the jobs finished when asked are sent with deleteFile=true.
+          expect(sent(server.requests, /^DELETE/)).toEqual([
+            "DELETE /api/jobs/done?deleteFile=true",
+            "DELETE /api/jobs/downloading?deleteFile=false",
+            "DELETE /api/jobs/failed?deleteFile=false",
+            "DELETE /api/jobs/gone?deleteFile=true",
+            "DELETE /api/jobs/paused?deleteFile=false",
+            "DELETE /api/jobs/queued?deleteFile=false",
+          ]);
           yield* eventually(page.expect(Locator.text("No downloads yet.")).toExist());
         }),
     ));

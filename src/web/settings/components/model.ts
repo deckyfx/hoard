@@ -17,7 +17,7 @@ export const LimitMode = Schema.Literals(["off", "limit"]);
 
 /** Facts the Speed limit page reacts to. */
 export const SettingsMessage = UiSchema.TaggedEnum({
-  /** The server's settings arrived: the form starts from them, once. */
+  /** The server's settings arrived: an untouched form follows them; an edited one stays. */
   LoadedSettings: { settings: ServerSettings },
   ChoseMode: { mode: LimitMode },
   ChangedAmount: { value: Schema.String },
@@ -58,8 +58,12 @@ export const SettingsModel = Schema.Struct({
   unit: LimitUnit,
   /** What is wrong with the number, once it was left or submitted. */
   error: Schema.NullOr(Schema.String),
-  /** The form was filled from the server; later loads leave what is typed alone. */
-  loaded: Schema.Boolean,
+  /**
+   * The person changed the form since it last showed the server's limit: a
+   * later load leaves it alone, so Save sends what they chose. Cleared by a
+   * successful save.
+   */
+  edited: Schema.Boolean,
   notice: SettingsNotice,
 });
 

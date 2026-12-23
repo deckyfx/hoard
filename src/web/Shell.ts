@@ -20,7 +20,9 @@ import { GetSettings } from "./settings/queries/GetSettings.ts";
 import { SettingsApi } from "./settings/services/SettingsApi.ts";
 import { GetSession } from "./session/queries/GetSession.ts";
 import { SessionApi, SessionState } from "./session/services/SessionApi.ts";
+import { isSignedOut } from "./shared/request.ts";
 import { pushSample } from "./shared/Sparkline.ts";
+import type { ApiError } from "../domain/ApiError.ts";
 import { Notice } from "../ui/Notice.ts";
 import { FOCUS } from "../ui/tokens.ts";
 import { panel, topBar, viewHeader } from "./shell/Panel.ts";
@@ -108,6 +110,14 @@ const prefsOf = (model: typeof Model.Type, change: Partial<Prefs>): Prefs => ({
   folded: change.folded ?? model.folded,
 });
 
+/**
+ * Says the sign-in is gone when one of the shell's own queries finds it so. A
+ * page's queries say it too, but a page with none of its own, such as About,
+ * relies on these.
+ */
+const lostSession = (result: AsyncResult.AsyncResult<unknown, ApiError>) =>
+  Option.exists(AsyncResult.error(result), isSignedOut) ? ShellMessage.LostSession() : undefined;
+
 /** The page that isn't there. */
 const notFound = (h: H) =>
   panel(
@@ -141,10 +151,11 @@ export const ShellNoDeps = Html.component({
   message: ShellMessage,
   events: ShellEvents,
   queries: {
+    // Public, so it never finds the sign-in gone.
     health: { query: GetHealth, args: () => ({}) },
-    jobs: { query: ListJobs, args: () => ({}) },
-    keys: { query: ListKeys, args: () => ({}) },
-    settings: { query: GetSettings, args: () => ({}) },
+    jobs: { query: ListJobs, args: () => ({}), onChange: lostSession },
+    keys: { query: ListKeys, args: () => ({}), onChange: lostSession },
+    settings: { query: GetSettings, args: () => ({}), onChange: lostSession },
   },
   // A drawer or menu left open doesn't come back with Back and forward.
   restore: (model) => ({ ...model, drawer: false, openMenu: null }),

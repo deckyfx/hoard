@@ -27,17 +27,30 @@ export const LIMIT_PRESETS: ReadonlyArray<number> = [
 /** A number with at most two decimals, without trailing zeros: `1.5`, `64`. */
 const trim = (value: number): string => String(Math.round(value * 100) / 100);
 
-/** A limit split into what the form shows: MiB from 1 MiB/s up, KiB below. */
-export const splitLimit = (bytes: number): { readonly amount: string; readonly unit: LimitUnit } =>
-  bytes >= FACTOR.MiB
-    ? { amount: trim(bytes / FACTOR.MiB), unit: "MiB" }
-    : { amount: trim(bytes / FACTOR.KiB), unit: "KiB" };
+/** Whether two decimals of `unit` hold `bytes` exactly: a whole number of hundredths of it. */
+const exact = (bytes: number, unit: LimitUnit): boolean => (bytes * 100) % FACTOR[unit] === 0;
 
-/** A limit in words: `Off`, `64 KiB/s`, `1.5 MiB/s`. */
+/**
+ * A limit split into what the form shows, without loss, so saving the form
+ * unchanged stores the same bytes: the largest unit that is at most the limit
+ * and holds it exactly in two decimals (1.5 MiB/s, 512 KiB/s). Else the
+ * smallest unit, with every decimal it takes: 1500 bytes is 1.46484375 KiB/s.
+ * A KiB is 2^10 bytes, so that is ten decimals at most.
+ */
+export const splitLimit = (
+  bytes: number,
+): { readonly amount: string; readonly unit: LimitUnit } => {
+  const unit =
+    LIMIT_UNITS.toReversed().find((each) => bytes >= FACTOR[each] && exact(bytes, each)) ??
+    LIMIT_UNITS[0];
+  return { amount: String(bytes / FACTOR[unit]), unit };
+};
+
+/** A limit in words, to two decimals at most: `Off`, `64 KiB/s`, `1.5 MiB/s`, `1.46 KiB/s`. */
 export const formatLimit = (bytes: number | null): string => {
   if (bytes === null) return "Off";
-  const { amount, unit } = splitLimit(bytes);
-  return `${amount} ${unit}/s`;
+  const unit: LimitUnit = bytes >= FACTOR.MiB ? "MiB" : "KiB";
+  return `${trim(bytes / FACTOR[unit])} ${unit}/s`;
 };
 
 /** A typed limit, read: its bytes per second, or what is wrong with it in plain words. */
