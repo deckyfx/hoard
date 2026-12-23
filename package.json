@@ -1,5 +1,6 @@
 {
   "name": "hoard",
+  "version": "0.1.0",
   "module": "src/server/index.ts",
   "type": "module",
   "private": true,

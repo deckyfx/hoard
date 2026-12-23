@@ -78,5 +78,17 @@ export const makeJobRepository = (db: BunSQLiteDatabase): JobRepository["Service
         // The update is committed by now, so a busy log only warns.
         return changes.cookies === null ? Effect.andThen(emptyLog, updated) : updated;
       }),
+
+    remove: (id) =>
+      Effect.suspend(() => {
+        const [row] = db
+          .delete(jobs)
+          .where(eq(jobs.id, id))
+          .returning({ cookies: jobs.cookies })
+          .all();
+        if (!row) return Effect.succeed(false);
+        // Committed by now; the row's cookies may still be in the log.
+        return row.cookies === null ? Effect.succeed(true) : Effect.as(emptyLog, true);
+      }),
   };
 };

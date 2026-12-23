@@ -17,7 +17,7 @@ const USAGE = `Usage:
   hoard admin remove <username>
   hoard key create <name>
   hoard key list
-  hoard key revoke <name>
+  hoard key delete <name>
 
 Every key may use the jobs API; keys are managed by an admin.
 "admin set" reads the password from the terminal without echo, or from stdin
@@ -72,11 +72,11 @@ const formatTable = (rows: ReadonlyArray<ReadonlyArray<string>>): string => {
 /** Keys as an aligned table. */
 const formatKeys = (keys: ReadonlyArray<ApiKeyInfo>): string =>
   formatTable([
-    ["NAME", "CREATED", "LAST USED", "REVOKED"],
-    ...keys.map((key) => [key.name, key.createdAt, key.lastUsedAt ?? "-", key.revokedAt ?? "-"]),
+    ["NAME", "CREATED", "LAST USED"],
+    ...keys.map((key) => [key.name, key.createdAt, key.lastUsedAt ?? "-"]),
   ]);
 
-/** Runs `hoard key <create|list|revoke> …`. */
+/** Runs `hoard key <create|list|delete> …`. */
 const runKeyCommand = Effect.fnUntraced(function* (
   args: ReadonlyArray<string>,
 ): Effect.fn.Return<void, never, ApiKeys> {
@@ -88,16 +88,18 @@ const runKeyCommand = Effect.fnUntraced(function* (
     const all = yield* ApiKeys.use((keys) => keys.list);
     return yield* Console.log(all.length === 0 ? "No API keys." : formatKeys(all));
   }
-  if (action !== "create" && action !== "revoke") {
+  // `revoke` is gone, not an alias: a key is deleted now, and saying so avoids
+  // the belief that a revoked key is still kept.
+  if (action !== "create" && action !== "delete") {
     return yield* fail(`Unknown command: ${action}\n\n${USAGE}`);
   }
   if (name === undefined) return yield* fail(`${action} needs a key name\n\n${USAGE}`);
   const keys = yield* ApiKeys;
 
-  if (action === "revoke") {
-    return Option.isSome(yield* keys.revoke(name))
-      ? yield* Console.log(`Revoked key "${name}". Its jobs carry on.`)
-      : yield* fail(`No active key is named "${name}".`);
+  if (action === "delete") {
+    return Option.isSome(yield* keys.remove(name))
+      ? yield* Console.log(`Deleted key "${name}". Its jobs carry on.`)
+      : yield* fail(`No key is named "${name}".`);
   }
   if (!NAME.test(name)) return yield* fail(`Invalid key name: ${JSON.stringify(name)}\n\n${USAGE}`);
   return yield* keys.create(name).pipe(

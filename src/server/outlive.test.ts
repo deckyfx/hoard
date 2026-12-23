@@ -1,6 +1,6 @@
 /**
  * The owner's rule: a job never depends on the key or session that created it.
- * Revoking a key, signing out, a password reset or removing an admin only stops
+ * Deleting a key, signing out, a password reset or removing an admin only stops
  * that caller from watching and from making new requests. Its jobs keep their
  * state, stay listed and controllable by everyone else, and can still finish.
  */
@@ -153,7 +153,7 @@ interface Ending {
 }
 
 const ENDINGS: Readonly<Record<string, Ending>> = {
-  "its key is revoked from the dashboard": {
+  "its key is deleted from the dashboard": {
     creator: async () => ({ key: TEST_KEY }),
     end: async (w) => {
       const cookie = await signIn(w.app);
@@ -161,9 +161,9 @@ const ENDINGS: Readonly<Record<string, Ending>> = {
     },
     password: TEST_ADMIN.password,
   },
-  "its key is revoked from the command line": {
+  "its key is deleted from the command line": {
     creator: async () => ({ key: TEST_KEY }),
-    end: (w) => w.runtime.runPromise(ApiKeys.use((keys) => keys.revoke("laptop"))).then(() => {}),
+    end: (w) => w.runtime.runPromise(ApiKeys.use((keys) => keys.remove("laptop"))).then(() => {}),
     password: TEST_ADMIN.password,
   },
   "its admin signs out": {
@@ -232,7 +232,7 @@ const FINISHED: ReadonlySet<JobState> = new Set(["done", "failed", "cancelled"])
 /**
  * Opens a watch response the test relies on: it must be a live stream that has
  * sent its first event, so an error answer or a stream that closed at once
- * cannot pass as "ended because of the revoke".
+ * cannot pass as "ended because the key was deleted".
  */
 const openStream = async (response: Response): Promise<ReadableStreamDefaultReader<Uint8Array>> => {
   expect(response.status).toBe(200);

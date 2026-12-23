@@ -13,8 +13,10 @@ import {
   type EngineProgress,
   type EngineRequest,
 } from "../ports/DownloadEngine.ts";
+import { DEFAULT_SETTINGS, type ServerSettings } from "../../domain/Settings.ts";
 import { type JobRecord, JobRepository } from "../ports/JobRepository.ts";
 import { Jobs } from "../ports/Jobs.ts";
+import { Settings } from "../ports/Settings.ts";
 
 /** Who adds the jobs of tests that do not care. */
 export const CREATOR: JobCreator = { createdBy: "test", createdByKeyId: null };
@@ -98,9 +100,10 @@ export const memoryRepository = () => {
   const records = new Map<string, JobRecord>();
   /**
    * After `skip` good calls of `list`, the next `fail` ones die, and so do the
-   * next `updates` calls of `update`.
+   * next `updates` calls of `update`, the next `removes` calls of `remove` and
+   * the next `finds` calls of `find`.
    */
-  const faults = { skip: 0, fail: 0, updates: 0 };
+  const faults = { skip: 0, fail: 0, updates: 0, removes: 0, finds: 0 };
   /** How often `find` was called. */
   const calls = { find: 0 };
   const layer = Layer.succeed(JobRepository, {
@@ -108,6 +111,10 @@ export const memoryRepository = () => {
     find: (id) =>
       Effect.sync(() => {
         calls.find += 1;
+        if (faults.finds > 0) {
+          faults.finds -= 1;
+          throw new Error("Storage is unavailable");
+        }
         return Option.fromUndefinedOr(records.get(id));
       }),
     list: Effect.sync(() => {
@@ -133,8 +140,32 @@ export const memoryRepository = () => {
         records.set(id, next);
         return Effect.succeed(next);
       }),
+    remove: (id) =>
+      Effect.suspend(() => {
+        if (faults.removes > 0) {
+          faults.removes -= 1;
+          return Effect.die(new Error("Storage is unavailable"));
+        }
+        return Effect.succeed(records.delete(id));
+      }),
   });
   return { records, faults, calls, layer };
+};
+
+/**
+ * Settings in memory. `control.fails` makes reading them throw inside
+ * `Effect.sync`, a defect, as the SQLite store does on a read or decode error.
+ */
+export const memorySettings = (initial: ServerSettings = DEFAULT_SETTINGS) => {
+  const control = { current: initial, fails: false };
+  const layer = Layer.succeed(Settings, {
+    get: Effect.sync(() => {
+      if (control.fails) throw new Error("Storage is unavailable");
+      return control.current;
+    }),
+    set: (next) => Effect.sync(() => (control.current = next)),
+  });
+  return { control, layer };
 };
 
 /** A job core running for one test, with `await` helpers. */

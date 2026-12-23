@@ -19,12 +19,14 @@ import {
 import {
   type Cookie,
   type CreateJob,
+  FileRefused,
   InvalidJobState,
   isFinished,
   type Job,
   JobNotFound,
   type JobState,
   LIMITS,
+  type RemovedFile,
   UrlRefused,
 } from "../../domain/Job.ts";
 import {
@@ -40,9 +42,11 @@ import {
   type ListedJob,
 } from "../ports/JobRepository.ts";
 import { Jobs } from "../ports/Jobs.ts";
+import { Settings } from "../ports/Settings.ts";
 import { type CookiesUnreadable, makeCookieCipher } from "./cookieCipher.ts";
 import { sanitizeFileName } from "./fileName.ts";
 import { HostGuard } from "./hostGuard.ts";
+import { deletePublishedFile } from "./publishedFile.ts";
 
 /** Settings of the job core itself. */
 export interface JobCoreOptions {
@@ -70,6 +74,15 @@ interface Slot {
   fiber?: Fiber.Fiber<void>;
 }
 
+/** What watchers hear: a job as it was just saved, or that it was removed. */
+type Change =
+  { readonly _tag: "Saved"; readonly job: Job } | { readonly _tag: "Removed"; readonly id: string };
+
+/** A {@link Change} that carries a job. */
+type Saved = Extract<Change, { readonly _tag: "Saved" }>;
+
+const saved = (job: Job): Change => ({ _tag: "Saved", job });
+
 /** The fields clients may see. Listed one by one so nothing else slips out. */
 const toJob = (record: JobRecord | ListedJob): Job => ({
   id: record.id,
@@ -85,6 +98,12 @@ const toJob = (record: JobRecord | ListedJob): Job => ({
   createdBy: record.createdBy,
   createdByKeyId: record.createdByKeyId,
 });
+
+/**
+ * The kind of a defect, safe to log: its message can quote stored values, such
+ * as a URL or cookie, so only the error's class name is used.
+ */
+const defectKind = (defect: unknown): string => (defect instanceof Error ? defect.name : "defect");
 
 /** States in which a job was running when the server stopped. */
 const INTERRUPTED: ReadonlyArray<JobState> = ["downloading", "resolving", "post-processing"];
@@ -129,22 +148,28 @@ const validate = (input: CreateJob): Effect.Effect<URL, UrlRefused> => {
  */
 export const jobCoreLayer = (
   options: JobCoreOptions,
-): Layer.Layer<Jobs, never, JobRepository | DownloadEngine | HostGuard> =>
+): Layer.Layer<Jobs, never, JobRepository | DownloadEngine | HostGuard | Settings> =>
   Layer.effect(
     Jobs,
     Effect.gen(function* () {
       const repository = yield* JobRepository;
       const engine = yield* DownloadEngine;
       const guard = yield* HostGuard;
+      const settings = yield* Settings;
       const scope = yield* Effect.scope;
       const cipher = yield* makeCookieCipher(options.secret);
       /** Serializes state changes. A running job never takes it. */
       const lock = yield* Semaphore.make(1);
-      const changes = yield* PubSub.unbounded<Job>();
+      const changes = yield* PubSub.unbounded<Change>();
       const wake = yield* Queue.sliding<void>(1);
       const active = new Map<string, Slot>();
       /** How jobs ended, where storage has not accepted that yet. */
       const unrecorded = new Map<string, JobPatch>();
+      /**
+       * Jobs a restart stopped but could not start again. The scheduler queues
+       * each one that is still recorded as downloading, so it runs again.
+       */
+      const stranded = new Set<string>();
       const downloadDir = resolve(options.downloadDir);
 
       mkdirSync(downloadDir, { recursive: true });
@@ -163,7 +188,7 @@ export const jobCoreLayer = (
       const save = (id: string, patch: JobPatch): Effect.Effect<JobRecord> =>
         repository.update(id, patch).pipe(
           Effect.orDie,
-          Effect.tap((record) => PubSub.publish(changes, toJob(record))),
+          Effect.tap((record) => PubSub.publish(changes, saved(toJob(record)))),
           Effect.uninterruptible,
         );
 
@@ -178,6 +203,7 @@ export const jobCoreLayer = (
       const engineRequest = (
         record: JobRecord | ListedJob,
         cookies: ReadonlyArray<Cookie>,
+        speedLimit: number | null = null,
       ): EngineRequest => ({
         jobId: record.id,
         url: record.url,
@@ -186,7 +212,26 @@ export const jobCoreLayer = (
         referer: record.referer,
         userAgent: record.userAgent,
         cookies,
+        speedLimit,
       });
+
+      /** The limit last read, used when storage cannot be read right now. */
+      let lastSpeedLimit: number | null = null;
+      /**
+       * The speed limit as it is set now, read as each download starts or
+       * resumes. A storage hiccup must neither fail the download, which would
+       * delete its partial file, nor drop a limit the admin set: the last one
+       * read is used, and the next start reads again.
+       */
+      const currentSpeedLimit = settings.get.pipe(
+        Effect.map(({ downloadSpeedLimit }) => (lastSpeedLimit = downloadSpeedLimit)),
+        // Storage failures are defects (see the Settings port), in the store and its fake.
+        Effect.catchDefect((defect) =>
+          Effect.logWarning(
+            `The speed limit could not be read (${defectKind(defect)}); the last one read is used`,
+          ).pipe(Effect.as(lastSpeedLimit)),
+        ),
+      );
 
       const discard = (record: JobRecord | ListedJob) => engine.discard(engineRequest(record, []));
 
@@ -231,7 +276,8 @@ export const jobCoreLayer = (
             }),
           );
           const cookies = record.cookies ? yield* cipher.open(record.id, record.cookies) : [];
-          yield* engine.download(engineRequest(record, cookies)).pipe(
+          const speedLimit = yield* currentSpeedLimit;
+          yield* engine.download(engineRequest(record, cookies, speedLimit)).pipe(
             Stream.runForEach((progress) =>
               // A snapshot is only for display. If storage refuses it, the bytes
               // are safe and the next snapshot replaces it, so the download goes on.
@@ -311,9 +357,8 @@ export const jobCoreLayer = (
                 : failure.value.reason;
           } else {
             // Messages of defects can quote stored values, so log only the kind.
-            const defect = Cause.squash(exit.cause);
             yield* Effect.logError(
-              `Job ${record.id} failed: ${defect instanceof Error ? defect.name : "defect"}`,
+              `Job ${record.id} failed: ${defectKind(Cause.squash(exit.cause))}`,
             );
           }
           yield* discard(record).pipe(
@@ -344,18 +389,30 @@ export const jobCoreLayer = (
           ),
         );
 
+      /** Runs a job that is recorded as downloading, in a slot of its own. */
+      const startRun = (record: JobRecord) =>
+        Effect.gen(function* () {
+          const slot: Slot = {};
+          active.set(record.id, slot);
+          slot.fiber = yield* Effect.forkIn(run(record), scope);
+        });
+
       /** Gives free slots to queued jobs, oldest first. */
       const fill = lock.withPermit(
         Effect.gen(function* () {
           for (const id of unrecorded.keys()) yield* flush(id);
+          for (const id of stranded) {
+            const record = yield* repository.find(id);
+            if (Option.isSome(record) && record.value.state === "downloading" && !active.has(id)) {
+              yield* save(id, { state: "queued", speedBps: 0 });
+            }
+            stranded.delete(id);
+          }
           if (active.size >= options.concurrency) return;
           for (const record of yield* repository.list) {
             if (active.size >= options.concurrency) return;
             if (record.state !== "queued" || active.has(record.id)) continue;
-            const started = yield* save(record.id, { state: "downloading", error: null });
-            const slot: Slot = {};
-            active.set(record.id, slot);
-            slot.fiber = yield* Effect.forkIn(run(started), scope);
+            yield* startRun(yield* save(record.id, { state: "downloading", error: null }));
           }
         }),
       );
@@ -371,6 +428,71 @@ export const jobCoreLayer = (
       /** Runs a state change alone, then lets the queue move on. */
       const change = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E> =>
         lock.withPermit(effect).pipe(Effect.ensuring(schedule), Effect.uninterruptible);
+
+      /**
+       * Stops a running download and starts it again in the same slot, so it
+       * reads the settings anew and continues its partial file. Whether it did:
+       * a download that finished or failed while it was stopped is not started.
+       * If anything fails after the stop, the download would stay recorded as
+       * downloading with nothing running it, and the scheduler starts only queued
+       * jobs: so it is handed to the scheduler to be queued again, and counts as
+       * not restarted. Must run under the lock.
+       */
+      const restart = (id: string) =>
+        stop(id).pipe(
+          Effect.andThen(
+            Effect.gen(function* () {
+              yield* flush(id);
+              const record = yield* repository.find(id);
+              if (Option.isNone(record) || record.value.state !== "downloading") return false;
+              yield* startRun(record.value);
+              return true;
+            }).pipe(
+              Effect.catchCause((cause) => {
+                stranded.add(id);
+                return Effect.logError(
+                  `Job ${id}: could not be restarted (${defectKind(Cause.squash(cause))}); it is queued again`,
+                ).pipe(Effect.as(false));
+              }),
+            ),
+          ),
+        );
+
+      /**
+       * Deletes a finished job's file, only inside the download folder. A file
+       * that is gone already is `missing`; one Hoard may not delete fails the
+       * removal before anything changes.
+       */
+      const deleteFinishedFile = (record: JobRecord) =>
+        Effect.sync(() => deletePublishedFile(downloadDir, record.fileName)).pipe(
+          Effect.flatMap((outcome): Effect.Effect<RemovedFile, FileRefused> =>
+            outcome.kind === "refused"
+              ? Effect.fail(new FileRefused({ reason: outcome.reason }))
+              : Effect.succeed(outcome.kind),
+          ),
+        );
+
+      /**
+       * Whether another done job claims the same file name. Every job publishes
+       * into the one download folder, so the name alone names the file. A file can
+       * outlive the job that first published it under its name: the owner deleted
+       * it by hand and a newer job published the name again. The file on disk may
+       * then be the newer job's, so removing the older job keeps it. This simple
+       * rule is preferred to storing file identities; at worst a file stays that
+       * the owner can delete by hand.
+       */
+      const claimedByAnother = (record: JobRecord) =>
+        repository.list.pipe(
+          Effect.map((records) =>
+            records.some(
+              (other) =>
+                record.fileName !== null &&
+                other.id !== record.id &&
+                other.state === "done" &&
+                other.fileName === record.fileName,
+            ),
+          ),
+        );
 
       /** The job, if its state allows the change. */
       const findIn = (id: string, allowed: (state: JobState) => boolean) =>
@@ -456,7 +578,7 @@ export const jobCoreLayer = (
                   return yield* new UrlRefused({ reason: "Too many unfinished jobs" });
                 }
                 yield* repository.insert(record);
-                yield* PubSub.publish(changes, toJob(record));
+                yield* PubSub.publish(changes, saved(toJob(record)));
               }),
             );
             return toJob(record);
@@ -504,6 +626,44 @@ export const jobCoreLayer = (
             }),
           ),
 
+        remove: (id, { deleteFile }) =>
+          change(
+            Effect.gen(function* () {
+              yield* find(id);
+              yield* stop(id);
+              // It may have finished while it was being stopped: then it counts as
+              // finished, and its file is kept or deleted as asked.
+              yield* flush(id);
+              const record = yield* find(id);
+              let file: RemovedFile = "partial-deleted";
+              if (record.state === "done") {
+                // First: a refused file leaves the job as it was. A file another done
+                // job claims by name may be that job's, so it is kept.
+                file =
+                  deleteFile && !(yield* claimedByAnother(record))
+                    ? yield* deleteFinishedFile(record)
+                    : "kept";
+              } else if (!isFinished(record.state) && record.state !== "paused") {
+                // Recorded as stopped before anything is deleted, as a cancel is: if
+                // deleting fails, or Hoard stops here, the job stays and can be removed again.
+                yield* save(id, { state: "paused", speedBps: 0 });
+              }
+              // Partial files and the note under .hoard; never a published file. The
+              // record goes last, so nothing is left behind that no job points to.
+              yield* discard(record);
+              yield* repository.remove(id);
+              unrecorded.delete(id);
+              yield* PubSub.publish(changes, { _tag: "Removed", id });
+              return { removed: true, file } as const;
+            }),
+          ),
+
+        restartRunning: change(
+          Effect.suspend(() =>
+            Effect.forEach([...active.keys()], restart, { concurrency: "unbounded" }),
+          ).pipe(Effect.map((restarted) => restarted.filter(Boolean).length)),
+        ),
+
         watch: (id) =>
           Stream.unwrap(
             Effect.gen(function* () {
@@ -513,7 +673,14 @@ export const jobCoreLayer = (
               );
               return Stream.succeed(toJob(record)).pipe(
                 Stream.concat(
-                  Stream.fromSubscription(subscription).pipe(Stream.filter((job) => job.id === id)),
+                  Stream.fromSubscription(subscription).pipe(
+                    Stream.filter((next) =>
+                      next._tag === "Saved" ? next.job.id === id : next.id === id,
+                    ),
+                    // A removed job has nothing more to tell.
+                    Stream.takeWhile((next): next is Saved => next._tag === "Saved"),
+                    Stream.map((next) => next.job),
+                  ),
                 ),
                 Stream.takeUntil((job) => isFinished(job.state)),
                 // Keeps draining for a client that stops reading; old snapshots

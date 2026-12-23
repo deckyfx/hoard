@@ -29,5 +29,7 @@ export class JobRepository extends Context.Service<
     /** Oldest first. */
     readonly list: Effect.Effect<ReadonlyArray<ListedJob>>;
     update(id: string, patch: JobPatch): Effect.Effect<JobRecord, JobNotFound>;
+    /** Deletes the job's record, cookies included. `false` when there was none. */
+    remove(id: string): Effect.Effect<boolean>;
   }
 >()("hoard/JobRepository") {}

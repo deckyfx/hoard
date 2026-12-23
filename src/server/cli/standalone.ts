@@ -5,7 +5,7 @@ import { Health } from "../../domain/Health.ts";
 /** What `hoard --help` prints, and what an unknown command is told. */
 export const USAGE = `Usage:
   hoard                serve (also: hoard serve)
-  hoard key ...        create, list or revoke API keys
+  hoard key ...        create, list or delete API keys
   hoard admin ...      set, list or remove admins
   hoard healthcheck    exit 0 when the local server answers, else 1 with the reason
   hoard help           print this

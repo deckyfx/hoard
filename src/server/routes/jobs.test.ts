@@ -1,11 +1,20 @@
+import { treaty } from "@elysiajs/eden";
 import { describe, expect, test } from "bun:test";
 import { Effect, Layer, ManagedRuntime, Stream } from "effect";
 
-import { type Job, LIMITS } from "../../domain/Job.ts";
+import { FileRefused, type Job, JobNotFound, LIMITS } from "../../domain/Job.ts";
 import { createApp } from "../app.ts";
 import { ApiKeys } from "../ports/ApiKeys.ts";
 import { Jobs } from "../ports/Jobs.ts";
-import { memoryStorage, TEST_KEY, TEST_OTHER_KEY, testRuntime } from "../testing.ts";
+import {
+  call,
+  memoryStorage,
+  signIn,
+  TEST_KEY,
+  TEST_ORIGIN,
+  TEST_OTHER_KEY,
+  testRuntime,
+} from "../testing.ts";
 
 const job: Job = {
   id: "j1",
@@ -35,6 +44,8 @@ const paused = () => {
         pause: () => Effect.die("unused"),
         resume: () => Effect.die("unused"),
         cancel: () => Effect.die("unused"),
+        remove: () => Effect.die("unused"),
+        restartRunning: Effect.die("unused"),
         watch: () =>
           Stream.succeed(job).pipe(
             Stream.concat(Stream.never),
@@ -43,9 +54,9 @@ const paused = () => {
       }),
     ),
   );
-  /** Revokes `laptop` as the command line does, from outside the routes. */
-  const revoke = () => runtime.runPromise(ApiKeys.use((keys) => keys.revoke("laptop")));
-  return { state, revoke, app: createApp(runtime, { recheckMillis: 20 }) };
+  /** Deletes `laptop` as the command line does, from outside the routes. */
+  const deleteKey = () => runtime.runPromise(ApiKeys.use((keys) => keys.remove("laptop")));
+  return { state, deleteKey, app: createApp(runtime, { recheckMillis: 20 }) };
 };
 
 /** Reads a response body until the server ends it. */
@@ -133,6 +144,8 @@ describe("request limits", () => {
             pause: () => Effect.die("unused"),
             resume: () => Effect.die("unused"),
             cancel: () => Effect.die("unused"),
+            remove: () => Effect.die("unused"),
+            restartRunning: Effect.die("unused"),
             watch: () => Stream.succeed(job),
           }),
         ),
@@ -314,11 +327,125 @@ describe("event stream", () => {
     expect((await gone()).status).toBe(200);
   });
 
-  test("ends when the key is revoked from another process", async () => {
-    const { state, app, reader, revoke } = await open();
-    await revoke();
+  test("ends when the key is deleted from another process", async () => {
+    const { state, app, reader, deleteKey } = await open();
+    await deleteKey();
     await drain(reader);
     expect(state.released).toBe(true);
     await app.stop(true);
+  });
+});
+
+describe("removing a job", () => {
+  /** Jobs that record each removal; `refuse` makes the file one Hoard may not delete. */
+  const removals = (refuse = false) => {
+    const calls: Array<{ readonly id: string; readonly deleteFile: boolean }> = [];
+    const runtime = ManagedRuntime.make(
+      Layer.merge(
+        memoryStorage,
+        Layer.succeed(Jobs, {
+          create: () => Effect.die("unused"),
+          get: () => Effect.succeed(job),
+          list: Effect.succeed([job]),
+          pause: () => Effect.die("unused"),
+          resume: () => Effect.die("unused"),
+          cancel: () => Effect.die("unused"),
+          remove: (id, { deleteFile }) => {
+            if (id !== job.id) return Effect.fail(new JobNotFound({ id }));
+            if (refuse) return Effect.fail(new FileRefused({ reason: "The file is a link" }));
+            calls.push({ id, deleteFile });
+            return Effect.succeed({
+              removed: true,
+              file: deleteFile ? "deleted" : "kept",
+            } as const);
+          },
+          restartRunning: Effect.die("unused"),
+          watch: () => Stream.succeed(job),
+        }),
+      ),
+    );
+    return { calls, app: createApp(runtime) };
+  };
+
+  test("any key or the admin may remove, and deleteFile is read from the query", async () => {
+    const { calls, app } = removals();
+    const byKey = await call(app, "/api/jobs/j1", { method: "DELETE", key: TEST_KEY });
+    expect(byKey.status).toBe(200);
+    expect(await byKey.json()).toEqual({ removed: true, file: "kept" });
+    const byOther = await call(app, "/api/jobs/j1?deleteFile=true", {
+      method: "DELETE",
+      key: TEST_OTHER_KEY,
+    });
+    expect(await byOther.json()).toEqual({ removed: true, file: "deleted" });
+    const cookie = await signIn(app);
+    const byAdmin = await call(app, "/api/jobs/j1?deleteFile=false", {
+      method: "DELETE",
+      cookie,
+      origin: TEST_ORIGIN,
+    });
+    expect(byAdmin.status).toBe(200);
+    expect(calls).toEqual([
+      { id: "j1", deleteFile: false },
+      { id: "j1", deleteFile: true },
+      { id: "j1", deleteFile: false },
+    ]);
+  });
+
+  test("refuses a signed-in remove from another site, and one without a caller", async () => {
+    const { calls, app } = removals();
+    const cookie = await signIn(app);
+    for (const origin of [undefined, "http://evil.example"]) {
+      const response = await call(app, "/api/jobs/j1?deleteFile=true", {
+        method: "DELETE",
+        cookie,
+        ...(origin ? { origin } : {}),
+      });
+      expect(response.status).toBe(403);
+    }
+    expect((await call(app, "/api/jobs/j1", { method: "DELETE" })).status).toBe(401);
+    expect((await call(app, "/api/jobs/j1", { method: "DELETE", key: "hk_nope" })).status).toBe(
+      401,
+    );
+    expect(calls).toEqual([]);
+  });
+
+  test("checks the caller before the query, then refuses another deleteFile value", async () => {
+    const { calls, app } = removals();
+    const anonymous = await call(app, "/api/jobs/j1?deleteFile=yes", { method: "DELETE" });
+    expect(anonymous.status).toBe(401);
+    const byKey = await call(app, "/api/jobs/j1?deleteFile=yes", {
+      method: "DELETE",
+      key: TEST_KEY,
+    });
+    expect(byKey.status).toBe(422);
+    expect(await byKey.json()).toEqual({
+      error: "InvalidQuery",
+      detail: "deleteFile must be true or false",
+    });
+    expect(calls).toEqual([]);
+  });
+
+  test("answers 404 for no such job and 409 for a file Hoard may not delete", async () => {
+    const missing = await call(removals().app, "/api/jobs/nope", {
+      method: "DELETE",
+      key: TEST_KEY,
+    });
+    expect(missing.status).toBe(404);
+    const refused = await call(removals(true).app, "/api/jobs/j1?deleteFile=true", {
+      method: "DELETE",
+      key: TEST_KEY,
+    });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: "FileRefused", detail: "The file is a link" });
+  });
+
+  test("is typed for Eden clients", async () => {
+    const { app } = removals();
+    const api = treaty(app, { headers: { authorization: `Bearer ${TEST_KEY}` } }).api;
+    const { data, status } = await api.jobs({ id: "j1" }).delete(undefined, {
+      query: { deleteFile: "true" },
+    });
+    expect(status).toBe(200);
+    expect(data).toEqual({ removed: true, file: "deleted" });
   });
 });

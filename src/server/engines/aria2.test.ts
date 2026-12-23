@@ -26,7 +26,14 @@ import { Layer } from "effect";
 
 import { jobsLayerWith } from "../jobs/index.ts";
 import type { Lookup } from "../jobs/hostGuard.ts";
-import { cookie, CREATOR, memoryRepository, request, startJobs } from "../jobs/testKit.testing.ts";
+import {
+  cookie,
+  CREATOR,
+  memoryRepository,
+  memorySettings,
+  request,
+  startJobs,
+} from "../jobs/testKit.testing.ts";
 import { content, startFixture, startTrap } from "./fixture.testing.ts";
 
 setDefaultTimeout(60_000);
@@ -96,6 +103,7 @@ afterAll(async () => {
 const setup = (options: { lookup?: Lookup; aria2cPath?: string; concurrency?: number } = {}) => {
   const downloadDir = mkdtempSync(join(root, "downloads-"));
   const repository = memoryRepository();
+  const settings = memorySettings();
   const start = () => {
     const jobs = startJobs(
       jobsLayerWith(
@@ -107,14 +115,14 @@ const setup = (options: { lookup?: Lookup; aria2cPath?: string; concurrency?: nu
           concurrency: options.concurrency ?? 3,
         },
         { lookup: options.lookup ?? lookup, retryWaitSeconds: 0 },
-      ).pipe(Layer.provide(repository.layer)),
+      ).pipe(Layer.provide(repository.layer), Layer.provide(settings.layer)),
     );
     cleanups.push(jobs.dispose);
     return jobs;
   };
   const staging = (id: string) => join(downloadDir, ".hoard", "partial", id);
   const file = (name: string) => new Uint8Array(readFileSync(join(downloadDir, name)));
-  return { downloadDir, repository, start, staging, file };
+  return { downloadDir, repository, settings, start, staging, file };
 };
 
 const url = (path: string, host = "a.test") => `http://${host}:${fixture.port}${path}`;
@@ -545,6 +553,53 @@ describe("pause, restart and cancel", () => {
     expect(aria2Processes()).toEqual([]);
     expect(existsSync(test.staging(id))).toBe(false);
     expect(existsSync(join(test.downloadDir, "slow.bin"))).toBe(false);
+  });
+
+  test("the speed limit reaches aria2's command line, and applying it restarts aria2", async () => {
+    const test = setup();
+    test.settings.control.current = { downloadSpeedLimit: 200_000 };
+    const { jobs, id } = await startSlow(test);
+    const limits = () =>
+      aria2Processes().map(({ command }) => /--max-download-limit=(\d+)/.exec(command)?.[1]);
+    expect(limits()).toEqual(["200000"]);
+
+    test.settings.control.current = { downloadSpeedLimit: null };
+    expect(await jobs.run((service) => service.restartRunning)).toBe(1);
+    expect(limits()).toEqual([undefined]);
+    await jobs.until(id, (next) => next.state === "done");
+    // It continued its partial file rather than starting again.
+    expect(ranges()[0]).toMatch(/^bytes=[1-9]\d*-/);
+    expect(Bun.SHA256.hash(test.file("slow.bin"), "hex")).toBe(
+      Bun.SHA256.hash(content(SIZE), "hex"),
+    );
+  });
+
+  test("removing a running job stops aria2 and leaves no file behind", async () => {
+    const test = setup();
+    const { jobs, id } = await startSlow(test);
+    const removed = await jobs.run((service) => service.remove(id, { deleteFile: true }));
+    expect(removed).toEqual({ removed: true, file: "partial-deleted" });
+    expect(aria2Processes()).toEqual([]);
+    expect(existsSync(test.staging(id))).toBe(false);
+    expect(readdirSync(test.downloadDir).filter((name) => name !== ".hoard")).toEqual([]);
+    expect(existsSync(join(test.downloadDir, ".hoard", "finished", id))).toBe(false);
+    expect(test.repository.records.has(id)).toBe(false);
+  });
+
+  test("removing a finished job deletes its file only when asked", async () => {
+    const test = setup();
+    const jobs = test.start();
+    const kept = await download(jobs, url("/file/kept.bin?size=1000"));
+    const deleted = await download(jobs, url("/file/deleted.bin?size=1000"));
+    expect(await jobs.run((service) => service.remove(kept.id, { deleteFile: false }))).toEqual({
+      removed: true,
+      file: "kept",
+    });
+    expect(await jobs.run((service) => service.remove(deleted.id, { deleteFile: true }))).toEqual({
+      removed: true,
+      file: "deleted",
+    });
+    expect(readdirSync(test.downloadDir).sort()).toEqual([".hoard", "kept.bin"]);
   });
 
   test("an aria2 killed from outside fails the job and cleans up", async () => {

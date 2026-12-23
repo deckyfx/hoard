@@ -3,6 +3,7 @@ import { Layer } from "effect";
 import { aria2EngineLayer } from "../engines/aria2.ts";
 import type { JobRepository } from "../ports/JobRepository.ts";
 import type { Jobs } from "../ports/Jobs.ts";
+import type { Settings } from "../ports/Settings.ts";
 import { hostGuardLayer, type Lookup } from "./hostGuard.ts";
 import { jobCoreLayer } from "./service.ts";
 
@@ -28,7 +29,7 @@ export interface JobsOverrides {
 export const jobsLayerWith = (
   config: JobsConfig,
   overrides: JobsOverrides,
-): Layer.Layer<Jobs, never, JobRepository> =>
+): Layer.Layer<Jobs, never, JobRepository | Settings> =>
   jobCoreLayer(config).pipe(
     Layer.provide(
       aria2EngineLayer({
@@ -42,5 +43,5 @@ export const jobsLayerWith = (
   );
 
 /** The job core over the aria2 engine. */
-export const jobsLayer = (config: JobsConfig): Layer.Layer<Jobs, never, JobRepository> =>
+export const jobsLayer = (config: JobsConfig): Layer.Layer<Jobs, never, JobRepository | Settings> =>
   jobsLayerWith(config, {});

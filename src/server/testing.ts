@@ -106,6 +106,19 @@ const fakeJobs = Layer.sync(Jobs, () => {
     pause: (id) => move(id, ["queued", "downloading"], "paused"),
     resume: (id) => move(id, ["paused"], "queued"),
     cancel: (id) => move(id, ["queued", "downloading", "paused"], "cancelled"),
+    // Files are not modelled: a finished job's file is "deleted" whenever asked.
+    remove: (id, { deleteFile }) =>
+      get(id).pipe(
+        Effect.map((job) => {
+          jobs.delete(id);
+          const file = job.state !== "done" ? "partial-deleted" : deleteFile ? "deleted" : "kept";
+          return { removed: true, file } as const;
+        }),
+      ),
+    // Restarting leaves a running job running, so only the count changes.
+    restartRunning: Effect.sync(
+      () => [...jobs.values()].filter((job) => job.state === "downloading").length,
+    ),
     // Emits the current job and ends.
     watch: (id) => Stream.fromEffect(get(id)),
   };

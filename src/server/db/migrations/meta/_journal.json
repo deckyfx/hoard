@@ -15,6 +15,13 @@
       "when": 1797857902023,
       "tag": "0001_auth",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797992071103,
+      "tag": "0002_keys_deleted_settings",
+      "breakpoints": true
     }
   ]
 }

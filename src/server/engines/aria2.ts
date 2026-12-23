@@ -177,6 +177,9 @@ const launch = (
         "--human-readable=false",
         "--truncate-console-readout=false",
         "--enable-color=false",
+        // One process per download, so this limit is this download's alone. Read
+        // when it starts or resumes: a running aria2 keeps the limit it began with.
+        ...(request.speedLimit === null ? [] : [`--max-download-limit=${request.speedLimit}`]),
         ...(cookies === null ? [] : ["--load-cookies=/dev/fd/3"]),
       ],
       {

@@ -1,4 +1,4 @@
-import { Cause, Effect, Exit, type ManagedRuntime, Option } from "effect";
+import { Cause, Effect, Exit, type ManagedRuntime, Option, Schema } from "effect";
 import { Elysia } from "elysia";
 
 import {
@@ -19,16 +19,22 @@ import {
   type SetupDone,
   type SetupKeyWrong,
 } from "../../domain/Auth.ts";
-import type { InvalidJobState, JobNotFound, UrlRefused } from "../../domain/Job.ts";
+import type { FileRefused, InvalidJobState, JobNotFound, UrlRefused } from "../../domain/Job.ts";
 import { Admins, type AdminSession } from "../ports/Admins.ts";
 import { ApiKeys } from "../ports/ApiKeys.ts";
 import type { Jobs } from "../ports/Jobs.ts";
+import type { Settings } from "../ports/Settings.ts";
 
-/** Runtime the routes run their effects on. */
-export type ApiRuntime = ManagedRuntime.ManagedRuntime<Jobs | ApiKeys | Admins, never>;
+/** A query parameter has a value the route does not take. `reason` is safe to show. */
+export class InvalidQuery extends Schema.TaggedError<InvalidQuery>()("InvalidQuery", {
+  reason: Schema.String,
+}) {}
 
 /** Services a route's effect may use. */
-type Services = Jobs | ApiKeys | Admins;
+type Services = Jobs | ApiKeys | Admins | Settings;
+
+/** Runtime the routes run their effects on. */
+export type ApiRuntime = ManagedRuntime.ManagedRuntime<Services, never>;
 
 /** Body of every failed API response. */
 export interface ErrorBody {
@@ -44,6 +50,8 @@ export type Failure =
   | ApiKeyNotFound
   | JobNotFound
   | InvalidJobState
+  | FileRefused
+  | InvalidQuery
   | UrlRefused
   | TooManyStreams
   | LoginFailed
@@ -63,10 +71,12 @@ const STATUS = {
   JobNotFound: 404,
   ApiKeyNotFound: 404,
   InvalidJobState: 409,
+  FileRefused: 409,
   ApiKeyExists: 409,
   SetupDone: 409,
   InvalidUsername: 422,
   InvalidPassword: 422,
+  InvalidQuery: 422,
   TooManyStreams: 429,
   LoginThrottled: 429,
   LoginBusy: 429,
@@ -99,11 +109,12 @@ const describe = (failure: Failure): string => {
       return "That is not the setup key this server issued when it started";
     case "InvalidUsername":
     case "InvalidPassword":
+    case "InvalidQuery":
       return failure.reason;
     case "JobNotFound":
       return "No such job";
     case "ApiKeyNotFound":
-      return `No active key is named "${failure.keyName}"`;
+      return `No key is named "${failure.keyName}"`;
     case "ApiKeyExists":
       return `A key named "${failure.keyName}" already exists`;
     case "TooManyStreams":
@@ -114,6 +125,8 @@ const describe = (failure: Failure): string => {
       return "Too many sign-ins at once; try again shortly";
     case "InvalidJobState":
       return `Not possible while the job is ${failure.state}`;
+    case "FileRefused":
+      return failure.reason;
   }
 };
 

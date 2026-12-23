@@ -243,13 +243,14 @@ const keyRoutes = (access: Access) =>
     )
     .delete("/keys/:name", async ({ request, set, params, status }) => {
       const result = await access.authorize({ request, set }, "admin", () =>
-        ApiKeys.use((keys) => keys.revoke(params.name)).pipe(
+        ApiKeys.use((keys) => keys.remove(params.name)).pipe(
           Effect.flatMap(
             Option.match({
               onNone: () => Effect.fail(new ApiKeyNotFound({ keyName: params.name })),
               onSome: (key) =>
                 Effect.sync(() => {
-                  // Its open streams close now; its jobs carry on untouched.
+                  // Its open streams close now; its jobs carry on untouched, and keep
+                  // its name and id as a label.
                   access.end(keyCaller(key.id));
                   return key;
                 }),
@@ -266,7 +267,8 @@ const keyRoutes = (access: Access) =>
  * - `GET /api/me`: any caller
  * - `GET /api/keys`, `POST /api/keys`, `DELETE /api/keys/:name`: the admin
  *   session only; a key gets 401, so a leaked key cannot make itself a
- *   replacement
+ *   replacement. `DELETE` deletes the key, answers it as it was, and closes
+ *   its open streams at once
  */
 export const accountRoutes = (access: Access) =>
   new Elysia()

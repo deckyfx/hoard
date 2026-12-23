@@ -97,12 +97,11 @@ describe("Downloads: the table", () => {
         }),
     ));
 
-  test("marks jobs whose key is revoked", () =>
+  // The server deletes a revoked key now; the job keeps its creator's name.
+  test("still names the key of a job whose key was deleted", () =>
     play({ jobs: EVERY_STATE, prepare: (server) => server.revoke("desktop") }, (_, page) =>
       Effect.gen(function* () {
-        yield* eventually(
-          page.expect(inRow("paused.mkv", Locator.text("from desktop (revoked)"))).toExist(),
-        );
+        yield* eventually(page.expect(inRow("paused.mkv", Locator.text("from desktop"))).toExist());
         yield* page.expect(inRow("ubuntu.iso", Locator.text("from laptop"))).toExist();
       }),
     ));

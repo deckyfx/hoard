@@ -129,6 +129,16 @@ const seededJobs = (seed: ReadonlyArray<Job>) =>
       pause: (id) => move(id, (state) => unfinished(state) && state !== "paused", "paused"),
       resume: (id) => move(id, (state) => state === "paused", "queued"),
       cancel: (id) => move(id, unfinished, "cancelled"),
+      // Files are not modelled: a finished job's file is always kept.
+      remove: (id) =>
+        get(id).pipe(
+          Effect.map((found) => {
+            jobs.delete(id);
+            const file = found.state === "done" ? "kept" : "partial-deleted";
+            return { removed: true, file } as const;
+          }),
+        ),
+      restartRunning: Effect.succeed(0),
       watch: (id) => Stream.fromEffect(get(id)),
     };
   });

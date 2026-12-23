@@ -1,6 +1,7 @@
 import { treaty } from "@elysiajs/eden";
 import { describe, expect, test } from "bun:test";
 
+import packageJson from "../../package.json" with { type: "json" };
 import { createApp } from "./app.ts";
 import { TEST_KEY, testRuntime } from "./testing.ts";
 
@@ -12,7 +13,11 @@ const client = (key?: string) =>
 
 describe("server", () => {
   test("reports health without a key", async () => {
-    expect((await client().api.health.get()).data).toEqual({ status: "ok", name: "hoard" });
+    expect((await client().api.health.get()).data).toEqual({
+      status: "ok",
+      name: "hoard",
+      version: packageJson.version,
+    });
   });
 
   test("serves the web page", async () => {
