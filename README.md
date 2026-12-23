@@ -85,7 +85,8 @@ the name is taken in the download folder, by another download or by any other fi
 one is saved as `name (1).ext`, then `name (2).ext`, and so on. `deleteFile` deletes the file
 under the job's stored name and does not check that it is unchanged; if you renamed or replaced
 it by hand, that is the file deleted, and if it is gone, nothing is. A crash at an unlucky
-moment can leave a finished file to delete by hand. A download that completes in the instant
+moment, or a file Hoard cannot delete (the log says why), leaves a finished file to delete by
+hand: the job is removed first, so it never points at a name a later download could take. A download that completes in the instant
 it is removed may lose its file even without `deleteFile`. A download restarted by "apply"
 that cannot start again at once (say its host does not resolve for a moment) fails rather
 than waiting.

@@ -9,7 +9,7 @@ export type FileDeletion =
   /** Hoard may not delete it; nothing was touched. `reason` is safe to show. */
   | { readonly kind: "refused"; readonly reason: string };
 
-const refused = (reason: string): FileDeletion => ({ kind: "refused", reason });
+const refused = (reason: string) => ({ kind: "refused", reason }) as const;
 
 /** The `code` of a system error, such as `ENOENT`; empty for anything else. */
 const errorCode = (error: unknown): string =>
@@ -31,8 +31,13 @@ const unlessGone = <A>(read: () => A): A | null => {
   }
 };
 
+/** Where a finished job's file is, if Hoard may delete it. */
+export type FileCheck =
+  | { readonly kind: "file"; readonly path: string }
+  | Exclude<FileDeletion, { readonly kind: "deleted" }>;
+
 /**
- * Deletes the file a finished job published, only if it lies inside the download
+ * Finds the file a finished job published, only if it lies inside the download
  * folder: the stored name must be one plain name, as Hoard publishes it, and is
  * looked up in the folder's real path; a link or anything but a regular file is
  * refused, wherever it points. A file that is not there is `missing`, not a
@@ -41,7 +46,7 @@ const unlessGone = <A>(read: () => A): A | null => {
  * @param directory - The download folder; it may itself be a link, such as a mount.
  * @param fileName - The name stored with the job.
  */
-export const deletePublishedFile = (directory: string, fileName: string | null): FileDeletion => {
+export const checkPublishedFile = (directory: string, fileName: string | null): FileCheck => {
   if (fileName === null || fileName === "") return { kind: "missing" };
   // One plain name: no separator, so no `..` step and no absolute path, and no
   // leading dot, so never Hoard's own `.hoard` folder. Published names are all like this.
@@ -56,9 +61,22 @@ export const deletePublishedFile = (directory: string, fileName: string | null):
   // A link is never followed: its target may be anywhere, inside the folder or not.
   if (stats.isSymbolicLink()) return refused("The file is a link, which Hoard does not delete");
   if (!stats.isFile()) return refused("It is not a regular file, which Hoard does not delete");
+  return { kind: "file", path: target };
+};
+
+/**
+ * Deletes the file a finished job published, checked as {@link checkPublishedFile}
+ * checks it, just before it is deleted.
+ *
+ * @param directory - The download folder; it may itself be a link, such as a mount.
+ * @param fileName - The name stored with the job.
+ */
+export const deletePublishedFile = (directory: string, fileName: string | null): FileDeletion => {
+  const check = checkPublishedFile(directory, fileName);
+  if (check.kind !== "file") return check;
   // Gone between the check and now: someone else deleted it first.
   const unlinked = unlessGone(() => {
-    unlinkSync(target);
+    unlinkSync(check.path);
     return true;
   });
   return unlinked === null ? { kind: "missing" } : { kind: "deleted" };

@@ -481,6 +481,21 @@ describe("removing a job", () => {
     expect(repository.records.has(id)).toBe(false);
   });
 
+  test("a finished job storage refuses to delete keeps its file, so it never names a free one", async () => {
+    const { jobs, id, repository, downloadDir } = await prepare("done");
+    repository.faults.removes = 1;
+    await expect(jobs.run((service) => service.remove(id, { deleteFile: true }))).rejects.toThrow();
+    // The job is still there, and so is its file: no later download can take the name.
+    expect(repository.records.get(id)?.state).toBe("done");
+    expect(existsSync(join(downloadDir, "x.bin"))).toBe(true);
+
+    expect(await jobs.run((service) => service.remove(id, { deleteFile: true }))).toEqual({
+      removed: true,
+      file: "deleted",
+    });
+    expect(existsSync(join(downloadDir, "x.bin"))).toBe(false);
+  });
+
   test("a finished file Hoard may not delete leaves the job as it was", async () => {
     const { jobs, id, repository, downloadDir } = await prepare("done");
     const outside = mkdtempSync(join(tmpdir(), "hoard-outside-"));
@@ -624,6 +639,18 @@ describe("speed limit", () => {
     // Logged by kind only: the error's message is not.
     expect(logs()).toContain("The speed limit could not be read (Error)");
     expect(logs()).not.toContain("Storage is unavailable");
+  });
+
+  test("a limit that cannot be read before any read worked keeps the one read at startup", async () => {
+    const { engine, settings, start, create } = setup();
+    settings.control.current = { downloadSpeedLimit: 4096 };
+    const jobs = start();
+    await jobs.run((service) => service.list);
+    // The first read after startup fails: the download still starts limited.
+    settings.control.fails = true;
+    const job = await create(jobs, "a");
+    await eventually(() => engine.running.has(job.id));
+    expect(engine.started.at(-1)?.speedLimit).toBe(4096);
   });
 
   test("restarting running downloads restarts only those, in their own slots", async () => {

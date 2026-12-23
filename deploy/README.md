@@ -197,7 +197,8 @@ change when they start or resume; "apply" (`POST /api/settings/apply`) restarts
 the running ones, which continue from their partial files. Its `restarted` count
 is how many running downloads were stopped and rescheduled, counted before aria2
 relaunches them; each takes the limit stored when it starts again (the last
-value read, with a warning in the log, if the database cannot be read then). A
+value read, with a warning in the log, if the database cannot be read then; Hoard
+reads it once at startup, so there always is one). A
 download from a server that cannot resume starts over from the first byte.
 
 ## Quick reference

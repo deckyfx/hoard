@@ -58,11 +58,13 @@ reviews:
 
         Hoard is pre-1.0 and the owner accepts breaking changes that cannot be rolled back.
         Migrations are forward-only. Restoring a backup after a migration is a manual
-        recovery that may bring back revoked credentials and lose newer jobs, and the old
+        recovery that may bring back revoked or deleted keys and lose newer jobs, and the old
         release refusing a newer migration journal is expected. The upgrade note tells
         operators to inventory restricted keys with the old release first. Do not report
-        rollback, downgrade or backward-compatibility concerns, and do not ask for down
-        migrations or for code that supports the old and the new release at once.
+        rollback, downgrade or backward-compatibility concerns, do not ask for down
+        migrations or for code that supports the old and the new release at once, and do
+        not ask for documentation of where rollback stops working or of what a restored
+        backup brings back.
 
         The extension and the server are released together. An extension installed from an
         older build must be reloaded with the server's update: do not report that a changed

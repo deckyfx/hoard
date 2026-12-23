@@ -46,7 +46,7 @@ import { Settings } from "../ports/Settings.ts";
 import { type CookiesUnreadable, makeCookieCipher } from "./cookieCipher.ts";
 import { sanitizeFileName } from "./fileName.ts";
 import { HostGuard } from "./hostGuard.ts";
-import { deletePublishedFile } from "./publishedFile.ts";
+import { checkPublishedFile, deletePublishedFile } from "./publishedFile.ts";
 
 /** Settings of the job core itself. */
 export interface JobCoreOptions {
@@ -215,8 +215,12 @@ export const jobCoreLayer = (
         speedLimit,
       });
 
-      /** The limit last read, used when storage cannot be read right now. */
-      let lastSpeedLimit: number | null = null;
+      /**
+       * The limit last read, used when storage cannot be read right now. Read
+       * once here, before any download starts, so there always is one: a store
+       * that cannot be read at startup stops Hoard starting at all.
+       */
+      let lastSpeedLimit: number | null = (yield* settings.get).downloadSpeedLimit;
       /**
        * The speed limit as it is set now, read as each download starts or
        * resumes. A storage hiccup must neither fail the download, which would
@@ -459,18 +463,38 @@ export const jobCoreLayer = (
         );
 
       /**
+       * Checks, before anything changes, that a finished job's file may be
+       * deleted: one Hoard may not delete (a link, a folder, a name that leads
+       * elsewhere) fails the removal and leaves the job as it was.
+       */
+      const checkFinishedFile = (record: JobRecord) =>
+        Effect.sync(() => checkPublishedFile(downloadDir, record.fileName)).pipe(
+          Effect.flatMap((check) =>
+            check.kind === "refused"
+              ? Effect.fail(new FileRefused({ reason: check.reason }))
+              : Effect.void,
+          ),
+        );
+
+      /**
        * Deletes a finished job's file by its stored name, only inside the download
-       * folder. A file that is gone already is `missing`; one Hoard may not delete
-       * (a link, a folder, a name that leads elsewhere) fails the removal before
-       * anything changes. Names are unique per job: the publisher gives a later
-       * download of the same name a counter, `name (1).ext`.
+       * folder, once its job is gone. A file that is gone already is `missing`.
+       * Names are unique per job: the publisher gives a later download of the
+       * same name a counter, `name (1).ext`. The job is removed first so that no
+       * job ever points at a name that is free again, which a later download could
+       * take. A file that cannot be deleted now is kept, and the log says why.
        */
       const deleteFinishedFile = (record: JobRecord) =>
         Effect.sync(() => deletePublishedFile(downloadDir, record.fileName)).pipe(
-          Effect.flatMap((outcome): Effect.Effect<RemovedFile, FileRefused> =>
+          Effect.flatMap((outcome): Effect.Effect<RemovedFile> =>
             outcome.kind === "refused"
-              ? Effect.fail(new FileRefused({ reason: outcome.reason }))
+              ? Effect.logWarning(`The file was kept: ${outcome.reason}`).pipe(Effect.as("kept"))
               : Effect.succeed(outcome.kind),
+          ),
+          Effect.catchDefect((defect) =>
+            Effect.logWarning(
+              `The file could not be deleted (${defectKind(defect)}); it was kept`,
+            ).pipe(Effect.as<RemovedFile>("kept")),
           ),
         );
 
@@ -615,10 +639,10 @@ export const jobCoreLayer = (
               // finished, and its file is kept or deleted as asked.
               yield* flush(id);
               const record = yield* find(id);
-              let file: RemovedFile = "partial-deleted";
-              if (record.state === "done") {
+              const finished = record.state === "done";
+              if (finished && deleteFile) {
                 // First: a refused file leaves the job as it was.
-                file = deleteFile ? yield* deleteFinishedFile(record) : "kept";
+                yield* checkFinishedFile(record);
               } else if (!isFinished(record.state) && record.state !== "paused") {
                 // Recorded as stopped before anything is deleted, as a cancel is: if
                 // deleting fails, or Hoard stops here, the job stays and can be removed again.
@@ -630,6 +654,12 @@ export const jobCoreLayer = (
               yield* repository.remove(id);
               unrecorded.delete(id);
               yield* PubSub.publish(changes, { _tag: "Removed", id });
+              // The published file last, after its job is gone (see deleteFinishedFile).
+              const file: RemovedFile = !finished
+                ? "partial-deleted"
+                : deleteFile
+                  ? yield* deleteFinishedFile(record)
+                  : "kept";
               return { removed: true, file } as const;
             }),
           ),
