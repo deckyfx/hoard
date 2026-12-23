@@ -6,7 +6,7 @@ import { Locator, Story } from "effect/ui/testing";
 import { EVERY_STATE, eventually, type ServerSetup, testServer } from "../../testing.ts";
 import { ApiError } from "../../../domain/ApiError.ts";
 import { SaveSettings } from "../commands.ts";
-import { SettingsMessage, SpeedLimit, SpeedLimitNoDeps } from "./SpeedLimit.ts";
+import { restoreSettings, SettingsMessage, SpeedLimit, SpeedLimitNoDeps } from "./SpeedLimit.ts";
 
 const role = HtmlLocator.role;
 const button = (name: string) => role("button", { name });
@@ -292,6 +292,16 @@ describe("Speed limit: a limit changed elsewhere", () => {
     // Unedited again: the next result elsewhere fills it.
     s.pipe(loaded(64 * 1024));
     expect([s.model.amount, s.model.unit]).toEqual(["64", "KiB"]);
+  });
+
+  test("Back and forward during a save keep its sent draft, so the reply settles the form", () => {
+    const s = Story.start(SpeedLimitNoDeps, {})
+      .pipe(loaded(null))
+      .send(SettingsMessage.ChosePreset({ bytes: 1024 ** 2 }))
+      .send(SettingsMessage.SubmittedSettings())
+      .keepPending(SaveSettings);
+    const restored = restoreSettings(s.model);
+    expect([restored.submitted, restored.edited]).toEqual([s.model.submitted, true]);
   });
 
   test("a save the server refused leaves the form edited, so a refetch keeps it", () => {

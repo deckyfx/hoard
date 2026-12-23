@@ -40,11 +40,11 @@ const focusAmount = HtmlCommand.focus(AmountRef, () => SettingsMessage.FocusedAm
 
 /**
  * What Back and forward bring back: what is typed, and nothing said for a
- * moment. An untouched form follows the server's limit again as it loads.
+ * moment. An untouched form follows the server's limit again as it loads. A
+ * save still running keeps its sent draft, so its reply can settle the form.
  */
 export const restoreSettings = (model: SettingsModel): SettingsModel => ({
   ...model,
-  submitted: null,
   notice: SettingsNotice.Idle(),
 });
 
