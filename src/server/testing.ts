@@ -5,11 +5,13 @@ import { drizzle } from "drizzle-orm/bun-sqlite";
 import { Effect, Layer, ManagedRuntime, Stream } from "effect";
 
 import { InvalidJobState, type Job, JobNotFound, type JobState } from "../domain/Job.ts";
+import type { ToolList } from "../domain/Tools.ts";
 import { hashSecret } from "./auth/secret.ts";
 import { type Storage, storageContext } from "./db/index.ts";
 import { migrateDatabase } from "./db/migrate.ts";
 import { admins, apiKeys } from "./db/schema.ts";
 import { Jobs } from "./ports/Jobs.ts";
+import { Tools } from "./ports/Tools.ts";
 import { SESSION_COOKIE } from "./routes/access.ts";
 
 /** A key every test database holds, named `laptop`. */
@@ -60,6 +62,28 @@ export const memoryStorage: Layer.Layer<Storage> = Layer.effectContext(
     Effect.sync(() => sqlite.close(true)),
   ).pipe(Effect.map(storageContext)),
 );
+
+/** What {@link fakeTools} lists unless given others: aria2 from the image, working. */
+export const TEST_TOOLS: ToolList = [
+  {
+    id: "aria2",
+    name: "aria2",
+    role: "Direct links",
+    version: "1.37.0",
+    status: "ok",
+    reason: null,
+    source: "image",
+    updatable: false,
+  },
+];
+
+/**
+ * {@link Tools} that lists `tools` and runs nothing.
+ *
+ * @param tools - What `GET /api/tools` answers; {@link TEST_TOOLS} unless given.
+ */
+export const fakeTools = (tools: ToolList = TEST_TOOLS): Layer.Layer<Tools> =>
+  Layer.succeed(Tools, { list: Effect.succeed(tools) });
 
 /** In-memory jobs that never download anything. */
 const fakeJobs = Layer.sync(Jobs, () => {
@@ -124,13 +148,16 @@ const fakeJobs = Layer.sync(Jobs, () => {
 });
 
 /**
- * A runtime over fake jobs and the real stores, for tests of the routes and
- * their clients.
+ * A runtime over fake jobs, fake tools and the real stores, for tests of the
+ * routes and their clients.
  *
  * @param storage - The stores; {@link memoryStorage} unless given.
+ * @param tools - What `GET /api/tools` lists; {@link TEST_TOOLS} unless given.
  */
-export const testRuntime = (storage: Layer.Layer<Storage> = memoryStorage) =>
-  ManagedRuntime.make(Layer.merge(fakeJobs, storage));
+export const testRuntime = (
+  storage: Layer.Layer<Storage> = memoryStorage,
+  tools: ToolList = TEST_TOOLS,
+) => ManagedRuntime.make(Layer.mergeAll(fakeJobs, fakeTools(tools), storage));
 
 /** Something that answers requests, such as the app. */
 interface Handler {

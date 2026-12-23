@@ -81,6 +81,14 @@ export const navSections = (route: AppRoute, counts: NavCounts): ReadonlyArray<N
           current: route._tag === "SpeedLimit" || route._tag === "Settings",
         },
         {
+          key: "tools",
+          label: "Tools",
+          icon: "tools",
+          href: AppRoute.Tools.href(),
+          count: null,
+          current: route._tag === "Tools",
+        },
+        {
           key: "about",
           label: "About",
           icon: "about",

@@ -50,6 +50,14 @@ class EnvConfig {
     return Bun.env["ARIA2C_PATH"] || "aria2c";
   }
 
+  /**
+   * Whether `ARIA2C_PATH` is set. Unset, aria2c is Hoard's own: the image's,
+   * found on the `PATH`; the Tools page says which.
+   */
+  get ARIA2C_PATH_SET(): boolean {
+    return Boolean(Bun.env["ARIA2C_PATH"]);
+  }
+
   /** Hosts downloads may use although they resolve to private addresses. */
   get ALLOWED_HOSTS(): ReadonlyArray<string> {
     return (Bun.env["ALLOWED_HOSTS"] ?? "")

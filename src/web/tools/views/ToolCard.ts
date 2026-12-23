@@ -1,0 +1,77 @@
+/** One program's card on the Tools page: what it does, its version, where it comes from and whether it runs. */
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
+
+import { TOOL_ENV_VARS, type ToolInfo } from "../../../domain/Tools.ts";
+import { icon } from "../../../ui/icons.ts";
+import { Notice } from "../../../ui/Notice.ts";
+import { CARD, HINT } from "../../../ui/tokens.ts";
+
+/** Where the program comes from, in words. */
+export const sourceText = (tool: ToolInfo): string =>
+  tool.source === "env" ? `Set by ${TOOL_ENV_VARS[tool.id]}` : "From the Hoard image";
+
+/** How a program that does not run is named before its reason. */
+const TROUBLE: Readonly<Record<"missing" | "broken", string>> = {
+  missing: "Not found.",
+  broken: "Does not run.",
+};
+
+/** One fact of the card: a term and its value. */
+const fact = <M>(h: Html.H<M>, term: string, value: View.Input<M, never>) =>
+  h.div.children(
+    h.dt.class("text-xs font-medium text-slate-500 dark:text-slate-400").children(term),
+    h.dd.class("mt-0.5 text-sm").children(value),
+  );
+
+/** The card of one program. */
+export const toolCard = <M>(h: Html.H<M>, tool: ToolInfo) => {
+  const headingId = h.id("tool-heading", tool.id);
+  return h.section
+    .key(tool.id)
+    .class(`${CARD} h-fit p-5`)
+    .attrs({ "aria-labelledby": headingId, "data-tool": tool.id })
+    .children(
+      h.div
+        .class("flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1")
+        .children(
+          h.h2.class("text-base font-semibold").attr("id", headingId).children(tool.name),
+          h.p.class(HINT).children(tool.role),
+        ),
+      h.dl.class("mt-4 grid grid-cols-[repeat(auto-fit,minmax(12rem,1fr))] gap-4").children(
+        fact(
+          h,
+          "Version",
+          h.span
+            .class("font-mono tabular-nums")
+            .attr("data-version", "")
+            .children(tool.version ?? "Unknown"),
+        ),
+        fact(h, "Source", sourceText(tool)),
+        fact(
+          h,
+          "Status",
+          tool.status === "ok"
+            ? h.span
+                .class(
+                  "inline-flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-400",
+                )
+                .children(icon(h, "done", { size: "size-4" }), "Working")
+            : h.span
+                .class("font-medium text-red-700 dark:text-red-400")
+                .children(tool.status === "missing" ? "Missing" : "Broken"),
+        ),
+      ),
+      tool.status === "ok"
+        ? null
+        : Notice(h, "danger", { className: "mt-4" }).children(
+            h.strong.children(TROUBLE[tool.status]),
+            " ",
+            tool.reason ?? "",
+          ),
+      // Only the image's own copy follows the image; a copy set by its variable is the operator's.
+      !tool.updatable && tool.source === "image"
+        ? h.p.class(`mt-4 ${HINT}`).children("Updated with the Hoard image.")
+        : null,
+    );
+};

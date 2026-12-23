@@ -8,6 +8,7 @@ import { ApiKeys } from "../ports/ApiKeys.ts";
 import { Jobs } from "../ports/Jobs.ts";
 import {
   call,
+  fakeTools,
   memoryStorage,
   signIn,
   TEST_KEY,
@@ -35,8 +36,9 @@ const job: Job = {
 const paused = () => {
   const state = { released: false };
   const runtime = ManagedRuntime.make(
-    Layer.merge(
+    Layer.mergeAll(
       memoryStorage,
+      fakeTools(),
       Layer.succeed(Jobs, {
         create: () => Effect.die("unused"),
         get: () => Effect.succeed(job),
@@ -131,8 +133,9 @@ describe("request limits", () => {
     test("hands Jobs.create empty lists, not missing ones, and leaves given lists alone", async () => {
       const received: unknown[] = [];
       const runtime = ManagedRuntime.make(
-        Layer.merge(
+        Layer.mergeAll(
           memoryStorage,
+          fakeTools(),
           Layer.succeed(Jobs, {
             create: (input) => {
               received.push(input);
@@ -339,8 +342,9 @@ describe("removing a job", () => {
   const removals = (refuse = false) => {
     const calls: Array<{ readonly id: string; readonly deleteFile: boolean }> = [];
     const runtime = ManagedRuntime.make(
-      Layer.merge(
+      Layer.mergeAll(
         memoryStorage,
+        fakeTools(),
         Layer.succeed(Jobs, {
           create: () => Effect.die("unused"),
           get: () => Effect.succeed(job),

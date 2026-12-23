@@ -64,6 +64,7 @@ import {
   Sun,
   Trash2,
   TriangleAlert,
+  Wrench,
   X,
 } from "lucide";
 
@@ -133,6 +134,8 @@ export const ICONS = {
   themeDark: Moon,
   themeLight: Sun,
   themeSystem: Monitor,
+  /** The programs Hoard runs, on the Tools page. */
+  tools: Wrench,
   unfinished: CircleDashed,
   verified: ShieldCheck,
 } satisfies Readonly<Record<string, IconNode>>;

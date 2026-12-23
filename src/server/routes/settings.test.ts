@@ -10,7 +10,15 @@ import { createApp } from "../app.ts";
 import { hostGuardLayer } from "../jobs/hostGuard.ts";
 import { jobCoreLayer } from "../jobs/service.ts";
 import { eventually, fakeEngine } from "../jobs/testKit.testing.ts";
-import { call, memoryStorage, signIn, TEST_KEY, TEST_ORIGIN, testRuntime } from "../testing.ts";
+import {
+  call,
+  fakeTools,
+  memoryStorage,
+  signIn,
+  TEST_KEY,
+  TEST_ORIGIN,
+  testRuntime,
+} from "../testing.ts";
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -113,6 +121,7 @@ describe("applying settings", () => {
         Layer.provide(engine.layer),
         Layer.provide(hostGuardLayer([], async () => ["93.184.216.34"])),
         Layer.provideMerge(memoryStorage),
+        Layer.merge(fakeTools()),
       ),
     );
     cleanups.push(() => runtime.dispose());

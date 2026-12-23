@@ -24,6 +24,7 @@ import { Admins, type AdminSession } from "../ports/Admins.ts";
 import { ApiKeys } from "../ports/ApiKeys.ts";
 import type { Jobs } from "../ports/Jobs.ts";
 import type { Settings } from "../ports/Settings.ts";
+import type { Tools } from "../ports/Tools.ts";
 
 /** A query parameter has a value the route does not take. `reason` is safe to show. */
 export class InvalidQuery extends Schema.TaggedError<InvalidQuery>()("InvalidQuery", {
@@ -31,7 +32,7 @@ export class InvalidQuery extends Schema.TaggedError<InvalidQuery>()("InvalidQue
 }) {}
 
 /** Services a route's effect may use. */
-type Services = Jobs | ApiKeys | Admins | Settings;
+type Services = Jobs | ApiKeys | Admins | Settings | Tools;
 
 /** Runtime the routes run their effects on. */
 export type ApiRuntime = ManagedRuntime.ManagedRuntime<Services, never>;

@@ -16,6 +16,7 @@ import {
   type JobState,
   UrlRefused,
 } from "../domain/Job.ts";
+import type { ToolList } from "../domain/Tools.ts";
 import { type App, createApp } from "../server/app.ts";
 import type { LoginLimiter } from "../server/auth/limits.ts";
 import { SetupKey } from "../server/auth/setup-key.ts";
@@ -23,7 +24,13 @@ import { type Storage, storageContext } from "../server/db/index.ts";
 import { migrateDatabase } from "../server/db/migrate.ts";
 import { Jobs } from "../server/ports/Jobs.ts";
 import { SESSION_COOKIE } from "../server/routes/access.ts";
-import { memoryStorage, TEST_ADMIN, TEST_ORIGIN } from "../server/testing.ts";
+import {
+  fakeTools,
+  memoryStorage,
+  TEST_ADMIN,
+  TEST_ORIGIN,
+  TEST_TOOLS,
+} from "../server/testing.ts";
 import { AppRoute } from "./routes.ts";
 import { ServerAddress } from "./setup/services/SetupApi.ts";
 import { BatchDeadline } from "./downloads/components/model.ts";
@@ -172,6 +179,8 @@ export interface ServerSetup {
   readonly missingFiles?: ReadonlyArray<string>;
   /** A fresh install: no admin and no keys. */
   readonly fresh?: boolean;
+  /** What `GET /api/tools` lists; aria2 from the image, working, unless given. */
+  readonly tools?: ToolList;
   readonly loginLimiter?: LoginLimiter;
   /** How long a bulk action waits for its answers, in ms; the real 30 s unless a test is in a hurry. */
   readonly batchDeadline?: number;
@@ -189,12 +198,17 @@ export const testServer = ({
   jobs = [],
   missingFiles = [],
   fresh = false,
+  tools = TEST_TOOLS,
   loginLimiter,
   url = "/",
   batchDeadline,
 }: ServerSetup = {}) => {
   const runtime = ManagedRuntime.make(
-    Layer.merge(seededJobs(jobs, new Set(missingFiles)), fresh ? emptyStorage : memoryStorage),
+    Layer.mergeAll(
+      seededJobs(jobs, new Set(missingFiles)),
+      fakeTools(tools),
+      fresh ? emptyStorage : memoryStorage,
+    ),
   );
   // A fresh install has a setup key, kept in memory here: tests read it from `setupKey`.
   const setup = new SetupKey(null);

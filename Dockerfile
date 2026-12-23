@@ -20,11 +20,12 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/* \
   && install -d -o 1000 -g 1000 /data /downloads
 COPY --from=build /app/dist/hoard /usr/local/bin/hoard
+# aria2c is found on the PATH. ARIA2C_PATH stays unset: setting it means "use my own aria2c",
+# and the Tools page says so.
 ENV SERVER_HOST=0.0.0.0 \
     SERVER_PORT=3000 \
     DOWNLOAD_DIR=/downloads \
-    DATABASE_PATH=/data/hoard.db \
-    ARIA2C_PATH=/usr/bin/aria2c
+    DATABASE_PATH=/data/hoard.db
 USER 1000:1000
 WORKDIR /data
 VOLUME ["/data", "/downloads"]
