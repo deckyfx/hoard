@@ -4,6 +4,7 @@ import { Command } from "effect/ui";
 
 import { Clipboard } from "../shared/CopyButton.ts";
 import { Action, DownloadsMessage } from "./components/model.ts";
+import { ListKeys } from "../keys/queries/ListKeys.ts";
 import { ListJobs } from "./queries/ListJobs.ts";
 import { JobsApi } from "./services/JobsApi.ts";
 
@@ -30,9 +31,13 @@ export class ControlJob extends Command.Service<ControlJob>()("downloads/Control
   );
 }
 
-/** Asks the server for the list now, without waiting for the next poll. */
+/**
+ * Asks the server for the list now, without waiting for the next poll, and for
+ * the keys too: a job added by a key made after they were loaded (in another tab
+ * or from the command line) would otherwise read as from a deleted key.
+ */
 export class RefreshJobs extends Command.Service<RefreshJobs>()("downloads/RefreshJobs", {
-  invalidates: () => [ListJobs],
+  invalidates: () => [ListJobs, ListKeys],
 }) {
   /** Nothing to run: the invalidation is the work. */
   static readonly layer = this.toLayer(() => Effect.void);

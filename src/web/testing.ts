@@ -271,6 +271,16 @@ export const testServer = ({
     if (response.status !== 200) throw new Error(`Revoke refused: ${response.status}`);
   };
 
+  /** Creates a key, as the command line or another tab would; ids go on from the last one made. */
+  const createKey = async (name: string): Promise<void> => {
+    const response = await send(`${TEST_ORIGIN}/api/keys`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    if (response.status !== 200) throw new Error(`Key creation refused: ${response.status}`);
+  };
+
   /** Ends the session on the server only, as an expiry would; the page still holds its cookie. */
   const expireSession = async (): Promise<void> => {
     const cookie = state.cookie;
@@ -285,6 +295,7 @@ export const testServer = ({
     layer,
     signIn,
     revoke,
+    createKey,
     expireSession,
     setupKey,
     requests: state.requests,

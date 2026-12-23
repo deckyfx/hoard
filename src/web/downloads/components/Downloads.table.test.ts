@@ -109,6 +109,27 @@ describe("Downloads: the table", () => {
       }),
     ));
 
+  test("a key made after the page loaded names its jobs once the list is refreshed", () =>
+    play(
+      {
+        jobs: [
+          ...EVERY_STATE,
+          job({ id: "tablet", fileName: "tablet.bin", createdBy: "tablet", createdByKeyId: 3 }),
+        ],
+      },
+      (server, page) =>
+        Effect.gen(function* () {
+          // Key 3 does not exist yet, so the loaded key list cannot name it.
+          yield* eventually(
+            page.expect(inRow("tablet.bin", Locator.text("from tablet (deleted)"))).toExist(),
+          );
+          yield* Effect.promise(() => server.createKey("tablet"));
+          yield* page.click(button("Refresh the list"));
+          yield* eventually(page.expect(Locator.text("from tablet (deleted)")).toBeAbsent());
+          yield* page.expect(inRow("tablet.bin", Locator.text("from tablet"))).toExist();
+        }),
+    ));
+
   test("sums up the view under its title", () =>
     play({ jobs: EVERY_STATE }, (_, page) =>
       Effect.gen(function* () {

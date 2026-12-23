@@ -5,6 +5,7 @@ import {
   linkSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -123,6 +124,21 @@ describe("publishing again", () => {
 
     expect(publishStaged(staging, directory).fileName).toBe("a.bin");
     expect(readdirSync(directory).sort()).toEqual([".hoard", "a.bin"]);
+  });
+
+  test("two jobs of one name never share a file: the later one gets a counter", () => {
+    const { directory, staging } = stagedDownload();
+    // A file of that name from outside Hoard is there too.
+    writeFileSync(join(directory, "a.bin"), "someone else's");
+    const second = stagingDirectory(directory, "job-2");
+    prepareStaging(second);
+    writeFileSync(join(second, "a.bin"), "other");
+    markComplete(second);
+
+    expect(publishStaged(staging, directory).fileName).toBe("a (1).bin");
+    expect(publishStaged(second, directory).fileName).toBe("a (2).bin");
+    expect(readFileSync(join(directory, "a.bin"), "utf8")).toBe("someone else's");
+    expect(readFileSync(join(directory, "a (2).bin"), "utf8")).toBe("other");
   });
 
   test("takes another name when the noted one belongs to a different file", () => {

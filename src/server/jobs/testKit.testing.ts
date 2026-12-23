@@ -1,6 +1,3 @@
-import { existsSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-
 import { Cause, Effect, Layer, ManagedRuntime, Option, Queue, Stream } from "effect";
 
 import {
@@ -33,14 +30,9 @@ export const fakeEngine = () => {
   const done = new Map<string, number>();
   /** Jobs whose transfer finished and was not discarded since. */
   const complete = new Set<string>();
-  /**
-   * Lets a test hold a publish open, or make it or `discard` fail. A publish of a
-   * named job puts `publishedContents` in the download folder under its name,
-   * unless a file is there already (a publish repeated after a restart).
-   */
+  /** Lets a test hold a publish open, or make it or `discard` fail. */
   const control = {
     publishing: false,
-    publishedContents: "bytes",
     publishFails: false,
     completedFails: false,
     publishGate: Promise.resolve(),
@@ -68,9 +60,6 @@ export const fakeEngine = () => {
         control.publishing = true;
         yield* Effect.promise(() => control.publishGate);
         if (control.publishFails) return yield* new EngineError({ reason: "Disk is read only" });
-        const target = job.fileName === null ? null : join(job.directory, job.fileName);
-        if (target !== null && !existsSync(target))
-          writeFileSync(target, control.publishedContents);
         const doneBytes = done.get(job.jobId) ?? 0;
         return { fileName: null, sizeBytes: null, doneBytes, speedBps: 0 };
       }),

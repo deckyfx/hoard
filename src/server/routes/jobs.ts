@@ -98,8 +98,7 @@ const jobEvents = (changes: Stream.Stream<Job, JobNotFound>) => {
  *
  * `DELETE /api/jobs/:id[?deleteFile=true]` removes a job in any state and answers
  * `{ removed: true, file }`, `file` being what happened to its files (see
- * `RemovedFile`: a finished file is deleted only if it is still the file the
- * job published, by the identity recorded then, else `kept`); 404 for no such job, 409 `FileRefused` when the file may not be
+ * `RemovedFile`); 404 for no such job, 409 `FileRefused` when the file may not be
  * deleted, in which case nothing changed, 422 `InvalidQuery` for another value.
  */
 export const jobRoutes = (access: Access) =>

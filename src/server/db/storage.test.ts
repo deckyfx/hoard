@@ -64,10 +64,6 @@ const record = (id: string, fields: Partial<JobRecord> = {}): JobRecord => ({
   cookies: new TextEncoder().encode("sealed-cookie-marker"),
   createdBy: "laptop",
   createdByKeyId: 1,
-  publishedDev: null,
-  publishedIno: null,
-  publishedSize: null,
-  publishedMtimeMs: null,
   ...fields,
 });
 
@@ -83,15 +79,7 @@ const onDisk = async (text: string): Promise<boolean> => {
 
 describe("JobRepository", () => {
   test("keeps every field across close and reopen", async () => {
-    const stored = record("one", {
-      sizeBytes: 5_000_000_000,
-      fileName: "one.bin",
-      // A published file's identity, with a modification time to a fraction of a millisecond.
-      publishedDev: 66306,
-      publishedIno: 2_251_799_813_685_249,
-      publishedSize: 5_000_000_000,
-      publishedMtimeMs: 1_798_006_276_269.8303,
-    });
+    const stored = record("one", { sizeBytes: 5_000_000_000, fileName: "one.bin" });
     await run(JobRepository.use((jobs) => jobs.insert(stored)));
 
     const found = await run(JobRepository.use((jobs) => jobs.find("one")));

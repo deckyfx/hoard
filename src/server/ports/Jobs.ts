@@ -37,11 +37,9 @@ export class Jobs extends Context.Service<
     /**
      * Removes the job in any state. An unfinished one is stopped first and its
      * partial files are deleted; a finished one keeps its file unless
-     * `deleteFile`, and then only while it is the very file the job published,
-     * by the identity recorded at publish: else, or with no identity recorded,
-     * it is kept and the answer says `kept`. A job that finishes while it is
-     * being stopped counts as finished. Fails, changing nothing, when the file
-     * may not be deleted.
+     * `deleteFile`, which deletes the file under its stored name (a file already
+     * gone is `missing`). A job that finishes while it is being stopped counts as
+     * finished. Fails, changing nothing, when the file may not be deleted.
      */
     remove(
       id: string,

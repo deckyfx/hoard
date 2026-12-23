@@ -80,13 +80,15 @@ it is a regular file: a link (wherever it points), a folder, or a name with `..`
 refused with 409 and the job is left as it was. No such job is 404. The `cancel` route still
 works for now.
 
-A name alone does not prove which file a job published: you may have deleted it and a newer
-job published the same name, a case-insensitive volume treats `Foo.bin` and `foo.bin` as one
-file, or the file may have changed since. So when a job publishes its file, Hoard records the
-file's device, inode, size and modification time, and `deleteFile` deletes the file only while
-all four still match; otherwise the file is left alone and the answer is `kept`. Jobs that
-finished under an earlier build, before Hoard recorded this, have no identity, so their files
-are always `kept`: delete those by hand if you want them gone.
+File handling works as in other download managers. Two downloads never share a file name: when
+the name is taken in the download folder, by another download or by any other file, the new
+one is saved as `name (1).ext`, then `name (2).ext`, and so on. `deleteFile` deletes the file
+under the job's stored name and does not check that it is unchanged; if you renamed or replaced
+it by hand, that is the file deleted, and if it is gone, nothing is. A crash at an unlucky
+moment can leave a finished file to delete by hand. A download that completes in the instant
+it is removed may lose its file even without `deleteFile`. A download restarted by "apply"
+that cannot start again at once (say its host does not resolve for a moment) fails rather
+than waiting.
 
 ### Speed limit
 

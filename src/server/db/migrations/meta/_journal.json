@@ -22,13 +22,6 @@
       "when": 1797992071103,
       "tag": "0002_keys_deleted_settings",
       "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "6",
-      "when": 1798006305634,
-      "tag": "0003_job_file_identity",
-      "breakpoints": true
     }
   ]
 }

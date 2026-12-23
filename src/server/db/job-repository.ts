@@ -36,10 +36,6 @@ const toChanges = (
   referer: patch.referer,
   userAgent: patch.userAgent,
   cookies: patch.cookies,
-  publishedDev: patch.publishedDev,
-  publishedIno: patch.publishedIno,
-  publishedSize: patch.publishedSize,
-  publishedMtimeMs: patch.publishedMtimeMs,
 });
 
 /** {@link JobRepository} on SQLite. */

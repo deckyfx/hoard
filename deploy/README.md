@@ -183,12 +183,10 @@ path, so a mounted or linked folder works); a link, a folder or a name that lead
 elsewhere is refused and the job is kept. A file that is already gone is reported
 as `missing` and the job is removed anyway.
 
-Hoard records each published file's device, inode, size and modification time,
-and deletes it only while all four still match: a file that has taken the name
-since (you deleted the first and a newer job published the name again, or a
-case-insensitive volume maps another spelling to it), or one changed since, is
-`kept`. Jobs that finished before Hoard recorded this always keep their files;
-delete those by hand.
+As in other download managers, a download whose name is already taken in the
+folder is saved as `name (1).ext` (then `(2)`, and so on), so two jobs never
+share a file, and "delete the file" deletes the job's stored name, without
+checking the file's contents.
 
 ## Speed limit
 
