@@ -175,7 +175,7 @@
     --meter-fill: light-dark(#b45309, #fbbf24);
   }
 
-  .meter:is([data-state="cancelled"], [data-state="queued"]) {
+  .meter[data-state="queued"] {
     --meter-fill: light-dark(#64748b, #94a3b8);
   }
 

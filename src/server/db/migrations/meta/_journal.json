@@ -22,6 +22,13 @@
       "when": 1797992071103,
       "tag": "0002_keys_deleted_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797997946291,
+      "tag": "0003_no_cancelled_jobs",
+      "breakpoints": true
     }
   ]
 }

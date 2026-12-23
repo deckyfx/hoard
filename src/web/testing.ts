@@ -80,11 +80,14 @@ export const EVERY_STATE: ReadonlyArray<Job> = [
     error: "The server answered 404",
     createdBy: null,
   }),
-  job({ id: "cancelled", fileName: "cancelled.tar", state: "cancelled" }),
 ];
 
-/** Jobs over a map, seeded newest first, that move by the server's rules and download nothing. */
-const seededJobs = (seed: ReadonlyArray<Job>) =>
+/**
+ * Jobs over a map, seeded newest first, that move by the server's rules and
+ * download nothing. A finished job's file is deleted when asked, unless its id
+ * is in `missing`: then it was gone already.
+ */
+const seededJobs = (seed: ReadonlyArray<Job>, missing: ReadonlySet<string>) =>
   Layer.sync(Jobs, () => {
     // Insertion order is oldest first, as the list's reverse expects.
     const jobs = new Map<string, Job>([...seed].reverse().map((one) => [one.id, one]));
@@ -104,8 +107,7 @@ const seededJobs = (seed: ReadonlyArray<Job>) =>
           return Effect.succeed(next);
         }),
       );
-    const unfinished = (state: JobState) =>
-      state !== "done" && state !== "failed" && state !== "cancelled";
+    const unfinished = (state: JobState) => state !== "done" && state !== "failed";
     return {
       create: (input, creator) =>
         Effect.suspend(() => {
@@ -128,17 +130,25 @@ const seededJobs = (seed: ReadonlyArray<Job>) =>
       list: Effect.sync(() => [...jobs.values()].reverse()),
       pause: (id) => move(id, (state) => unfinished(state) && state !== "paused", "paused"),
       resume: (id) => move(id, (state) => state === "paused", "queued"),
-      cancel: (id) => move(id, unfinished, "cancelled"),
-      // Files are not modelled: a finished job's file is always kept.
-      remove: (id) =>
+      remove: (id, { deleteFile }) =>
         get(id).pipe(
           Effect.map((found) => {
             jobs.delete(id);
-            const file = found.state === "done" ? "kept" : "partial-deleted";
+            const file =
+              found.state !== "done"
+                ? "partial-deleted"
+                : !deleteFile
+                  ? "kept"
+                  : missing.has(id)
+                    ? "missing"
+                    : "deleted";
             return { removed: true, file } as const;
           }),
         ),
-      restartRunning: Effect.succeed(0),
+      // Every running download restarts: as many as are downloading.
+      restartRunning: Effect.sync(
+        () => [...jobs.values()].filter((one) => one.state === "downloading").length,
+      ),
       watch: (id) => Stream.fromEffect(get(id)),
     };
   });
@@ -158,6 +168,8 @@ const emptyStorage: Layer.Layer<Storage> = Layer.effectContext(
 /** What a test server starts with. */
 export interface ServerSetup {
   readonly jobs?: ReadonlyArray<Job>;
+  /** Ids of finished jobs whose files are gone already. */
+  readonly missingFiles?: ReadonlyArray<string>;
   /** A fresh install: no admin and no keys. */
   readonly fresh?: boolean;
   readonly loginLimiter?: LoginLimiter;
@@ -175,13 +187,14 @@ export interface ServerSetup {
  */
 export const testServer = ({
   jobs = [],
+  missingFiles = [],
   fresh = false,
   loginLimiter,
   url = "/",
   batchDeadline,
 }: ServerSetup = {}) => {
   const runtime = ManagedRuntime.make(
-    Layer.merge(seededJobs(jobs), fresh ? emptyStorage : memoryStorage),
+    Layer.merge(seededJobs(jobs, new Set(missingFiles)), fresh ? emptyStorage : memoryStorage),
   );
   // A fresh install has a setup key, kept in memory here: tests read it from `setupKey`.
   const setup = new SetupKey(null);
@@ -189,7 +202,7 @@ export const testServer = ({
   const app = createApp(runtime, { setupKey: setup, ...(loginLimiter ? { loginLimiter } : {}) });
   const state = {
     cookie: null as string | null,
-    /** Every request, as `METHOD /path`. */
+    /** Every request, as `METHOD /path`, with its query when it reached the server. */
     requests: [] as Array<string>,
     /** What was copied. */
     copied: [] as Array<string>,
@@ -197,7 +210,7 @@ export const testServer = ({
     prefs: [] as Array<Prefs>,
     /** While set, every request fails as if the server were down. */
     offline: false,
-    /** Paths, such as `/api/jobs/queued/cancel`, whose requests get no answer. */
+    /** Paths, such as `/api/jobs/queued/pause`, whose requests get no answer. */
     drop: new Set<string>(),
     /** Paths the server fails with this status (such as 500), with no reason given. */
     fail: new Map<string, number>(),
@@ -230,7 +243,9 @@ export const testServer = ({
     const headers = new Headers(outgoing.headers);
     if (state.cookie !== null) headers.set("cookie", state.cookie);
     if (outgoing.method !== "GET" && outgoing.method !== "HEAD") headers.set("origin", TEST_ORIGIN);
-    state.requests.push(`${outgoing.method} ${new URL(outgoing.url).pathname}`);
+    // With its query, such as `?deleteFile=true`: what a removal asked for.
+    const { pathname, search } = new URL(outgoing.url);
+    state.requests.push(`${outgoing.method} ${pathname}${search}`);
     const response = await app.handle(new Request(outgoing, { headers }));
     const setCookie = response.headers.get("set-cookie");
     if (setCookie !== null) {
@@ -265,10 +280,20 @@ export const testServer = ({
     if (response.status !== 200) throw new Error(`Sign-in refused: ${response.status}`);
   };
 
-  /** Revokes a key, as another tab would. */
-  const revoke = async (name: string): Promise<void> => {
+  /** Deletes a key, as another tab would. */
+  const deleteKey = async (name: string): Promise<void> => {
     const response = await send(`${TEST_ORIGIN}/api/keys/${name}`, { method: "DELETE" });
-    if (response.status !== 200) throw new Error(`Revoke refused: ${response.status}`);
+    if (response.status !== 200) throw new Error(`Delete refused: ${response.status}`);
+  };
+
+  /** Sets the speed limit, as another tab would. */
+  const setLimit = async (bytes: number | null): Promise<void> => {
+    const response = await send(`${TEST_ORIGIN}/api/settings`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ downloadSpeedLimit: bytes }),
+    });
+    if (response.status !== 200) throw new Error(`Settings refused: ${response.status}`);
   };
 
   /** Creates a key, as the command line or another tab would; ids go on from the last one made. */
@@ -294,7 +319,8 @@ export const testServer = ({
     state,
     layer,
     signIn,
-    revoke,
+    deleteKey,
+    setLimit,
     createKey,
     expireSession,
     setupKey,

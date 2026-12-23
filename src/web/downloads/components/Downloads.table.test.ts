@@ -13,7 +13,7 @@ describe("Downloads: the table", () => {
   test("shows every job with its state, newest first", () =>
     play({ jobs: EVERY_STATE }, (_, page) =>
       Effect.gen(function* () {
-        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        yield* eventually(page.expect(jobRows).toHaveCount(5));
         expect(order(page)).toEqual(EVERY_STATE.map((one) => one.id));
         for (const [name, state] of [
           ["ubuntu.iso", "Downloading"],
@@ -21,7 +21,6 @@ describe("Downloads: the table", () => {
           ["paused.mkv", "Paused"],
           ["done.pdf", "Done"],
           ["failed.bin", "Failed"],
-          ["cancelled.tar", "Cancelled"],
         ] as const) {
           yield* page.expect(inRow(name, Locator.text(state))).toExist();
         }
@@ -97,16 +96,36 @@ describe("Downloads: the table", () => {
         }),
     ));
 
-  // The server deletes a key now; the job keeps its creator's name, marked deleted.
-  test("names the key of a job whose key was deleted, marked deleted", () =>
-    play({ jobs: EVERY_STATE, prepare: (server) => server.revoke("desktop") }, (_, page) =>
+  test("names the key of a job whose key was deleted, and says it was", () =>
+    play({ jobs: EVERY_STATE, prepare: (server) => server.deleteKey("desktop") }, (_, page) =>
       Effect.gen(function* () {
         yield* eventually(
           page.expect(inRow("paused.mkv", Locator.text("from desktop (deleted)"))).toExist(),
         );
         yield* page.expect(inRow("ubuntu.iso", Locator.text("from laptop"))).toExist();
-        yield* page.expect(Locator.text("from laptop (deleted)")).toBeAbsent();
+        yield* page.expect(inRow("ubuntu.iso", Locator.text("from laptop (deleted)"))).toBeAbsent();
+        yield* page.expect(inRow("done.pdf", Locator.text("from dashboard"))).toExist();
       }),
+    ));
+
+  test("rows show while the key list has not loaded, and call no key deleted", () =>
+    play(
+      {
+        jobs: EVERY_STATE,
+        prepare: async (server) => {
+          await server.deleteKey("desktop");
+          // The key list never arrives: the jobs must not wait for it.
+          server.state.fail.set("/api/keys", 500);
+        },
+      },
+      (server, page) =>
+        Effect.gen(function* () {
+          yield* eventually(page.expect(jobRows).toHaveCount(5));
+          yield* page.expect(inRow("paused.mkv", Locator.text("from desktop"))).toExist();
+          yield* page.expect(inRow("ubuntu.iso", Locator.text("from laptop"))).toExist();
+          yield* page.expect(Locator.text("(deleted)", { exact: false })).toBeAbsent();
+          expect(server.requests).toContain("GET /api/keys");
+        }),
     ));
 
   test("a key made after the page loaded names its jobs once the list is refreshed", () =>
@@ -134,23 +153,25 @@ describe("Downloads: the table", () => {
     play({ jobs: EVERY_STATE }, (_, page) =>
       Effect.gen(function* () {
         yield* eventually(
-          page.expect(Locator.text("6 items · 4.0 GiB total · 1 downloading")).toExist(),
+          page.expect(Locator.text("5 items · 4.0 GiB total · 1 downloading")).toExist(),
         );
         yield* page.expect(Locator.text("1 downloading · 1 queued · 1 paused")).toExist();
         yield* page.expect(Locator.text("Updated ", { exact: false })).toExist();
+        // No limit is set: the status bar says nothing of one.
+        yield* page.expect(Locator.attr("data-limit")).toBeAbsent();
       }),
+    ));
+
+  test("the status bar shows the speed limit when one is set", () =>
+    play({ jobs: EVERY_STATE, prepare: (server) => server.setLimit(1024 ** 2) }, (_, page) =>
+      eventually(page.expect(Locator.attr("data-limit")).toHaveText("Limit: 1 MiB/s")),
     ));
 });
 
 describe("Downloads: views", () => {
   for (const [view, title, ids] of [
-    ["unfinished", "Unfinished", ["downloading", "queued", "paused"]],
-    ["downloading", "Downloading", ["downloading"]],
-    ["queued", "Queued", ["queued"]],
-    ["paused", "Paused", ["paused"]],
+    ["unfinished", "Unfinished", ["downloading", "queued", "paused", "failed"]],
     ["finished", "Finished", ["done"]],
-    ["failed", "Failed", ["failed"]],
-    ["cancelled", "Cancelled", ["cancelled"]],
   ] as const) {
     test(`${view} shows only its jobs`, () =>
       play({ jobs: EVERY_STATE, view }, (_, page) =>
@@ -163,15 +184,13 @@ describe("Downloads: views", () => {
   }
 
   test("an empty view says so, with Add URL", () =>
-    play(
-      { jobs: [job({ id: "a", fileName: "a.zip", state: "done" })], view: "failed" },
-      (_, page) =>
-        Effect.gen(function* () {
-          yield* eventually(page.expect(Locator.text("Nothing has failed.")).toExist());
-          yield* page
-            .expect(Locator.inside(Locator.className("empty-state"), button("Add URL")))
-            .toExist();
-        }),
+    play({ jobs: [job({ id: "a", fileName: "a.zip" })], view: "finished" }, (_, page) =>
+      Effect.gen(function* () {
+        yield* eventually(page.expect(Locator.text("Nothing has finished yet.")).toExist());
+        yield* page
+          .expect(Locator.inside(Locator.className("empty-state"), button("Add URL")))
+          .toExist();
+      }),
     ));
 
   test("is empty, with a hint, before the first download", () =>
@@ -192,7 +211,8 @@ describe("Downloads: views", () => {
           .expect(role("table"))
           .toBeAbsent()
           .keepPending("jobs")
-          .keepPending("keys");
+          .keepPending("keys")
+          .keepPending("settings");
       }).pipe(Effect.scoped),
     ));
 });
@@ -207,7 +227,7 @@ describe("Downloads: quiet rows", () => {
         yield* page.expect(bar("paused.mkv")).toHaveAttribute("aria-valuenow", "25");
         yield* page.expect(inRow("paused.mkv", Locator.text("25%"))).toExist();
         yield* page.expect(bar("done.pdf")).toHaveAttribute("aria-valuenow", "100");
-        for (const name of ["queued.zip", "failed.bin", "cancelled.tar"]) {
+        for (const name of ["queued.zip", "failed.bin"]) {
           yield* page.expect(bar(name)).toBeAbsent();
           yield* page.expect(inRow(name, Locator.text("Not started"))).toExist();
         }
@@ -268,12 +288,12 @@ describe("Downloads: tooltips where the browser has hint popovers", () => {
     withNativeHints(() =>
       play({ jobs: EVERY_STATE }, (_, page) =>
         Effect.gen(function* () {
-          yield* eventually(page.expect(jobRows).toHaveCount(6));
+          yield* eventually(page.expect(jobRows).toHaveCount(5));
           const all = elements(page.root.container);
           const hints = all.filter((element) => element.attrs["popover"] === "hint");
           const buttons = all.filter((element) => element.attrs["interestfor"] !== undefined);
-          // Three rows have a pause or resume, six a menu, and the toolbar four buttons.
-          expect(buttons.length).toBeGreaterThanOrEqual(13);
+          // Three rows have a pause or resume, five a menu, and the top bar Refresh.
+          expect(buttons.length).toBeGreaterThanOrEqual(9);
           const ids = hints.map((hint) => hint.attrs["id"]);
           expect(new Set(ids).size).toBe(ids.length);
           for (const each of buttons) {
@@ -319,7 +339,7 @@ describe("Downloads: tooltips where the browser has hint popovers", () => {
   test("without them the browser's own title is the tooltip", () =>
     play({ jobs: EVERY_STATE }, (_, page) =>
       Effect.gen(function* () {
-        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        yield* eventually(page.expect(jobRows).toHaveCount(5));
         yield* page.expect(button("Pause ubuntu.iso")).toHaveAttribute("title", "Pause ubuntu.iso");
         const all = elements(page.root.container);
         expect(all.some((element) => element.attrs["interestfor"] !== undefined)).toBe(false);

@@ -302,7 +302,7 @@ describe("cookies", () => {
     expect(running?.command).not.toMatch(/cookie-secret|url-token|referer-token/);
     expect(running?.environment).not.toContain(SECRET);
     expect(cookieFiles()).toEqual([]);
-    await jobs.run((service) => service.cancel(job.id));
+    await jobs.run((service) => service.remove(job.id, { deleteFile: false }));
   });
 });
 
@@ -476,7 +476,7 @@ describe("files", () => {
   });
 });
 
-describe("pause, restart and cancel", () => {
+describe("pause, restart and remove", () => {
   const SIZE = 3_000_000;
   const slow = (extra = "") => url(`/file/slow.bin?size=${SIZE}&rate=600000${extra}`);
   const ranges = () => fixture.seen.flatMap(({ headers }) => headers.range ?? []);
@@ -496,7 +496,7 @@ describe("pause, restart and cancel", () => {
     expect(job).toMatchObject({ state: "downloading", sizeBytes: SIZE, fileName: "slow.bin" });
     expect(job.doneBytes).toBeLessThan(SIZE);
     expect(existsSync(join(test.downloadDir, "slow.bin"))).toBe(false);
-    await jobs.run((service) => service.cancel(id));
+    await jobs.run((service) => service.remove(id, { deleteFile: false }));
   });
 
   test("pause keeps the partial file and resume continues it", async () => {
@@ -546,10 +546,10 @@ describe("pause, restart and cancel", () => {
     );
   });
 
-  test("cancel deletes the partial file", async () => {
+  test("remove deletes the partial file", async () => {
     const test = setup();
     const { jobs, id } = await startSlow(test);
-    await jobs.run((service) => service.cancel(id));
+    await jobs.run((service) => service.remove(id, { deleteFile: false }));
     expect(aria2Processes()).toEqual([]);
     expect(existsSync(test.staging(id))).toBe(false);
     expect(existsSync(join(test.downloadDir, "slow.bin"))).toBe(false);

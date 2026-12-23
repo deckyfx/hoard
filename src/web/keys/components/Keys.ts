@@ -14,19 +14,19 @@ import { JobsApi } from "../../downloads/services/JobsApi.ts";
 import { waiting } from "../../shared/parts.ts";
 import { isSignedOut } from "../../shared/request.ts";
 import { panel, statusBar, topBar, viewHeader } from "../../shell/Panel.ts";
-import { CreateKey, RevokeKey } from "../commands.ts";
+import { CreateKey, DeleteKey } from "../commands.ts";
 import { ListKeys } from "../queries/ListKeys.ts";
-import { activeKey, KeyValidation, unfinishedBy } from "../rules.ts";
+import { findKey, KeyValidation, unfinishedBy } from "../rules.ts";
 import { KeysApi } from "../services/KeysApi.ts";
 import { keyTable } from "../views/KeyTable.ts";
 import { KeyFormRef, newKeyDialog } from "../views/NewKeyDialog.ts";
-import { revokeDialog } from "../views/RevokeDialog.ts";
+import { deleteDialog } from "../views/DeleteDialog.ts";
 import { secretDialog } from "../views/SecretDialog.ts";
 import { KeysEvents, KeysMessage, KeysModel, KeysNotice } from "./model.ts";
 
 export { KeysEvents, KeysMessage } from "./model.ts";
 export { KeyValidation, unfinishedBy } from "../rules.ts";
-export { CreateKey, RevokeKey } from "../commands.ts";
+export { CreateKey, DeleteKey } from "../commands.ts";
 
 const blank = KeyValidation.init({ name: "" });
 
@@ -42,7 +42,7 @@ export const restoreKeys = (model: KeysModel): KeysModel => ({
   menuFor: null,
   creating: false,
   created: null,
-  revoking: null,
+  deleting: null,
   notice: KeysNotice.Idle(),
 });
 
@@ -78,7 +78,7 @@ export const KeysNoDeps = Html.component({
     menuFor: null,
     creating: false,
     created: null,
-    revoking: null,
+    deleting: null,
     notice: KeysNotice.Idle(),
     now: 0,
   }),
@@ -119,21 +119,21 @@ export const KeysNoDeps = Html.component({
             notice: () => KeysNotice.Done({ text: `Created key ${$.model.created?.name ?? ""}.` }),
             created: () => null,
           }),
-    ClickedRevoke: ($, { name }) =>
-      $.evolve({ revoking: name, menuFor: null, notice: () => KeysNotice.Idle() }),
-    ClosedRevokeDialog: ($) => ($.model.revoking === null ? $.model : $.evolve({ revoking: null })),
-    ConfirmedRevoke: ($) =>
-      $.model.revoking === null
+    ClickedDelete: ($, { name }) =>
+      $.evolve({ deleting: name, menuFor: null, notice: () => KeysNotice.Idle() }),
+    ClosedDeleteDialog: ($) => ($.model.deleting === null ? $.model : $.evolve({ deleting: null })),
+    ConfirmedDelete: ($) =>
+      $.model.deleting === null
         ? $.model
-        : $.evolve({ revoking: null }).run(RevokeKey.make({ name: $.model.revoking })),
-    SucceededRevokeKey: ($, { name }) =>
+        : $.evolve({ deleting: null }).run(DeleteKey.make({ name: $.model.deleting })),
+    SucceededDeleteKey: ($, { name }) =>
       $.evolve({
         notice: () =>
           KeysNotice.Done({
-            text: `Revoked ${name}. Its downloads carry on; it can no longer add any.`,
+            text: `Deleted ${name}. Its downloads carry on and keep its name.`,
           }),
       }),
-    FailedRevokeKey: ($, { status, reason }) =>
+    FailedDeleteKey: ($, { status, reason }) =>
       status === 401
         ? $.emit(KeysEvents.LostSession())
         : $.evolve({ notice: () => KeysNotice.Refused({ reason }) }),
@@ -164,8 +164,7 @@ export const KeysNoDeps = Html.component({
     const jobs = Option.getOrElse(AsyncResult.value(h.queries.jobs), () => []);
     const keys = AsyncResult.value(h.queries.keys);
     const all = Option.getOrElse(keys, () => []);
-    const revoking = activeKey(all, model.revoking);
-    const active = all.filter((key) => key.revokedAt === null).length;
+    const deleting = findKey(all, model.deleting);
 
     return panel(
       h,
@@ -181,11 +180,7 @@ export const KeysNoDeps = Html.component({
           onClick: KeysMessage.ClickedNewKey(),
         }),
       ),
-      viewHeader(
-        h,
-        "API keys",
-        Option.isNone(keys) ? "Loading…" : `${plural(all.length, "key")} · ${active} active`,
-      ),
+      viewHeader(h, "API keys", Option.isNone(keys) ? "Loading…" : plural(all.length, "key")),
       h.div
         .class("list-scroller")
         .attrs({ role: "region", "aria-label": "API keys", tabindex: "0" })
@@ -237,12 +232,14 @@ export const KeysNoDeps = Html.component({
         ),
       statusBar(h, [
         h.span.children(
-          Option.isNone(keys) ? "…" : `${active} active · ${all.length - active} revoked`,
+          Option.isNone(keys)
+            ? "…"
+            : `${plural(all.length, "key")}. A deleted key's downloads keep its name.`,
         ),
       ]),
       newKeyDialog(h, model),
       secretDialog(h, model.created),
-      revokeDialog(h, model.revoking, revoking === null ? null : unfinishedBy(revoking, jobs)),
+      deleteDialog(h, model.deleting, deleting === null ? null : unfinishedBy(deleting, jobs)),
     );
   },
 });
@@ -250,7 +247,7 @@ export const KeysNoDeps = Html.component({
 /** The API keys page with its Layers. The root provides the Eden client and clipboard. */
 export const Keys = KeysNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(ListKeys.layer, CreateKey.layer, RevokeKey.layer).pipe(
+    Layer.mergeAll(ListKeys.layer, CreateKey.layer, DeleteKey.layer).pipe(
       Layer.provide(KeysApi.layer),
       Layer.merge(ListJobs.layer.pipe(Layer.provide(JobsApi.layer))),
     ),

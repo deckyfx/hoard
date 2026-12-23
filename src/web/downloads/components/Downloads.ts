@@ -3,29 +3,44 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Head, Router, Subscription } from "effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 
-import type { Job } from "../../../domain/Job.ts";
+import type { ApiError } from "../../../domain/ApiError.ts";
 import { ListKeys } from "../../keys/queries/ListKeys.ts";
 import { KeysApi } from "../../keys/services/KeysApi.ts";
 import { AppRoute, DownloadsRoute } from "../../routes.ts";
 import { jobName } from "../../shared/parts.ts";
 import { isSignedOut } from "../../shared/request.ts";
+import { GetSettings } from "../../settings/queries/GetSettings.ts";
+import { SettingsApi } from "../../settings/services/SettingsApi.ts";
 import { panel, PHONE, topBar, viewHeader } from "../../shell/Panel.ts";
-import { confirmedBatch, expireNow, planBulk, withResult } from "../batch.ts";
-import { ControlJob, CopyLink, HoldTimer, RefreshJobs } from "../commands.ts";
+import {
+  askRemoval,
+  confirmedBatch,
+  expireNow,
+  planRun,
+  withRemoved,
+  withResult,
+} from "../batch.ts";
+import {
+  batchRequests,
+  ControlJob,
+  CopyLink,
+  HoldTimer,
+  RefreshJobs,
+  RemoveJob,
+} from "../commands.ts";
 import { inView, matchesSearch, summarize, viewInfo } from "../list.ts";
 import { ListJobs } from "../queries/ListJobs.ts";
-import { drifted, held, shownIn, tickedOf, toggleAll, toggleRow } from "../selection.ts";
+import { drifted, held, jobsOf, shownNow, tickedOf, toggleAll, toggleRow } from "../selection.ts";
 import { JobsApi } from "../services/JobsApi.ts";
 import { nextSort, sortAnnouncement } from "../sort.ts";
 import { banners } from "../views/Banners.ts";
-import { selectionBar } from "../views/BulkActions.ts";
-import { cancelDialog } from "../views/CancelDialog.ts";
+import { type BulkFacts, clearListButton, selectionBar } from "../views/BulkActions.ts";
 import { compactSort } from "../views/CompactSort.ts";
+import { removeDialog } from "../views/RemoveDialog.ts";
 import { listContent, listFacts, listStatus } from "../views/ListBody.ts";
 import { AddButtonRef, addFab, SearchRef, topBarItems } from "../views/TopBar.ts";
 import { AddForm } from "./AddForm.ts";
 import {
-  type Batch,
   BatchDeadline,
   DownloadsEvents,
   DownloadsMessage,
@@ -53,15 +68,11 @@ const patch = (
   }>,
 ) => Router.patchSearch(AppRoute, route, search).pipe(Command.asNoop);
 
-/** One request per target of a batch, each carrying the batch's id. */
-const controls = (batch: typeof Batch.Type) =>
-  batch.targets.map((target) =>
-    ControlJob.make({ id: target.id, action: batch.action, batch: batch.id }),
-  );
-
-/** The jobs of the query, or none yet. */
-const jobsOf = (result: AsyncResult.AsyncResult<ReadonlyArray<Job>, unknown>) =>
-  Option.getOrElse(AsyncResult.value(result), () => []);
+/** Says the sign-in is gone when a query finds it so. */
+const lostSession = (result: AsyncResult.AsyncResult<unknown, ApiError>) =>
+  Option.exists(AsyncResult.error(result), isSignedOut)
+    ? DownloadsMessage.LostSession()
+    : undefined;
 
 /** The downloads page, without its Layers, for tests. */
 export const DownloadsNoDeps = Html.component({
@@ -71,22 +82,10 @@ export const DownloadsNoDeps = Html.component({
   message: DownloadsMessage,
   events: DownloadsEvents,
   queries: {
-    jobs: {
-      query: ListJobs,
-      args: () => ({}),
-      onChange: (result) =>
-        Option.exists(AsyncResult.error(result), isSignedOut)
-          ? DownloadsMessage.LostSession()
-          : undefined,
-    },
-    keys: {
-      query: ListKeys,
-      args: () => ({}),
-      onChange: (result) =>
-        Option.exists(AsyncResult.error(result), isSignedOut)
-          ? DownloadsMessage.LostSession()
-          : undefined,
-    },
+    jobs: { query: ListJobs, args: () => ({}), onChange: lostSession },
+    keys: { query: ListKeys, args: () => ({}), onChange: lostSession },
+    // The status bar shows the speed limit.
+    settings: { query: GetSettings, args: () => ({}) },
   },
   restore: restoreDownloads,
 }).make({
@@ -114,45 +113,74 @@ export const DownloadsNoDeps = Html.component({
       $.evolve({ actionError: null, menuFor: null, trackingEnded: false }).run(
         ControlJob.make({ id, action, batch: null }),
       ),
-    ClickedBulk: ($, { action }) => {
-      const { view } = $.props.route.search;
-      const ticked = tickedOf(
-        shownIn(jobsOf($.queries.jobs), view, $.model.query),
-        $.model.selected,
-      );
-      const plan = planBulk($.model, ticked, action);
-      return plan._tag === "Ignore"
-        ? $.model
-        : plan._tag === "Confirm"
-          ? $.evolve({ confirming: plan.confirming, actionError: null })
-          : $.set(plan.model).run(...controls(plan.model.batch));
+    // Every job the view shows (as searched) whose state allows it, as one batch.
+    ClickedAll: ($, { action }) => {
+      const next = planRun($.model, shownNow($.queries.jobs, $.props.route, $.model.query), action);
+      return next === null ? $.model : $.set(next).run(...batchRequests(next.batch));
     },
-    ClickedCancel: ($, { id, name }) =>
-      $.evolve({
-        confirming: { ids: [id], names: [name], bulk: false },
-        actionError: null,
-        menuFor: null,
-      }),
-    ClosedCancelDialog: ($) =>
+    ClickedSelected: ($, { action }) => {
+      const next = planRun(
+        $.model,
+        tickedOf(shownNow($.queries.jobs, $.props.route, $.model.query), $.model.selected),
+        action,
+      );
+      return next === null ? $.model : $.set(next).run(...batchRequests(next.batch));
+    },
+    ClickedRemove: ($, { id }) =>
+      $.set(
+        askRemoval(
+          $.model,
+          jobsOf($.queries.jobs).filter((job) => job.id === id),
+          "row",
+        ),
+      ),
+    ClickedRemoveSelected: ($) => {
+      const shown = shownNow($.queries.jobs, $.props.route, $.model.query);
+      return $.set(askRemoval($.model, tickedOf(shown, $.model.selected), "selected"));
+    },
+    ClickedClearList: ($) =>
+      $.set(askRemoval($.model, shownNow($.queries.jobs, $.props.route, $.model.query), "view")),
+    ToggledDeleteFiles: ($, { checked }) =>
+      $.model.confirming === null
+        ? $.model
+        : $.evolve({ confirming: { ...$.model.confirming, deleteFiles: checked } }),
+    ClosedRemoveDialog: ($) =>
       $.model.confirming === null ? $.model : $.evolve({ confirming: null }),
-    ConfirmedCancel: ($) => {
+    ConfirmedRemove: ($) => {
       const confirming = $.model.confirming;
       if (confirming === null) return $.model;
-      // A single row's cancel reports on its own and leaves a bulk action in flight alone.
-      if (!confirming.bulk) {
+      // A single row's removal reports on its own and leaves a bulk action in flight alone.
+      if (confirming.scope === "row") {
         return $.evolve({ confirming: null, actionError: null, trackingEnded: false }).run(
-          ...confirming.ids.map((id) => ControlJob.make({ id, action: "cancel", batch: null })),
+          ...confirming.ids.map((id, index) =>
+            RemoveJob.make({
+              id,
+              name: confirming.names[index] ?? id,
+              // Only a job finished when asked has a file the box may delete.
+              deleteFile: confirming.deleteFiles && confirming.finishedIds.includes(id),
+              batch: null,
+            }),
+          ),
         );
       }
       const next = confirmedBatch($.model, confirming);
       return next === null
         ? $.evolve({ confirming: null })
-        : $.set(next).run(...controls(next.batch));
+        : $.set(next).run(...batchRequests(next.batch));
     },
     SucceededControlJob: ($, { id, batch }) =>
       batch === null
         ? $.model
-        : $.set(withResult($.model, batch, { id, outcome: "done", reason: "" })),
+        : $.set(withResult($.model, batch, { id, outcome: "done", reason: "", file: null })),
+    // A removed job leaves the selection; the report says what happened to its file.
+    SucceededRemoveJob: ($, { id, name, batch, file }) => {
+      const next =
+        batch === null
+          ? withRemoved($.model, name, file)
+          : withResult($.model, batch, { id, outcome: "done", reason: "", file });
+      const selected = next.selected.filter((one) => one !== id);
+      return $.set({ ...next, selected, selecting: next.selecting && selected.length > 0 });
+    },
     // A bulk reply fills its batch's slot, classed by status; a single row's sets its own banner.
     // A late reply from a batch already reported is no one's answer any more.
     FailedControlJob: ($, { id, batch, status, reason }) =>
@@ -160,7 +188,14 @@ export const DownloadsNoDeps = Html.component({
         ? $.emit(DownloadsEvents.LostSession())
         : batch === null
           ? $.evolve({ actionError: reason })
-          : $.set(withResult($.model, batch, { id, outcome: failedOutcome(status), reason })),
+          : $.set(
+              withResult($.model, batch, {
+                id,
+                outcome: failedOutcome(status),
+                reason,
+                file: null,
+              }),
+            ),
     ClickedRefresh: ($) => $.run(RefreshJobs.make()),
     // The silent targets count as no answer, the report comes, and the next bulk action may
     // start. A reply that arrives later carries a batch id no longer active, and is ignored.
@@ -261,9 +296,13 @@ export const DownloadsNoDeps = Html.component({
     const route = h.props.route;
     // None until the keys have loaded, so no job is marked as from a deleted key meanwhile.
     const keys = AsyncResult.value(h.queries.keys);
+    const limit = Option.getOrNull(
+      Option.map(AsyncResult.value(h.queries.settings), (settings) => settings.downloadSpeedLimit),
+    );
     const facts = listFacts(h.queries.jobs, route, model.query);
     const { jobs, info, shown } = facts;
     const ticked = tickedOf(shown, model.selected);
+    const bulk: BulkFacts = { shown, ticked, pending: model.batch !== null };
     const query = model.query.trim();
     const fab = model.compact && !model.selecting && !model.addOpen && model.confirming === null;
 
@@ -272,7 +311,7 @@ export const DownloadsNoDeps = Html.component({
       topBar(
         h,
         DownloadsMessage.ClickedOpenNavigation(),
-        ...topBarItems(h, model, ticked, h.isRunning(RefreshJobs)),
+        ...topBarItems(h, model, bulk, h.isRunning(RefreshJobs)),
       ),
       viewHeader(
         h,
@@ -288,6 +327,8 @@ export const DownloadsNoDeps = Html.component({
               .class("text-sm font-medium text-slate-600 tabular-nums dark:text-slate-300")
               .children(`${ticked.length} selected`),
         compactSort(h, model, route),
+        // A phone keeps it in the top bar's More menu.
+        model.compact || Option.isNone(jobs) ? null : clearListButton(h, bulk),
       ),
       h.div
         .class("list-scroller", fab && "has-fab")
@@ -301,11 +342,18 @@ export const DownloadsNoDeps = Html.component({
           // A hairline that shows under the header once the list has scrolled.
           h.div.class("scroll-edge").attr("aria-hidden", "true"),
           banners(h, model, facts.unreachable),
-          listContent(h, facts, model, route, keys, (id) => h.isRunning(ControlJob, { id })),
+          listContent(
+            h,
+            facts,
+            model,
+            route,
+            keys,
+            (id) => h.isRunning(ControlJob, { id }) || h.isRunning(RemoveJob, { id }),
+          ),
         ),
       model.compact && (model.selecting || ticked.length > 0)
-        ? selectionBar(h, ticked, model.batch !== null)
-        : listStatus(h, facts.all, facts.updatedAt),
+        ? selectionBar(h, model, bulk)
+        : listStatus(h, facts.all, facts.updatedAt, limit),
       // One live region for the page: a copy, a sort, a new download. Loading has its own words.
       h.p
         .class("sr-only live-region")
@@ -323,7 +371,7 @@ export const DownloadsNoDeps = Html.component({
           LostSession: () => DownloadsMessage.LostSession(),
         },
       }),
-      cancelDialog(h, model.confirming),
+      removeDialog(h, model.confirming),
     );
   },
 });
@@ -331,9 +379,10 @@ export const DownloadsNoDeps = Html.component({
 /** The downloads page with its Layers. The root provides the Eden client, Router and clipboard. */
 export const Downloads = DownloadsNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(ListJobs.layer, ControlJob.layer, RefreshJobs.layer).pipe(
+    Layer.mergeAll(ListJobs.layer, ControlJob.layer, RemoveJob.layer, RefreshJobs.layer).pipe(
       Layer.provide(JobsApi.layer),
       Layer.merge(ListKeys.layer.pipe(Layer.provide(KeysApi.layer))),
+      Layer.merge(GetSettings.layer.pipe(Layer.provide(SettingsApi.layer))),
       Layer.merge(CopyLink.layer),
       Layer.merge(HoldTimer.layer),
     ),

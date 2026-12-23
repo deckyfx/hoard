@@ -26,7 +26,7 @@ export const newKeyDialog = (h: H, model: KeysModel) => {
       .class(`mt-1 ${HINT}`)
       .attr("id", h.id("new-note"))
       .children(
-        "One key per browser or script, so each can be revoked alone. Name it after where it is used.",
+        "One key per browser or script, so each can be deleted alone. Name it after where it is used.",
       ),
     h.form
       .ref(KeyFormRef)

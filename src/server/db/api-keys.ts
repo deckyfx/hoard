@@ -11,11 +11,8 @@ import { apiKeys } from "./schema.ts";
 /** How often a key's `last_used_at` is written at most. */
 const TOUCH_EVERY_MS = 60_000;
 
-/** A stored key without its hash. `revokedAt` is kept, always `null`, for this release's dashboard. */
-const toInfo = ({ hash: _hash, ...info }: typeof apiKeys.$inferSelect): ApiKeyInfo => ({
-  ...info,
-  revokedAt: null,
-});
+/** A stored key without its hash. */
+const toInfo = ({ hash: _hash, ...info }: typeof apiKeys.$inferSelect): ApiKeyInfo => info;
 
 /** The current time, ISO 8601. */
 const now = Effect.map(DateTime.now, DateTime.formatIso);

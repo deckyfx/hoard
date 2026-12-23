@@ -6,7 +6,7 @@ import { Html } from "effect/ui/html";
 import { isFinished, type Job, type JobState } from "../../../domain/Job.ts";
 import { formatBytes, formatEta, formatSpeed } from "../../shared/format.ts";
 import { button } from "../../../ui/IconButton.ts";
-import { pageHeading, STATE_BADGE, STATE_TONE, waiting } from "../../shared/parts.ts";
+import { pageHeading, REMOVED_TONE, STATE_BADGE, STATE_TONE, waiting } from "../../shared/parts.ts";
 import { meter, percentOf } from "../../../ui/Meter.ts";
 import { Notice } from "../../../ui/Notice.ts";
 import { CARD, HINT } from "../../../ui/tokens.ts";
@@ -23,10 +23,9 @@ export const STATE_LABEL: Readonly<Record<JobState, string>> = {
   done: "Done",
   failed: "Failed",
   paused: "Paused",
-  cancelled: "Cancelled",
 };
 
-const Action = Schema.Literals(["pause", "resume", "cancel"]);
+const Action = Schema.Literals(["pause", "resume", "remove"]);
 
 /** Facts the progress step reacts to. */
 export const ProgressMessage = UiSchema.TaggedEnum({
@@ -35,7 +34,7 @@ export const ProgressMessage = UiSchema.TaggedEnum({
   FailedControlJob: { reason: Schema.String },
 });
 
-/** Pauses, resumes or cancels a job. The watched job shows the outcome. */
+/** Pauses, resumes or removes a job. The watched job shows the outcome. */
 export class ControlJob extends Command.Service<ControlJob>()("extension/ControlJob", {
   args: { id: Schema.String, action: Action },
   success: ProgressMessage,
@@ -45,7 +44,10 @@ export class ControlJob extends Command.Service<ControlJob>()("extension/Control
     Effect.gen(function* () {
       const api = yield* JobsApi;
       return ({ id, action }) =>
-        api.control(id, action).pipe(
+        (action === "remove"
+          ? Effect.asVoid(api.remove(id))
+          : Effect.asVoid(api.control(id, action))
+        ).pipe(
           Effect.match({
             onSuccess: () => ProgressMessage.SucceededControlJob(),
             onFailure: ({ reason }) => ProgressMessage.FailedControlJob({ reason }),
@@ -85,22 +87,37 @@ const controls = (h: Html.H<typeof ProgressMessage.Type>, job: Job, busy: boolea
             }),
         button(h, {
           kind: "icon",
-          key: "cancel",
-          label: "Cancel",
-          icon: "cancel",
+          key: "remove",
+          label: "Remove",
+          icon: "remove",
           tone: "danger",
           disabled: busy,
-          onClick: ProgressMessage.ClickedControl({ action: "cancel" }),
+          onClick: ProgressMessage.ClickedControl({ action: "remove" }),
         }),
       );
+
+/** A job that is gone from Hoard: its name and that it was removed, nothing to control. */
+const removed = (h: Html.H<typeof ProgressMessage.Type>, job: Job) =>
+  h.div
+    .class(`${CARD} mt-5 space-y-3 p-4`)
+    .children(
+      h.p
+        .class("font-mono text-[0.9375rem] leading-snug font-medium break-all")
+        .children(jobName(job)),
+      h.p.children(
+        h.span.class(`${STATE_BADGE} ${REMOVED_TONE}`).attr("role", "status").children("Removed"),
+      ),
+      h.p.class(HINT).children("This download was removed from Hoard."),
+    );
 
 /** Name, state, bar and numbers of one job. */
 const details = (
   h: Html.H<typeof ProgressMessage.Type>,
-  { job, polling }: Watched,
+  { job, polling, removed: gone }: Watched,
   reconnecting: boolean,
   busy: boolean,
 ) => {
+  if (gone) return removed(h, job);
   const { sizeBytes, doneBytes, speedBps, state } = job;
   const moving = state === "downloading";
   const percent = percentOf(job);

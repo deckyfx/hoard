@@ -2,7 +2,11 @@
  * The ticked rows and the long press that ticks a card, apart from drawing
  * them. Pure, so the page's handlers stay one or two lines.
  */
+import { Option } from "effect";
+import { AsyncResult } from "effect/reactivity";
+
 import type { Job } from "../../domain/Job.ts";
+import type { DownloadsRoute } from "../routes.ts";
 import type { Model } from "./components/model.ts";
 import { type DownloadsView, inView, matchesSearch } from "./list.ts";
 
@@ -31,6 +35,17 @@ export const shownIn = (
   view: DownloadsView,
   query: string,
 ): ReadonlyArray<Job> => jobs.filter((job) => inView(view, job.state) && matchesSearch(job, query));
+
+/** The jobs of the list query, or none yet. */
+export const jobsOf = (result: AsyncResult.AsyncResult<ReadonlyArray<Job>, unknown>) =>
+  Option.getOrElse(AsyncResult.value(result), () => []);
+
+/** The jobs the page shows now: its view's, as searched. What the bulk actions act on. */
+export const shownNow = (
+  result: AsyncResult.AsyncResult<ReadonlyArray<Job>, unknown>,
+  route: DownloadsRoute,
+  query: string,
+): ReadonlyArray<Job> => shownIn(jobsOf(result), route.search.view, query);
 
 /** The ticked ones among `jobs`. */
 export const tickedOf = (jobs: ReadonlyArray<Job>, selected: ReadonlyArray<string>) => {

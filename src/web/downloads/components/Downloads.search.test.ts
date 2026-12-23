@@ -22,7 +22,7 @@ describe("Downloads: search", () => {
       },
       (_, page) =>
         Effect.gen(function* () {
-          yield* eventually(page.expect(jobRows).toHaveCount(7));
+          yield* eventually(page.expect(jobRows).toHaveCount(6));
           yield* page.type(search, "UBUNTU");
           yield* page.expect(jobRows).toHaveCount(1);
           yield* page.expect(row("ubuntu.iso")).toExist();
@@ -41,12 +41,12 @@ describe("Downloads: search", () => {
   test("says when nothing matches, and clears", () =>
     play({ jobs: EVERY_STATE }, (_, page) =>
       Effect.gen(function* () {
-        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        yield* eventually(page.expect(jobRows).toHaveCount(5));
         yield* page.type(search, "nothing like this");
         yield* page.expect(Locator.text("No downloads match “nothing like this”.")).toExist();
         yield* page.click(button("Clear search"));
         yield* page.expect(search).toHaveValue("");
-        yield* page.expect(jobRows).toHaveCount(6);
+        yield* page.expect(jobRows).toHaveCount(5);
         yield* page.expect(search).toBeFocused();
       }),
     ));
@@ -54,7 +54,7 @@ describe("Downloads: search", () => {
   test("/ and Ctrl+K go to the search field", () =>
     play({ jobs: EVERY_STATE }, (_, page) =>
       Effect.gen(function* () {
-        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        yield* eventually(page.expect(jobRows).toHaveCount(5));
         yield* page.press("/");
         yield* page.expect(search).toBeFocused();
         yield* page.blur(search);

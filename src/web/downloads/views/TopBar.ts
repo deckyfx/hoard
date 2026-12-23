@@ -1,12 +1,17 @@
 /** The downloads page's top bar and a phone's floating Add button. */
 import { Html } from "effect/ui/html";
 
-import type { Job } from "../../../domain/Job.ts";
 import { button } from "../../../ui/IconButton.ts";
 import { brandMark } from "../../shared/parts.ts";
-import { searchField } from "../../shell/Panel.ts";
+import { searchField, separator } from "../../shell/Panel.ts";
 import { DownloadsMessage, type H, type Model } from "../components/model.ts";
-import { bulkActions, refreshButton } from "./BulkActions.ts";
+import {
+  type BulkFacts,
+  moreMenu,
+  refreshButton,
+  runAllButtons,
+  withSelectedMenu,
+} from "./BulkActions.ts";
 
 /**
  * The Add control shown in this layout: the top bar's Add URL, or a phone's
@@ -29,17 +34,13 @@ const ADD = {
 } as const;
 
 /**
- * The top bar after the drawer button. Wide: Add URL with its words, the bulk
- * toolbar and the search field. Phone: Add as an icon, Refresh, and search as
- * an icon that opens a field across the bar; bulk actions wait in the
- * selection bar until rows are ticked.
+ * The top bar after the drawer button. Wide: Add URL with its words, Resume
+ * all and Pause all, With selected while rows are ticked, Refresh and the
+ * search field. Phone: the mark, search as an icon that opens a field across
+ * the bar (with Close and More beside it), Select, Refresh and the More menu;
+ * With selected waits in the selection bar.
  */
-export const topBarItems = (
-  h: H,
-  model: Model,
-  ticked: ReadonlyArray<Job>,
-  refreshing: boolean,
-) => {
+export const topBarItems = (h: H, model: Model, facts: BulkFacts, refreshing: boolean) => {
   const search = searchField(h, {
     label: "Search downloads",
     value: model.query,
@@ -49,8 +50,11 @@ export const topBarItems = (
   if (!model.compact) {
     return [
       button(h, { ...ADD, kind: "icon-text", key: "add-url", className: "add-url" }),
-      bulkActions(h, ticked, refreshing, model.batch !== null),
+      separator(h),
+      runAllButtons(h, facts),
+      withSelectedMenu(h, model, facts),
       h.div.class("flex-1"),
+      refreshButton(h, refreshing),
       search,
     ];
   }
@@ -65,6 +69,8 @@ export const topBarItems = (
         icon: "close",
         onClick: DownloadsMessage.ClosedSearch(),
       }),
+      // More stays: its actions work on what the search shows.
+      moreMenu(h, model, facts),
     ];
   }
   // A phone: Add is the floating button; the bar keeps the mark, search, Select and Refresh.
@@ -94,6 +100,7 @@ export const topBarItems = (
       onClick: DownloadsMessage.ClickedSelect(),
     }),
     refreshButton(h, refreshing),
+    moreMenu(h, model, facts),
   ];
 };
 

@@ -1,9 +1,9 @@
 /**
- * The person's choices for this browser: the colour scheme and whether the
- * sidebar is a narrow rail. Kept in `localStorage`, so they outlive a sign-out,
+ * The person's choices for this browser: the colour scheme, whether the
+ * sidebar is a narrow rail, and which of its sections are folded. Kept in `localStorage`, so they outlive a sign-out,
  * and in a service, so tests need no browser.
  */
-import { Context, Effect, Layer, Schema } from "effect";
+import { Context, Effect, Layer, Option, Schema } from "effect";
 import { Command } from "effect/ui";
 
 /** `system` follows the operating system; the others pin one scheme. */
@@ -12,17 +12,25 @@ export const Theme = Schema.Literals(["system", "light", "dark"]);
 /** Decoded form of {@link Theme}. */
 export type Theme = typeof Theme.Type;
 
-/** Everything kept. */
-export const Prefs = Schema.Struct({ theme: Theme, collapsed: Schema.Boolean });
+/** Everything kept. `folded` lists the sidebar sections folded, by key. */
+export const Prefs = Schema.Struct({
+  theme: Theme,
+  collapsed: Schema.Boolean,
+  folded: Schema.Array(Schema.String),
+});
 
 /** Decoded form of {@link Prefs}. */
 export type Prefs = typeof Prefs.Type;
 
 /** What a new browser starts with. */
-export const DEFAULT_PREFS: Prefs = { theme: "system", collapsed: false };
+export const DEFAULT_PREFS: Prefs = { theme: "system", collapsed: false, folded: [] };
 
 /** The `localStorage` keys. The theme key is read by the inline script in `index.html` too. */
-export const STORAGE_KEYS = { theme: "hoard:theme", collapsed: "hoard:sidebar" } as const;
+export const STORAGE_KEYS = {
+  theme: "hoard:theme",
+  collapsed: "hoard:sidebar",
+  folded: "hoard:folded",
+} as const;
 
 /** The parts of `localStorage` used here, so a test can pass a map. */
 export interface KeyValues {
@@ -32,6 +40,11 @@ export interface KeyValues {
 }
 
 const decodeTheme = Schema.decodeUnknownOption(Theme);
+
+/** The folded sections as stored: a JSON array of section keys. */
+const FoldedJson = Schema.fromJsonString(Prefs.fields.folded);
+const decodeFolded = Schema.decodeUnknownOption(FoldedJson);
+const encodeFolded = Schema.encodeSync(FoldedJson);
 
 /**
  * A storage that never throws. Reaching `localStorage` itself can throw (a
@@ -78,6 +91,7 @@ export const readPrefs = (storage: KeyValues | undefined): Prefs => {
     return {
       theme: theme._tag === "Some" ? theme.value : "system",
       collapsed: storage.getItem(STORAGE_KEYS.collapsed) === "collapsed",
+      folded: Option.getOrElse(decodeFolded(storage.getItem(STORAGE_KEYS.folded)), () => []),
     };
   } catch {
     return DEFAULT_PREFS;
@@ -85,14 +99,16 @@ export const readPrefs = (storage: KeyValues | undefined): Prefs => {
 };
 
 /**
- * Stores the choices. `system` and an open sidebar are the defaults, so they
- * remove their entries rather than pin a value.
+ * Stores the choices. `system`, an open sidebar and no folded section are the
+ * defaults, so they remove their entries rather than pin a value.
  */
 export const writePrefs = (storage: KeyValues, prefs: Prefs): void => {
   if (prefs.theme === "system") storage.removeItem(STORAGE_KEYS.theme);
   else storage.setItem(STORAGE_KEYS.theme, prefs.theme);
   if (prefs.collapsed) storage.setItem(STORAGE_KEYS.collapsed, "collapsed");
   else storage.removeItem(STORAGE_KEYS.collapsed);
+  if (prefs.folded.length > 0) storage.setItem(STORAGE_KEYS.folded, encodeFolded(prefs.folded));
+  else storage.removeItem(STORAGE_KEYS.folded);
 };
 
 /**

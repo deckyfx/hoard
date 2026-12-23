@@ -43,7 +43,6 @@ const paused = () => {
         list: Effect.succeed([job]),
         pause: () => Effect.die("unused"),
         resume: () => Effect.die("unused"),
-        cancel: () => Effect.die("unused"),
         remove: () => Effect.die("unused"),
         restartRunning: Effect.die("unused"),
         watch: () =>
@@ -143,7 +142,6 @@ describe("request limits", () => {
             list: Effect.succeed([job]),
             pause: () => Effect.die("unused"),
             resume: () => Effect.die("unused"),
-            cancel: () => Effect.die("unused"),
             remove: () => Effect.die("unused"),
             restartRunning: Effect.die("unused"),
             watch: () => Stream.succeed(job),
@@ -349,7 +347,6 @@ describe("removing a job", () => {
           list: Effect.succeed([job]),
           pause: () => Effect.die("unused"),
           resume: () => Effect.die("unused"),
-          cancel: () => Effect.die("unused"),
           remove: (id, { deleteFile }) => {
             if (id !== job.id) return Effect.fail(new JobNotFound({ id }));
             if (refuse) return Effect.fail(new FileRefused({ reason: "The file is a link" }));

@@ -11,16 +11,16 @@ const button = (name: string) => role("button", { name });
 const keyRow = (name: string) => role("row", { name: new RegExp(`^${name}\\b`) });
 const nameField = role("textbox", { name: "Name" });
 const more = (name: string) => button(`More actions for ${name}`);
-const revokeItem = (name: string) => Locator.inside(keyRow(name), button("Revoke"));
+const deleteItem = (name: string) => Locator.inside(keyRow(name), button("Delete…"));
 
-/** Opens a key's row menu and chooses Revoke. */
-const clickRevoke = (
+/** Opens a key's row menu and chooses Delete…. */
+const clickDelete = (
   page: { click: (target: Locator.Locator) => Effect.Effect<void, unknown> },
   name: string,
 ) =>
   Effect.gen(function* () {
     yield* page.click(more(name));
-    yield* page.click(revokeItem(name));
+    yield* page.click(deleteItem(name));
   });
 
 /** Mounts the page. */
@@ -49,15 +49,17 @@ const play = <E>(
 };
 
 describe("Keys: the list", () => {
-  // The server deletes a revoked key now, so it leaves the list.
   test("shows each key, and no longer lists a deleted one", () =>
-    play({ prepare: (server) => server.revoke("desktop") }, (_, page) =>
+    play({ prepare: (server) => server.deleteKey("desktop") }, (_, page) =>
       Effect.gen(function* () {
-        yield* page.expect(Locator.inside(keyRow("laptop"), Locator.text("Active"))).toExist();
         yield* page.expect(Locator.inside(keyRow("laptop"), Locator.text("Never"))).toExist();
         yield* page.expect(more("laptop")).toExist();
         yield* page.expect(keyRow("desktop")).toBeAbsent();
-        yield* page.expect(Locator.text("1 key · 1 active")).toExist();
+        // No revoked state any more: no status column, no "active" count.
+        yield* page.expect(Locator.text("Active")).toBeAbsent();
+        yield* page.expect(Locator.text("Revoked")).toBeAbsent();
+        yield* page.expect(role("heading", { name: "API keys" })).toExist();
+        yield* page.expect(Locator.text("1 key", { exact: true })).toExist();
       }),
     ));
 });
@@ -125,12 +127,12 @@ describe("Keys: a new key", () => {
     ));
 });
 
-describe("Keys: revoking", () => {
-  test("warns how many unfinished downloads the key has, then revokes it", () =>
+describe("Keys: deleting", () => {
+  test("warns how many unfinished downloads the key has, then deletes it", () =>
     play({ jobs: EVERY_STATE }, (server, page) =>
       Effect.gen(function* () {
-        const dialog = role("dialog", { name: "Revoke laptop?" });
-        yield* clickRevoke(page, "laptop");
+        const dialog = role("dialog", { name: "Delete laptop?" });
+        yield* clickDelete(page, "laptop");
         yield* page.expect(dialog).toExist();
         yield* eventually(
           page
@@ -146,18 +148,20 @@ describe("Keys: revoking", () => {
         yield* page.expect(dialog).toBeAbsent();
         expect(server.requests).not.toContain("DELETE /api/keys/laptop");
 
-        yield* clickRevoke(page, "laptop");
-        yield* page.click(button("Revoke key"));
-        // The server deletes the key, so its row goes.
+        yield* clickDelete(page, "laptop");
+        yield* page.click(button("Delete key"));
         yield* eventually(page.expect(keyRow("laptop")).toBeAbsent());
         expect(server.requests).toContain("DELETE /api/keys/laptop");
+        yield* page
+          .expect(Locator.text("Deleted laptop. Its downloads carry on and keep its name."))
+          .toExist();
       }),
     ));
 
   test("says one unfinished download in the singular", () =>
     play({ jobs: EVERY_STATE }, (_, page) =>
       Effect.gen(function* () {
-        yield* clickRevoke(page, "desktop");
+        yield* clickDelete(page, "desktop");
         yield* eventually(
           page
             .expect(Locator.text("desktop has 1 unfinished download. It will keep running."))
@@ -169,8 +173,8 @@ describe("Keys: revoking", () => {
   test("gives no warning for a key with nothing running", () =>
     play({}, (_, page) =>
       Effect.gen(function* () {
-        yield* clickRevoke(page, "desktop");
-        yield* page.expect(role("dialog", { name: "Revoke desktop?" })).toExist();
+        yield* clickDelete(page, "desktop");
+        yield* page.expect(role("dialog", { name: "Delete desktop?" })).toExist();
         yield* page.expect(Locator.text("unfinished")).toBeAbsent();
       }),
     ));
@@ -178,7 +182,7 @@ describe("Keys: revoking", () => {
 
 describe("unfinishedBy", () => {
   test("counts a key's jobs that have not finished, by id", () => {
-    const key = { id: 1, name: "laptop", createdAt: "", lastUsedAt: null, revokedAt: null };
+    const key = { id: 1, name: "laptop", createdAt: "", lastUsedAt: null };
     expect(unfinishedBy(key, EVERY_STATE)).toBe(2);
     expect(unfinishedBy({ ...key, id: 2, name: "desktop" }, EVERY_STATE)).toBe(1);
     expect(unfinishedBy({ ...key, id: 9 }, EVERY_STATE)).toBe(0);
@@ -192,7 +196,7 @@ describe("Keys: Back and forward", () => {
     menuFor: "laptop",
     creating: true,
     created: { name: "phone", secret: Redacted.make("hk_secret") },
-    revoking: "laptop",
+    deleting: "laptop",
     notice: { _tag: "Done", text: "Created key phone." } as const,
     now: 5,
   };
@@ -205,7 +209,7 @@ describe("Keys: Back and forward", () => {
       menuFor: null,
       creating: false,
       created: null,
-      revoking: null,
+      deleting: null,
       notice: { _tag: "Idle" },
       now: 5,
     });

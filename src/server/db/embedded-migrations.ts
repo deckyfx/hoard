@@ -3,6 +3,7 @@ import journal from "./migrations/meta/_journal.json" with { type: "json" };
 import sql0 from "./migrations/0000_init.sql" with { type: "text" };
 import sql1 from "./migrations/0001_auth.sql" with { type: "text" };
 import sql2 from "./migrations/0002_keys_deleted_settings.sql" with { type: "text" };
+import sql3 from "./migrations/0003_no_cancelled_jobs.sql" with { type: "text" };
 
 /** Drizzle's journal, in the order migrations apply. */
 export const embeddedJournal = journal;
@@ -12,4 +13,5 @@ export const embeddedSql: Readonly<Record<string, string>> = {
   "0000_init": sql0,
   "0001_auth": sql1,
   "0002_keys_deleted_settings": sql2,
+  "0003_no_cancelled_jobs": sql3,
 };

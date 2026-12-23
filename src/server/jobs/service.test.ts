@@ -287,7 +287,7 @@ describe("running jobs", () => {
   });
 });
 
-describe("pause, resume, cancel", () => {
+describe("pause and resume", () => {
   test("pause stops the engine and keeps the files; the stream stays open", async () => {
     const { repository, engine, start, create } = setup({ concurrency: 1 });
     const jobs = start();
@@ -316,35 +316,12 @@ describe("pause, resume, cancel", () => {
     expect((await events).at(-1)?.state).toBe("done");
   });
 
-  test("cancel deletes the files and cookies of running, paused and queued jobs", async () => {
-    const { repository, engine, start, create } = setup({ concurrency: 2 });
-    const jobs = start();
-    const cookies = { cookies: [cookie("files.example", "a", "b")] };
-    const running = await create(jobs, "a", cookies);
-    const paused = await create(jobs, "b", cookies);
-    const other = await create(jobs, "c", cookies);
-    const queued = await create(jobs, "d", cookies);
-    await eventually(() => engine.running.has(paused.id));
-    await jobs.run((service) => service.pause(paused.id));
-
-    await jobs.run((service) => service.cancel(queued.id));
-    await jobs.run((service) => service.cancel(paused.id));
-    await jobs.run((service) => service.cancel(running.id));
-
-    await eventually(() => engine.running.has(other.id));
-    expect(engine.running.has(running.id)).toBe(false);
-    expect(engine.discarded).toEqual([queued.id, paused.id, running.id]);
-    for (const id of [running.id, paused.id, queued.id]) {
-      expect(repository.records.get(id)).toMatchObject({ state: "cancelled", cookies: null });
-    }
-  });
-
   test("refuses changes the state does not allow", async () => {
     const { engine, start, create } = setup();
     const jobs = start();
     const job = await create(jobs, "a");
     await eventually(() => engine.running.has(job.id));
-    const fails = (op: "pause" | "resume" | "cancel", id: string) =>
+    const fails = (op: "pause" | "resume", id: string) =>
       jobs.run((service) =>
         service[op](id).pipe(
           Effect.flip,
@@ -357,8 +334,7 @@ describe("pause, resume, cancel", () => {
     await jobs.until(job.id, (next) => next.state === "done");
     expect(await fails("pause", job.id)).toBe("InvalidJobState");
     expect(await fails("resume", job.id)).toBe("InvalidJobState");
-    expect(await fails("cancel", job.id)).toBe("InvalidJobState");
-    for (const op of ["pause", "resume", "cancel"] as const) {
+    for (const op of ["pause", "resume"] as const) {
       expect(await fails(op, "no-such-job")).toBe("JobNotFound");
     }
     expect(await jobs.run((service) => service.get("nope").pipe(Effect.flip))).toMatchObject({
@@ -366,25 +342,24 @@ describe("pause, resume, cancel", () => {
     });
   });
 
-  test("concurrent pause, resume and cancel leave one consistent job", async () => {
+  test("concurrent pause, resume and remove leave no job and nothing running", async () => {
     const { repository, engine, start, create } = setup();
     const jobs = start();
     const job = await create(jobs, "a");
     await eventually(() => engine.running.has(job.id));
     await jobs.run((service) =>
-      Effect.forEach(
+      Effect.all(
         [
-          service.pause(job.id),
-          service.resume(job.id),
-          service.pause(job.id),
-          service.cancel(job.id),
+          Effect.exit(service.pause(job.id)),
+          Effect.exit(service.resume(job.id)),
+          Effect.exit(service.pause(job.id)),
+          Effect.exit(service.remove(job.id, { deleteFile: false })),
         ],
-        Effect.exit,
         { concurrency: "unbounded" },
       ),
     );
     await Bun.sleep(50);
-    expect(repository.records.get(job.id)?.state).toBe("cancelled");
+    expect(repository.records.has(job.id)).toBe(false);
     expect(engine.running.size).toBe(0);
   });
 });
@@ -398,7 +373,6 @@ describe("removing a job", () => {
     "paused",
     "done",
     "failed",
-    "cancelled",
   ];
 
   /**
@@ -424,7 +398,6 @@ describe("removing a job", () => {
       if (record) test.repository.records.set(id, { ...record, state });
     }
     if (state === "paused") await jobs.run((service) => service.pause(id));
-    if (state === "cancelled") await jobs.run((service) => service.cancel(id));
     if (state === "done" || state === "failed") {
       if (state === "done") test.engine.complete(id);
       else test.engine.fail(id, "The host went away");
@@ -799,15 +772,17 @@ describe("failures around the engine", () => {
     repository.faults.updates = 1_000_000;
     engine.complete(job.id);
     await Bun.sleep(50);
-    // Nothing may cancel a job whose file is already published.
-    await expect(jobs.run((service) => service.cancel(job.id))).rejects.toThrow();
+    // Nothing may remove a job whose file is published but not recorded yet.
+    await expect(
+      jobs.run((service) => service.remove(job.id, { deleteFile: false })),
+    ).rejects.toThrow();
     expect(engine.discarded).toEqual([]);
 
     repository.faults.updates = 0;
     await eventually(() => repository.records.get(job.id)?.state === "done");
   });
 
-  test("a cancel is recorded as stopped before any file is deleted", async () => {
+  test("a remove is recorded as stopped before any file is deleted", async () => {
     const { repository, engine, start, create } = setup();
     const jobs = start();
     const job = await create(jobs, "a.bin");
@@ -815,27 +790,10 @@ describe("failures around the engine", () => {
     let atDiscard: string | undefined;
     engine.control.onDiscard = (id) => (atDiscard = repository.records.get(id)?.state);
 
-    await jobs.run((service) => service.cancel(job.id));
+    await jobs.run((service) => service.remove(job.id, { deleteFile: false }));
 
     // A restart from here would leave the job alone instead of downloading again.
     expect(atDiscard).toBe("paused");
-  });
-
-  test("a cancel that cannot delete the files leaves the job paused", async () => {
-    const { engine, start, create } = setup();
-    const jobs = start();
-    const job = await create(jobs, "a.bin");
-    await eventually(() => engine.running.has(job.id));
-
-    engine.control.discardFails = true;
-    await expect(jobs.run((service) => service.cancel(job.id))).rejects.toThrow();
-    expect(await jobs.run((service) => service.get(job.id))).toMatchObject({
-      state: "paused",
-      speedBps: 0,
-    });
-
-    engine.control.discardFails = false;
-    expect((await jobs.run((service) => service.cancel(job.id))).state).toBe("cancelled");
   });
 
   test("a scheduling pass that hits a storage error is tried again", async () => {
@@ -974,7 +932,7 @@ describe("restart", () => {
     const stolen = repository.records.get(a.id)?.cookies ?? null;
     const target = repository.records.get(b.id);
     if (target) repository.records.set(b.id, { ...target, cookies: stolen });
-    await jobs.run((service) => service.cancel(a.id));
+    await jobs.run((service) => service.remove(a.id, { deleteFile: false }));
     engine.complete(blocker.id);
     const failed = await jobs.until(b.id, (next) => next.state === "failed");
     expect(failed.error).toContain("cannot be decrypted");

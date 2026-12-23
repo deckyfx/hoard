@@ -11,7 +11,8 @@ import type { DownloadsRoute } from "../../routes.ts";
 import { formatClock } from "../../shared/format.ts";
 import { statusBar } from "../../shell/Panel.ts";
 import type { H, Model } from "../components/model.ts";
-import { countByView, inView, type ViewInfo, viewInfo } from "../list.ts";
+import { formatLimit } from "../../settings/speedLimit.ts";
+import { countRunning, inView, type ViewInfo, viewInfo } from "../list.ts";
 import { shownIn } from "../selection.ts";
 import { sortJobs } from "../sort.ts";
 import { emptyState, jobTable, skeletonTable } from "./Table.ts";
@@ -108,9 +109,17 @@ export const listContent = (
             : jobTable(h, facts.shown, model, route, keys, busy),
   });
 
-/** The status bar: what runs, when the list was last fetched, and the cap on what is listed. */
-export const listStatus = (h: H, all: ReadonlyArray<Job>, updatedAt: number | null) => {
-  const counts = countByView(all);
+/**
+ * The status bar: what runs, when the list was last fetched, the speed limit
+ * when one is set, and the cap on what is listed.
+ */
+export const listStatus = (
+  h: H,
+  all: ReadonlyArray<Job>,
+  updatedAt: number | null,
+  limit: number | null,
+) => {
+  const counts = countRunning(all);
   return statusBar(
     h,
     [
@@ -119,14 +128,19 @@ export const listStatus = (h: H, all: ReadonlyArray<Job>, updatedAt: number | nu
       ),
       updatedAt === null
         ? null
-        : h.span.children(
-            "Updated ",
-            h.time
-              .attr("datetime", new Date(updatedAt).toISOString())
-              .children(formatClock(updatedAt)),
-          ),
+        : h.span
+            .class("status-updated")
+            .children(
+              "Updated ",
+              h.time
+                .attr("datetime", new Date(updatedAt).toISOString())
+                .children(formatClock(updatedAt)),
+            ),
     ],
     [
+      limit === null
+        ? null
+        : h.span.attr("data-limit", "").children(`Limit: ${formatLimit(limit)}`),
       all.length >= LIMITS.listedJobs
         ? h.span.children(`Showing the newest ${LIMITS.listedJobs}.`)
         : null,

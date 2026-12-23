@@ -26,9 +26,13 @@ const bar = role("progressbar", { name: "Download progress" });
 const button = (name: string) => role("button", { name });
 
 /** The view of a watched job, with no server. */
-const scene = Effect.fn("scene")(function* (job: Job, polling: string | null = null) {
+const scene = Effect.fn("scene")(function* (
+  job: Job,
+  polling: string | null = null,
+  removed = false,
+) {
   const s = yield* HtmlScene.make(JobProgressNoDeps, { id: job.id });
-  s.loaded("watch", { job, polling });
+  s.loaded("watch", { job, polling, removed });
   return s;
 });
 
@@ -50,7 +54,7 @@ describe("JobProgress", () => {
           .toExist()
           .expect(button("Pause"))
           .toExist()
-          .expect(button("Cancel"))
+          .expect(button("Remove"))
           .toExist()
           .expect(button("Resume"))
           .toBeAbsent()
@@ -89,7 +93,7 @@ describe("JobProgress", () => {
     run(
       Effect.gen(function* () {
         const running = yield* scene(downloading);
-        for (const name of ["Pause", "Cancel"]) {
+        for (const name of ["Pause", "Remove"]) {
           running
             .expect(button(name))
             .toHaveAttributes({ title: name, type: "button" })
@@ -127,7 +131,24 @@ describe("JobProgress", () => {
         failed
           .expect(role("alert"))
           .toHaveText("404 from the site")
-          .expect(button("Cancel"))
+          .expect(button("Remove"))
+          .toBeAbsent();
+      }),
+    ));
+
+  test("a removed job says so, with nothing to control", () =>
+    run(
+      Effect.gen(function* () {
+        const s = yield* scene(downloading, null, true);
+        s.expect(role("status"))
+          .toHaveText("Removed")
+          .expect(Locator.text("This download was removed from Hoard."))
+          .toExist()
+          .expect(bar)
+          .toBeAbsent()
+          .expect(button("Pause"))
+          .toBeAbsent()
+          .expect(button("Remove"))
           .toBeAbsent();
       }),
     ));
@@ -138,7 +159,7 @@ describe("JobProgress", () => {
         const s = yield* scene(downloading);
         s.click(button("Pause"))
           .expectExact(ControlJob)
-          .expect(button("Cancel"))
+          .expect(button("Remove"))
           .toBeDisabled()
           .resolve(ControlJob, ProgressMessage.FailedControlJob({ reason: "Not possible" }))
           .expect(role("alert"))

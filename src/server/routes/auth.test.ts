@@ -389,7 +389,9 @@ describe("keys", () => {
     expect(made.status).toBe(200);
     const { secret, key } = await made.json();
     expect(secret).toMatch(/^hk_/);
-    expect(key).toMatchObject({ name: "phone", revokedAt: null, lastUsedAt: null });
+    expect(key).toMatchObject({ name: "phone", lastUsedAt: null });
+    // A key is deleted, never kept as revoked: the list has no such field.
+    expect(key).not.toHaveProperty("revokedAt");
     expect((await call(app, "/api/me", { key: secret })).status).toBe(200);
 
     const again = await call(app, "/api/keys", {
@@ -422,7 +424,7 @@ describe("keys", () => {
     expect((await call(app, "/api/keys/phone", { method: "DELETE", cookie })).status).toBe(403);
     const deleted = await call(app, "/api/keys/phone", { method: "DELETE", ...admin });
     expect(deleted.status).toBe(200);
-    expect(await deleted.json()).toMatchObject({ id: key.id, name: "phone", revokedAt: null });
+    expect(await deleted.json()).toMatchObject({ id: key.id, name: "phone" });
     expect((await call(app, "/api/me", { key: secret })).status).toBe(401);
     expect((await call(app, "/api/keys/phone", { method: "DELETE", ...admin })).status).toBe(404);
     // Gone from the list, not kept as revoked; its name is free again.
@@ -534,7 +536,6 @@ describe("progress streams of a session", () => {
           list: Effect.succeed([job]),
           pause: () => Effect.die("unused"),
           resume: () => Effect.die("unused"),
-          cancel: () => Effect.die("unused"),
           remove: () => Effect.die("unused"),
           restartRunning: Effect.die("unused"),
           watch: () => Stream.succeed(job).pipe(Stream.concat(Stream.never)),
@@ -833,7 +834,6 @@ describe("progress streams and a second connection to the database", () => {
           list: Effect.succeed([streamJob]),
           pause: () => Effect.die("unused"),
           resume: () => Effect.die("unused"),
-          cancel: () => Effect.die("unused"),
           remove: () => Effect.die("unused"),
           restartRunning: Effect.die("unused"),
           watch: () => Stream.succeed(streamJob).pipe(Stream.concat(Stream.never)),

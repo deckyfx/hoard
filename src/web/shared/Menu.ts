@@ -23,6 +23,8 @@ export interface MenuItem<M> {
   readonly checked?: boolean;
   /** A separator above the item. */
   readonly separated?: boolean;
+  /** Nothing it applies to right now: shown, but skipped by the arrow keys and not clickable. */
+  readonly disabled?: boolean;
 }
 
 /** What {@link menu} draws. */
@@ -51,7 +53,7 @@ export interface MenuOptions<M> {
 }
 
 const ITEM =
-  "menu-item flex w-full min-h-9 pointer-coarse:min-h-11 items-center gap-2.5 rounded-md px-2.5 text-left text-sm font-medium whitespace-nowrap outline-none";
+  "menu-item flex w-full min-h-9 pointer-coarse:min-h-11 items-center gap-2.5 rounded-md px-2.5 text-left text-sm font-medium whitespace-nowrap outline-none disabled:cursor-not-allowed disabled:opacity-45";
 
 /** The button, then its popover with the items. */
 export const menu = <M>(h: Html.H<M>, options: MenuOptions<M>) => {
@@ -101,6 +103,7 @@ export const menu = <M>(h: Html.H<M>, options: MenuOptions<M>) => {
                 )
                 .attrs({
                   type: "button",
+                  disabled: item.disabled === true ? "" : undefined,
                   // Closes the menu as the command runs.
                   popovertarget: popoverId,
                   popovertargetaction: "hide",

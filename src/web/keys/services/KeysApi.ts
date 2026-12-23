@@ -14,19 +14,20 @@ const explainCreate: Explain = ({ status }) => {
   return null;
 };
 
-/** What a refused revoke means. */
-const explainRevoke: Explain = ({ status }) =>
-  status === 404 ? "That key is revoked already, or gone. The list shows it now." : null;
+/** What a refused delete means. */
+const explainDelete: Explain = ({ status }) =>
+  status === 404 ? "That key is deleted already. The list shows the keys now." : null;
 
 /** The server's key routes, for the signed-in admin. */
 export class KeysApi extends Context.Service<
   KeysApi,
   {
-    /** Oldest first, revoked keys included. */
+    /** Oldest first. */
     readonly list: Effect.Effect<ReadonlyArray<ApiKeyInfo>, ApiError>;
     /** The secret is in this answer only. */
     create(name: string): Effect.Effect<CreatedApiKey, ApiError>;
-    revoke(name: string): Effect.Effect<ApiKeyInfo, ApiError>;
+    /** Deletes the key; the answer is the key as it was. */
+    remove(name: string): Effect.Effect<ApiKeyInfo, ApiError>;
   }
 >()("hoard/web/KeysApi") {
   /** Implementation over the Eden client; the session cookie signs each call. */
@@ -37,7 +38,7 @@ export class KeysApi extends Context.Service<
       return {
         list: request(() => client.api.keys.get()),
         create: (name) => request(() => client.api.keys.post({ name }), explainCreate),
-        revoke: (name) => request(() => client.api.keys({ name }).delete(), explainRevoke),
+        remove: (name) => request(() => client.api.keys({ name }).delete(), explainDelete),
       };
     }),
   );

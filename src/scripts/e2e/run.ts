@@ -6,7 +6,7 @@
  * aria2. The run starts with no `HOARD_SECRET` and sets the server up as a
  * person does (setup key, admin, key). It then covers cookie and referer
  * hand-over, pause, resume, a restart mid-download, a byte-for-byte match,
- * cancel, a refused 30 MB body without a key, key deletion closing a live
+ * removing a download from the window, a refused 30 MB body without a key, key deletion closing a live
  * stream while the key's download still completes intact, removing jobs with
  * and without their files, a speed limit set through the settings API that
  * reaches aria2 and slows the download, and that no cookie or key reaches the
@@ -231,7 +231,7 @@ const partialSizes = async (downloads: string): Promise<string[]> => {
   return sizes;
 };
 
-/** Counts the unfinished jobs' folders, which must be empty after a cancel. */
+/** Counts the unfinished jobs' folders, which must be empty after a removal. */
 const partialJobs = (downloads: string): string[] => {
   const root = join(downloads, ".hoard/partial");
   return existsSync(root) ? readdirSync(root) : [];
@@ -422,13 +422,15 @@ const scenario = async (workdir: string, tools: Tools) => {
     await popup.getByRole("button", { name: "Download" }).click();
     await status(popup).filter({ hasText: "Downloading" }).waitFor();
     await popup.waitForTimeout(2000);
-    await popup.getByRole("button", { name: "Cancel" }).click();
-    await status(popup).filter({ hasText: "Cancelled" }).waitFor();
+    await popup.getByRole("button", { name: "Remove" }).click();
+    // The job is gone from the server: the window finds it removed.
+    await status(popup).filter({ hasText: "Removed" }).waitFor({ timeout: 15_000 });
     await popup.waitForTimeout(1000);
     const left = partialJobs(downloads);
     note(`download folder: ${readdirSync(downloads).join(", ")} | partial: ${left.join(", ")}`);
-    if (left.length > 0) fail("partial files left after cancel");
-    step("cancel removes partial files");
+    if (left.length > 0) fail("partial files left after removing from the window");
+    if (jobs().some((job) => job.state !== "done")) fail("the removed job is still stored");
+    step("removing from the window stops the download, deletes its partial files and the job");
 
     const post = (body: BodyInit) =>
       fetch(`${address}/api/jobs`, {
@@ -529,12 +531,7 @@ const scenario = async (workdir: string, tools: Tools) => {
       });
       finished = await response.json();
       // Any unfinished state (queued, resolving, downloading, post-processing) keeps waiting.
-      if (
-        finished?.state === "done" ||
-        finished?.state === "failed" ||
-        finished?.state === "cancelled"
-      )
-        break;
+      if (finished?.state === "done" || finished?.state === "failed") break;
       await Bun.sleep(500);
     }
     note(
@@ -576,11 +573,7 @@ const scenario = async (workdir: string, tools: Tools) => {
     const keeping = await remove(report?.id ?? "");
     if (keeping.file !== "kept") fail(`removing without deleteFile answered ${keeping.file}`);
     if (!existsSync(join(downloads, "report.bin"))) fail("removing a job deleted its file");
-    const cancelledJob = listed.find((job) => job.state === "cancelled");
-    if ((await remove(cancelledJob?.id ?? "", true)).file !== "partial-deleted") {
-      fail("removing the cancelled job did not report its partial files as deleted");
-    }
-    step("removing without deleteFile keeps the file; an unfinished job loses its partial files");
+    step("removing a finished job without deleteFile keeps its file");
 
     // The admin sets a low limit through the settings API, as the dashboard will.
     const LIMIT = 64 * 1024;

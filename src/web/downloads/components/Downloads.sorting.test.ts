@@ -17,14 +17,7 @@ describe("Downloads: sorting", () => {
         yield* page.click(button("Name"));
         yield* eventually(page.expect(head("Name")).toHaveAttribute("aria-sort", "ascending"));
         yield* page.expect(head("Added")).toHaveAttribute("aria-sort", false);
-        expect(order(page)).toEqual([
-          "cancelled",
-          "done",
-          "failed",
-          "paused",
-          "queued",
-          "downloading",
-        ]);
+        expect(order(page)).toEqual(["done", "failed", "paused", "queued", "downloading"]);
         const byName = yield* currentRoute;
         expect(byName._tag === "Downloads" && byName.search).toEqual({
           view: "all",
@@ -35,14 +28,7 @@ describe("Downloads: sorting", () => {
 
         yield* page.click(button("Name"));
         yield* eventually(page.expect(head("Name")).toHaveAttribute("aria-sort", "descending"));
-        expect(order(page)).toEqual([
-          "downloading",
-          "queued",
-          "paused",
-          "failed",
-          "done",
-          "cancelled",
-        ]);
+        expect(order(page)).toEqual(["downloading", "queued", "paused", "failed", "done"]);
 
         yield* page.click(button("Size"));
         yield* eventually(page.expect(head("Size")).toHaveAttribute("aria-sort", "descending"));
@@ -58,14 +44,7 @@ describe("Downloads: sorting", () => {
         yield* page
           .expect(role("columnheader", { name: "Status" }))
           .toHaveAttribute("aria-sort", "ascending");
-        expect(order(page)).toEqual([
-          "downloading",
-          "queued",
-          "paused",
-          "failed",
-          "done",
-          "cancelled",
-        ]);
+        expect(order(page)).toEqual(["downloading", "queued", "paused", "failed", "done"]);
       }),
     ));
 });
@@ -85,14 +64,7 @@ describe("Downloads: sorting the cards", () => {
           .toHaveAttribute("aria-checked", "true");
         yield* page.click(role("menuitemradio", { name: "Name" }));
         yield* eventually(page.expect(button("Sort: Name")).toExist());
-        expect(order(page)).toEqual([
-          "cancelled",
-          "done",
-          "failed",
-          "paused",
-          "queued",
-          "downloading",
-        ]);
+        expect(order(page)).toEqual(["done", "failed", "paused", "queued", "downloading"]);
         const byName = yield* currentRoute;
         expect(byName._tag === "Downloads" && byName.search).toEqual({
           view: "all",
@@ -105,14 +77,7 @@ describe("Downloads: sorting the cards", () => {
         yield* page.click(role("menuitemradio", { name: "Descending" }));
         yield* eventually(
           Effect.sync(() =>
-            expect(order(page)).toEqual([
-              "downloading",
-              "queued",
-              "paused",
-              "failed",
-              "done",
-              "cancelled",
-            ]),
+            expect(order(page)).toEqual(["downloading", "queued", "paused", "failed", "done"]),
           ),
         );
       }),

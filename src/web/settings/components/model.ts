@@ -1,0 +1,78 @@
+/**
+ * The Speed limit page's Schemas: its Model, messages and events. Their own
+ * module, so the form draws with them without importing the page.
+ */
+import { Schema } from "effect";
+import { UiSchema } from "effect/ui";
+import type { Html } from "effect/ui/html";
+
+import { AppliedSettings, ServerSettings } from "../../../domain/Settings.ts";
+import { LIMIT_UNITS } from "../speedLimit.ts";
+
+/** The unit the limit is typed in. */
+export const LimitUnit = Schema.Literals(LIMIT_UNITS);
+
+/** Off, or a limit for each download. */
+export const LimitMode = Schema.Literals(["off", "limit"]);
+
+/** Facts the Speed limit page reacts to. */
+export const SettingsMessage = UiSchema.TaggedEnum({
+  /** The server's settings arrived: an untouched form follows them; an edited one stays. */
+  LoadedSettings: { settings: ServerSettings },
+  ChoseMode: { mode: LimitMode },
+  ChangedAmount: { value: Schema.String },
+  LeftAmount: {},
+  /** The number got the focus, after a submit it failed. */
+  FocusedAmount: {},
+  ChoseUnit: { unit: LimitUnit },
+  /** A preset, in bytes per second: it fills the form, Save still commits it. */
+  ChosePreset: { bytes: Schema.Finite },
+  SubmittedSettings: {},
+  SucceededSaveSettings: { settings: ServerSettings },
+  FailedSaveSettings: { status: Schema.Finite, reason: Schema.String },
+  ClickedApply: {},
+  SucceededApplySettings: { applied: AppliedSettings },
+  FailedApplySettings: { status: Schema.Finite, reason: Schema.String },
+  LostSession: {},
+  ClickedOpenNavigation: {},
+});
+
+/** Decoded form of {@link SettingsMessage}. */
+export type SettingsMessage = typeof SettingsMessage.Type;
+
+/** What the page tells its parent. */
+export const SettingsEvents = UiSchema.TaggedEnum({ LostSession: {}, OpenedNavigation: {} });
+
+/** What the page says after an action: a success, or a refusal in plain words. */
+export const SettingsNotice = UiSchema.TaggedEnum({
+  Idle: {},
+  Done: { text: Schema.String },
+  Refused: { reason: Schema.String },
+});
+
+/** The Speed limit page's Model. The saved settings live in the query; this is the form. */
+export const SettingsModel = Schema.Struct({
+  mode: LimitMode,
+  /** The number as typed. */
+  amount: Schema.String,
+  unit: LimitUnit,
+  /** What is wrong with the number, once it was left or submitted. */
+  error: Schema.NullOr(Schema.String),
+  /**
+   * The person changed the form since it last showed the server's limit: a
+   * later load leaves it alone, so Save sends what they chose. It stays set
+   * while a save runs, and a successful save of the form as it still is clears it.
+   */
+  edited: Schema.Boolean,
+  /** The form as it was submitted, while its save runs; `null` otherwise. */
+  submitted: Schema.NullOr(
+    Schema.Struct({ mode: LimitMode, amount: Schema.String, unit: LimitUnit }),
+  ),
+  notice: SettingsNotice,
+});
+
+/** Decoded form of {@link SettingsModel}. */
+export type SettingsModel = typeof SettingsModel.Type;
+
+/** The page's view builder, typed by its messages. */
+export type H = Html.H<SettingsMessage>;

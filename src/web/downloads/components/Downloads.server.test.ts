@@ -10,7 +10,7 @@ describe("Downloads: the server", () => {
   test("unreachable: a banner, and the old list stays", () =>
     play({ jobs: EVERY_STATE }, (server, page) =>
       Effect.gen(function* () {
-        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        yield* eventually(page.expect(jobRows).toHaveCount(5));
         server.state.offline = true;
         yield* page.click(button("Refresh the list"));
         yield* eventually(
@@ -18,7 +18,7 @@ describe("Downloads: the server", () => {
             .expect(Locator.text("Can't reach the server. These may be out of date; trying again…"))
             .toExist(),
         );
-        yield* page.expect(jobRows).toHaveCount(6);
+        yield* page.expect(jobRows).toHaveCount(5);
         // When the list shown was fetched stays said.
         yield* page.expect(Locator.text("Updated ", { exact: false })).toExist();
         server.state.offline = false;
@@ -48,7 +48,7 @@ describe("Downloads: the server", () => {
 
           // Back in view, the stale list is fetched at once; a step lets TestHost run it.
           yield* TestHost.setVisible(true);
-          yield* eventually(page.expect(jobRows).toHaveCount(6));
+          yield* eventually(page.expect(jobRows).toHaveCount(5));
           yield* Effect.promise(() => Bun.sleep(100));
           expect(listings(server)).toBeGreaterThan(hidden);
         }),

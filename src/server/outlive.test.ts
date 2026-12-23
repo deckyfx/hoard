@@ -114,8 +114,12 @@ const world = (concurrency: number) => {
     return ((await response.json()) as Job).id;
   };
 
-  const control = async (id: string, action: "pause" | "resume" | "cancel", caller: Caller) =>
+  const control = async (id: string, action: "pause" | "resume", caller: Caller) =>
     (await send(`/api/jobs/${id}/${action}`, caller, { method: "POST" })).status;
+
+  /** Removes a job; the answer's status. */
+  const remove = async (id: string, caller: Caller) =>
+    (await send(`/api/jobs/${id}`, caller, { method: "DELETE" })).status;
 
   const listed = async (caller: Caller): Promise<ReadonlyArray<string>> => {
     const response = await send("/api/jobs", caller);
@@ -138,7 +142,7 @@ const world = (concurrency: number) => {
     await eventually(() => engine.running.has(id));
   };
 
-  return { runtime, app, engine, send, get, create, control, listed, until, downloading };
+  return { runtime, app, engine, send, get, create, control, remove, listed, until, downloading };
 };
 
 type World = ReturnType<typeof world>;
@@ -222,12 +226,9 @@ const STATES: Readonly<Record<JobState, Enter>> = {
     await w.downloading(id);
     expect(await w.control(id, "pause", creator)).toBe(200);
   },
-  cancelled: async (w, id, creator) => {
-    expect(await w.control(id, "cancel", creator)).toBe(200);
-  },
 };
 
-const FINISHED: ReadonlySet<JobState> = new Set(["done", "failed", "cancelled"]);
+const FINISHED: ReadonlySet<JobState> = new Set(["done", "failed"]);
 
 /**
  * Opens a watch response the test relies on: it must be a live stream that has
@@ -267,7 +268,7 @@ for (const [ending, { creator: makeCreator, end, password }] of Object.entries(E
       const creator = await makeCreator(w);
       const finished = FINISHED.has(state);
       const keep = await w.create(creator);
-      // A second job, for the cancel by someone else.
+      // A second job, for the remove by someone else.
       const drop = finished ? null : await w.create(creator);
       for (const id of [keep, drop]) if (id) await STATES[state](w, id, creator);
 
@@ -299,7 +300,7 @@ for (const [ending, { creator: makeCreator, end, password }] of Object.entries(E
       }
 
       if (finished) {
-        for (const action of ["pause", "resume", "cancel"] as const) {
+        for (const action of ["pause", "resume"] as const) {
           expect(await w.control(keep, action, other)).toBe(409);
         }
         expect(await w.get(keep, admin)).toEqual(before);
@@ -308,8 +309,8 @@ for (const [ending, { creator: makeCreator, end, password }] of Object.entries(E
 
       // Anyone else still controls it, and it still finishes.
       if (drop) {
-        expect(await w.control(drop, "cancel", admin)).toBe(200);
-        await w.until(drop, (job) => job.state === "cancelled");
+        expect(await w.remove(drop, admin)).toBe(200);
+        expect((await w.send(`/api/jobs/${drop}`, other)).status).toBe(404);
       }
       if (state !== "paused") expect(await w.control(keep, "pause", other)).toBe(200);
       expect(await w.control(keep, "resume", admin)).toBe(200);

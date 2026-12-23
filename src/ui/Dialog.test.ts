@@ -38,7 +38,7 @@ const Sample = Html.component({
         titleId: h.id("remove-title"),
         title: "Remove 3 jobs?",
         open: model.open,
-        confirm: { label: "Remove jobs", icon: "cancel", onClick: Message.Confirmed() },
+        confirm: { label: "Remove jobs", icon: "remove", onClick: Message.Confirmed() },
         keep: "Keep them",
         onClose: Message.Closed(),
         body: [

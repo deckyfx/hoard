@@ -105,7 +105,6 @@ const fakeJobs = Layer.sync(Jobs, () => {
     list: Effect.sync(() => [...jobs.values()].reverse()),
     pause: (id) => move(id, ["queued", "downloading"], "paused"),
     resume: (id) => move(id, ["paused"], "queued"),
-    cancel: (id) => move(id, ["queued", "downloading", "paused"], "cancelled"),
     // Files are not modelled: a finished job's file is "deleted" whenever asked.
     remove: (id, { deleteFile }) =>
       get(id).pipe(

@@ -24,7 +24,7 @@ describe("Downloads: adding a link", () => {
   test("Add URL opens the dialog; it adds, closes, and lights up the new row", () =>
     play({ jobs: EVERY_STATE }, (server, page) =>
       Effect.gen(function* () {
-        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        yield* eventually(page.expect(jobRows).toHaveCount(5));
         yield* page.click(button("Add URL"));
         yield* page.expect(addDialog).toExist();
         yield* page.type(address, "https://example.com/files/big.iso");
@@ -80,7 +80,7 @@ describe("Downloads: adding a link", () => {
   test("n opens the dialog, but not while typing in a field", () =>
     play({ jobs: EVERY_STATE }, (_, page) =>
       Effect.gen(function* () {
-        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        yield* eventually(page.expect(jobRows).toHaveCount(5));
         yield* page.focus(search);
         yield* page.press("n", { editable: true });
         yield* page.expectIgnored();
@@ -113,7 +113,7 @@ describe("Downloads: focus after the add dialog", () => {
   test("Cancel, and the n key's dialog too, give focus back to Add URL", () =>
     play({ jobs: EVERY_STATE }, (_, page) =>
       Effect.gen(function* () {
-        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        yield* eventually(page.expect(jobRows).toHaveCount(5));
         yield* page.click(button("Add URL"));
         yield* page.click(button("Cancel"));
         yield* page.expect(addDialog).toBeAbsent();
@@ -129,7 +129,7 @@ describe("Downloads: focus after the add dialog", () => {
   test("on a phone, the floating button comes back with focus, after Cancel or an add", () =>
     play({ jobs: EVERY_STATE, phone: true }, (_, page) =>
       Effect.gen(function* () {
-        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        yield* eventually(page.expect(jobRows).toHaveCount(5));
         yield* page.click(fab);
         yield* page.click(button("Cancel"));
         yield* page.expect(fab).toBeFocused();

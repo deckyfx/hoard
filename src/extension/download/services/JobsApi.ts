@@ -2,15 +2,15 @@ import { Context, Effect, Layer, Option, Predicate, Stream } from "effect";
 
 import type { ApiClient } from "../../../client/ApiClient.ts";
 import { ApiError } from "../../../domain/ApiError.ts";
-import type { CreateJob, Job } from "../../../domain/Job.ts";
+import type { CreateJob, Job, RemovedJob } from "../../../domain/Job.ts";
 import { SettingsStore } from "../../shared/Browser.ts";
 import { HoardClient, request } from "../../shared/HoardClient.ts";
 
 /** How long the live stream may take to send the job before it counts as broken. */
 export const FIRST_EVENT_TIMEOUT = "5 seconds";
 
-/** A change of state the user can ask for. */
-export type JobAction = "pause" | "resume" | "cancel";
+/** A change of state the user can ask for. Removing is {@link JobsApi} `remove`. */
+export type JobAction = "pause" | "resume";
 
 /** The server's job routes, using the saved address and key. */
 export class JobsApi extends Context.Service<
@@ -21,6 +21,11 @@ export class JobsApi extends Context.Service<
     get(id: string): Effect.Effect<Job, ApiError>;
     create(input: CreateJob): Effect.Effect<Job, ApiError>;
     control(id: string, action: JobAction): Effect.Effect<Job, ApiError>;
+    /**
+     * Removes the job: an unfinished one is stopped and its partial files are
+     * deleted. A finished one keeps its file (this window never deletes one).
+     */
+    remove(id: string): Effect.Effect<RemovedJob, ApiError>;
     /** The job now, then every change, as server-sent events. */
     events(id: string): Stream.Stream<Job, ApiError>;
   }
@@ -113,6 +118,8 @@ export class JobsApi extends Context.Service<
           Effect.flatMap(connect, (client) =>
             request(() => client.api.jobs({ id })[action].post()),
           ),
+        remove: (id) =>
+          Effect.flatMap(connect, (client) => request(() => client.api.jobs({ id }).delete())),
         events,
       };
     }),

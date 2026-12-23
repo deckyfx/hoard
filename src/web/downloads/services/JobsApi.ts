@@ -2,11 +2,11 @@ import { Context, Effect, Layer } from "effect";
 
 import { ApiClient } from "../../../client/ApiClient.ts";
 import type { ApiError } from "../../../domain/ApiError.ts";
-import type { Job } from "../../../domain/Job.ts";
+import type { Job, RemovedJob } from "../../../domain/Job.ts";
 import { type Explain, request } from "../../shared/request.ts";
 
-export type { JobAction } from "../list.ts";
-import type { JobAction } from "../list.ts";
+/** A change of state that runs at once: pause or resume. */
+export type RunAction = "pause" | "resume";
 
 /** What a new download from the dashboard carries. */
 export interface NewJob {
@@ -29,10 +29,17 @@ const explainCreate: Explain = ({ status, error, detail }) => {
   return null;
 };
 
-/** What a refused pause, resume or cancel means. */
+/** What a refused pause or resume means. */
 const explainControl: Explain = ({ status, detail }) => {
   if (status === 409 && detail !== null) return `${detail}. The list shows its state now.`;
   if (status === 404) return "That download is gone from the server.";
+  return null;
+};
+
+/** What a refused removal means. A 409 is a file Hoard may not delete: nothing changed. */
+const explainRemove: Explain = ({ status, detail }) => {
+  if (status === 409 && detail !== null) return `${detail}. The download stays in the list.`;
+  if (status === 404) return "That download is gone from the server already.";
   return null;
 };
 
@@ -43,7 +50,12 @@ export class JobsApi extends Context.Service<
     /** Newest first. */
     readonly list: Effect.Effect<ReadonlyArray<Job>, ApiError>;
     create(input: NewJob): Effect.Effect<Job, ApiError>;
-    control(id: string, action: JobAction): Effect.Effect<Job, ApiError>;
+    control(id: string, action: RunAction): Effect.Effect<Job, ApiError>;
+    /**
+     * Removes a job. An unfinished one is stopped and its partial files are
+     * deleted; a finished one keeps its file unless `deleteFile`.
+     */
+    remove(id: string, deleteFile: boolean): Effect.Effect<RemovedJob, ApiError>;
   }
 >()("hoard/web/JobsApi") {
   /** Implementation over the Eden client; the session cookie signs each call. */
@@ -68,6 +80,14 @@ export class JobsApi extends Context.Service<
         },
         control: (id, action) =>
           request(() => client.api.jobs({ id })[action].post(), explainControl),
+        remove: (id, deleteFile) =>
+          request(
+            () =>
+              client.api
+                .jobs({ id })
+                .delete(undefined, { query: { deleteFile: deleteFile ? "true" : "false" } }),
+            explainRemove,
+          ),
       };
     }),
   );

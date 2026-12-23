@@ -43,7 +43,6 @@ export const STATE_LABEL: Readonly<Record<JobState, string>> = {
   done: "Done",
   failed: "Failed",
   paused: "Paused",
-  cancelled: "Cancelled",
 };
 
 /** Tint of a state, so a list can be scanned by colour as well as by word. */
@@ -55,7 +54,6 @@ const STATE_TONE: Readonly<Record<JobState, string>> = {
   done: "bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200",
   failed: "bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-200",
   paused: "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200",
-  cancelled: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
 };
 
 const PILL =
@@ -64,18 +62,6 @@ const PILL =
 /** The pill that names a job's state. */
 export const statePill = <M>(h: Html.H<M>, state: JobState) =>
   h.span.class(`${PILL} ${STATE_TONE[state]}`).children(STATE_LABEL[state]);
-
-/** A pill for a key: active or revoked. */
-export const keyPill = <M>(h: Html.H<M>, revoked: boolean) =>
-  h.span
-    .class(
-      `${PILL} ${
-        revoked
-          ? "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
-          : "bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200"
-      }`,
-    )
-    .children(revoked ? "Revoked" : "Active");
 
 /** A name for a job the engine hasn't named yet: the last part of its path, decoded, or the URL. */
 export const jobName = (job: Pick<Job, "fileName" | "url">): string => {

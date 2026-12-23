@@ -142,12 +142,6 @@ export const jobRoutes = (access: Access) =>
       );
       return result.ok ? result.value : status(result.code, result.body);
     })
-    .post("/jobs/:id/cancel", async ({ request, set, params, status }) => {
-      const result = await access.authorize({ request, set }, "caller", () =>
-        Jobs.use((jobs) => jobs.cancel(params.id)),
-      );
-      return result.ok ? result.value : status(result.code, result.body);
-    })
     .delete("/jobs/:id", async ({ request, set, params, query, status }) => {
       const result = await access.authorize({ request, set }, "caller", () =>
         deleteFileOf(query["deleteFile"]).pipe(

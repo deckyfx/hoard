@@ -8,37 +8,38 @@ import { DownloadsNoDeps, restoreDownloads, withResult } from "./Downloads.ts";
 import type { Model } from "./model.ts";
 import {
   button,
-  inRow,
-  inToolbar,
   jobRows,
   menuItem,
   more,
   play,
   role,
+  row,
   textOfNode,
   tick,
   tickAll,
+  withSelected,
 } from "../testing.ts";
 
 describe("Downloads: each target of a bulk action answers for itself", () => {
-  test("a mixed cancel says which were refused and which got no answer; they stay ticked", () =>
+  test("a mixed removal says which were refused and which got no answer; they stay ticked", () =>
     play({ jobs: EVERY_STATE }, (server, page) =>
       Effect.gen(function* () {
-        yield* eventually(page.expect(jobRows).toHaveCount(6));
-        server.state.refuse.set("/api/jobs/queued/cancel", {
-          error: "InvalidJobState",
-          detail: "Job queued is done",
+        yield* eventually(page.expect(jobRows).toHaveCount(5));
+        server.state.refuse.set("/api/jobs/queued", {
+          error: "FileRefused",
+          detail: "That file is not a regular file",
         });
-        server.state.drop.add("/api/jobs/paused/cancel");
+        server.state.drop.add("/api/jobs/paused");
         yield* page.click(tickAll);
-        yield* page.click(inToolbar("Cancel 3 downloads"));
-        yield* page.click(button("Cancel downloads"));
+        yield* page.click(withSelected);
+        yield* page.click(button("Remove selected…"));
+        yield* page.click(button("Remove 5 downloads"));
         const report = Locator.attr("data-report");
         yield* eventually(
           page
             .expect(report)
             .toHaveText(
-              "Cancelled 1 of 3. Not cancelled: queued.zip (refused: Job queued is done. The list shows its state now), paused.mkv (no answer: it may or may not have been cancelled).",
+              "Removed 3 of 5. Kept: 1, partial files deleted: 2. Not removed: queued.zip (refused: That file is not a regular file. The download stays in the list), paused.mkv (no answer: it may or may not have been removed).",
             ),
         );
         yield* page.expect(report).toHaveAttribute("data-report", "partial");
@@ -49,30 +50,38 @@ describe("Downloads: each target of a bulk action answers for itself", () => {
       }),
     ));
 
-  test("a single row's cancel during a bulk pause reports alone; the batch still reports", () =>
+  test("a single row's removal during a bulk pause reports alone; the batch still reports", () =>
     play({ jobs: EVERY_STATE }, (server, page) =>
       Effect.gen(function* () {
-        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        yield* eventually(page.expect(jobRows).toHaveCount(5));
         for (const id of ["downloading", "queued"]) {
           server.state.slow.set(`/api/jobs/${id}/pause`, 800);
         }
         yield* page.click(tick("ubuntu.iso"));
         yield* page.click(tick("queued.zip"));
-        yield* page.click(inToolbar("Pause 2 downloads"));
+        yield* page.click(withSelected);
+        yield* page.click(button("Pause selected"));
         yield* page.expect(Locator.attr("data-pending")).toExist();
 
-        // A second bulk action waits: the toolbar's buttons are disabled, and say why.
-        yield* page.expect(inToolbar("Pause 2 downloads")).toHaveAttribute("aria-disabled", "true");
+        // A second bulk action waits: the top bar's buttons are disabled, and the banner says why.
+        yield* page.expect(button("Pause all")).toHaveAttribute("aria-disabled", "true");
+        yield* page.expect(button("Clear list…")).toHaveAttribute("aria-disabled", "true");
+        yield* page.click(withSelected);
+        yield* page.expect(button("Remove selected…")).toBeDisabled();
+        yield* page.click(withSelected);
         yield* page
           .expect(Locator.attr("data-pending"))
           .toHaveText("Waiting for 2 answers; the next bulk action can start after.");
 
-        // Meanwhile a single row's cancel goes through and reports on its own.
+        // Meanwhile a single row's removal goes through and reports on its own.
         yield* page.click(more("paused.mkv"));
-        yield* page.click(menuItem("paused.mkv", "Cancel"));
-        yield* page.click(button("Cancel download"));
-        yield* eventually(page.expect(inRow("paused.mkv", Locator.text("Cancelled"))).toExist());
-        yield* page.expect(Locator.attr("data-report")).toBeAbsent();
+        yield* page.click(menuItem("paused.mkv", "Remove…"));
+        yield* page.click(button("Remove download"));
+        yield* eventually(page.expect(row("paused.mkv")).toBeAbsent());
+        yield* page
+          .expect(Locator.attr("data-report", "success"))
+          .toHaveText("Removed paused.mkv and its partly downloaded file.");
+        yield* page.expect(Locator.attr("data-pending")).toExist();
 
         // The batch's own answers still make its report.
         yield* eventually(
@@ -83,32 +92,33 @@ describe("Downloads: each target of a bulk action answers for itself", () => {
       }),
     ));
 
-  test("a single row's cancel on a batch target doesn't fill its slot; the pause reply does", () =>
+  test("a single row's removal of a batch target doesn't fill its slot; the pause reply does", () =>
     play({ jobs: EVERY_STATE }, (server, page) =>
       Effect.gen(function* () {
-        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        yield* eventually(page.expect(jobRows).toHaveCount(5));
         for (const id of ["downloading", "queued"]) {
           server.state.slow.set(`/api/jobs/${id}/pause`, 900);
         }
         yield* page.click(tick("ubuntu.iso"));
         yield* page.click(tick("queued.zip"));
-        yield* page.click(inToolbar("Pause 2 downloads"));
-        // Cancel ubuntu.iso alone, while its pause is still on its way.
+        yield* page.click(withSelected);
+        yield* page.click(button("Pause selected"));
+        // Remove ubuntu.iso alone, while its pause is still on its way.
         yield* page.click(more("ubuntu.iso"));
-        yield* page.click(menuItem("ubuntu.iso", "Cancel"));
-        yield* page.click(button("Cancel download"));
-        yield* eventually(page.expect(inRow("ubuntu.iso", Locator.text("Cancelled"))).toExist());
+        yield* page.click(menuItem("ubuntu.iso", "Remove…"));
+        yield* page.click(button("Remove download"));
+        yield* eventually(page.expect(row("ubuntu.iso")).toBeAbsent());
         yield* page
           .expect(Locator.attr("data-pending"))
           .toHaveText("Waiting for 2 answers; the next bulk action can start after.");
         // Both requests for ubuntu.iso run: one group key never cuts another (`concurrent`).
-        expect(server.requests).toContain("POST /api/jobs/downloading/cancel");
-        // The pause, reaching a cancelled job, is refused, and the report says so.
+        expect(server.requests).toContain("DELETE /api/jobs/downloading?deleteFile=false");
+        // The pause, reaching a removed job, is refused, and the report says so.
         yield* eventually(
           page
             .expect(Locator.attr("data-report"))
             .toHaveText(
-              "Paused 1 of 2. Not paused: ubuntu.iso (refused: Not possible while the job is cancelled. The list shows its state now).",
+              "Paused 1 of 2. Not paused: ubuntu.iso (refused: That download is gone from the server).",
             ),
         );
         expect(server.requests).toContain("POST /api/jobs/downloading/pause");
@@ -119,21 +129,22 @@ describe("Downloads: each target of a bulk action answers for itself", () => {
   test("a single row's refusal after its job answered in a batch still shows", () =>
     play({ jobs: EVERY_STATE }, (server, page) =>
       Effect.gen(function* () {
-        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        yield* eventually(page.expect(jobRows).toHaveCount(5));
         server.state.slow.set("/api/jobs/queued/pause", 900);
         yield* page.click(tick("ubuntu.iso"));
         yield* page.click(tick("queued.zip"));
-        yield* page.click(inToolbar("Pause 2 downloads"));
+        yield* page.click(withSelected);
+        yield* page.click(button("Pause selected"));
         yield* eventually(page.expect(button("Resume ubuntu.iso")).toExist());
         server.state.refuse.set("/api/jobs/downloading/resume", {
           error: "InvalidJobState",
-          detail: "Job downloading is cancelled",
+          detail: "Job downloading is done",
         });
         yield* page.click(button("Resume ubuntu.iso"));
         yield* eventually(
           page
             .expect(role("alert"))
-            .toHaveText("Job downloading is cancelled. The list shows its state now."),
+            .toHaveText("Job downloading is done. The list shows its state now."),
         );
         server.state.slow.clear();
         server.state.refuse.clear();
@@ -143,21 +154,23 @@ describe("Downloads: each target of a bulk action answers for itself", () => {
   test("each failure is classed by its status: refused, incomplete, or no answer", () =>
     play({ jobs: EVERY_STATE }, (server, page) =>
       Effect.gen(function* () {
-        yield* eventually(page.expect(jobRows).toHaveCount(6));
-        server.state.refuse.set("/api/jobs/downloading/cancel", {
-          error: "InvalidJobState",
-          detail: "Job downloading is done",
+        yield* eventually(page.expect(jobRows).toHaveCount(5));
+        server.state.refuse.set("/api/jobs/downloading", {
+          error: "FileRefused",
+          detail: "That file is outside the download folder",
         });
-        server.state.fail.set("/api/jobs/queued/cancel", 500);
-        server.state.drop.add("/api/jobs/paused/cancel");
-        yield* page.click(tickAll);
-        yield* page.click(inToolbar("Cancel 3 downloads"));
-        yield* page.click(button("Cancel downloads"));
+        server.state.fail.set("/api/jobs/queued", 500);
+        server.state.drop.add("/api/jobs/paused");
+        for (const name of ["ubuntu.iso", "queued.zip", "paused.mkv"])
+          yield* page.click(tick(name));
+        yield* page.click(withSelected);
+        yield* page.click(button("Remove selected…"));
+        yield* page.click(button("Remove 3 downloads"));
         yield* eventually(
           page
             .expect(Locator.attr("data-report", "failure"))
             .toHaveText(
-              "Cancelled 0 of 3. Not cancelled: ubuntu.iso (refused: Job downloading is done. The list shows its state now), queued.zip (failed or incomplete: it may be partly done; check the list), paused.mkv (no answer: it may or may not have been cancelled).",
+              "Removed 0 of 3. Not removed: ubuntu.iso (refused: That file is outside the download folder. The download stays in the list), queued.zip (failed or incomplete: it may be partly done; check the list), paused.mkv (no answer: it may or may not have been removed).",
             ),
         );
         for (const name of ["ubuntu.iso", "queued.zip", "paused.mkv"]) {
@@ -172,16 +185,17 @@ describe("Downloads: each target of a bulk action answers for itself", () => {
   test("a new bulk action empties the live region, so the same words are said again", () =>
     play({ jobs: EVERY_STATE }, (server, page) =>
       Effect.gen(function* () {
-        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        yield* eventually(page.expect(jobRows).toHaveCount(5));
         const live = Locator.className("live-region");
         yield* page.click(tick("ubuntu.iso"));
         yield* page.click(tick("queued.zip"));
-        yield* page.click(inToolbar("Pause 2 downloads"));
+        yield* page.click(withSelected);
+        yield* page.click(button("Pause selected"));
         yield* eventually(page.expect(live).toHaveText("Paused 2 downloads."));
         server.state.slow.set("/api/jobs/downloading/resume", 600);
         server.state.slow.set("/api/jobs/queued/resume", 600);
-        yield* eventually(page.expect(inToolbar("Resume 2 downloads")).toExist());
-        yield* page.click(inToolbar("Resume 2 downloads"));
+        yield* page.click(withSelected);
+        yield* page.click(button("Resume selected"));
         yield* page.expect(live).toHaveText("");
         yield* eventually(page.expect(live).toHaveText("Resumed 2 downloads."));
         server.state.slow.clear();
@@ -191,11 +205,12 @@ describe("Downloads: each target of a bulk action answers for itself", () => {
   test("a batch past its deadline reports its silent targets as no answer, and opens the gate", () =>
     play({ jobs: EVERY_STATE, batchDeadline: 400 }, (server, page) =>
       Effect.gen(function* () {
-        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        yield* eventually(page.expect(jobRows).toHaveCount(5));
         server.state.slow.set("/api/jobs/queued/pause", 1500);
         yield* page.click(tick("ubuntu.iso"));
         yield* page.click(tick("queued.zip"));
-        yield* page.click(inToolbar("Pause 2 downloads"));
+        yield* page.click(withSelected);
+        yield* page.click(button("Pause selected"));
         yield* page.expect(Locator.attr("data-pending")).toExist();
         yield* eventually(
           page
@@ -206,9 +221,7 @@ describe("Downloads: each target of a bulk action answers for itself", () => {
         );
         yield* page.expect(Locator.attr("data-pending")).toBeAbsent();
         // The gate is open: a bulk action can start again.
-        yield* page
-          .expect(inToolbar(/^Cancel \d downloads?$/))
-          .toHaveAttribute("aria-disabled", false);
+        yield* page.expect(button("Clear list…")).toHaveAttribute("aria-disabled", false);
         // The late pause reply, carrying the old batch id, changes nothing in the report.
         yield* Effect.promise(() => Bun.sleep(1400));
         yield* page
@@ -223,11 +236,12 @@ describe("Downloads: each target of a bulk action answers for itself", () => {
   test("Stop waiting ends the wait at once, the same way", () =>
     play({ jobs: EVERY_STATE }, (server, page) =>
       Effect.gen(function* () {
-        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        yield* eventually(page.expect(jobRows).toHaveCount(5));
         server.state.slow.set("/api/jobs/queued/pause", 1500);
         yield* page.click(tick("ubuntu.iso"));
         yield* page.click(tick("queued.zip"));
-        yield* page.click(inToolbar("Pause 2 downloads"));
+        yield* page.click(withSelected);
+        yield* page.click(button("Pause selected"));
         yield* eventually(
           page
             .expect(Locator.attr("data-pending"))
@@ -265,7 +279,8 @@ describe("Downloads: each target of a bulk action answers for itself", () => {
               });
           }
           yield* page.click(tickAll);
-          yield* page.click(inToolbar("Pause 7 downloads"));
+          yield* page.click(withSelected);
+          yield* page.click(button("Pause selected"));
           const live = Locator.className("live-region");
           yield* eventually(page.expect(Locator.attr("data-report", "failure")).toExist());
           const short = Locator.all(page.root.container, live).map(textOfNode).join("");
@@ -327,10 +342,11 @@ describe("Downloads: each target of a bulk action answers for itself", () => {
   test("all done is a short status", () =>
     play({ jobs: EVERY_STATE }, (_, page) =>
       Effect.gen(function* () {
-        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        yield* eventually(page.expect(jobRows).toHaveCount(5));
         yield* page.click(tick("ubuntu.iso"));
         yield* page.click(tick("queued.zip"));
-        yield* page.click(inToolbar("Pause 2 downloads"));
+        yield* page.click(withSelected);
+        yield* page.click(button("Pause selected"));
         yield* eventually(
           page.expect(Locator.attr("data-report", "success")).toHaveText("Paused 2 downloads."),
         );
@@ -340,7 +356,7 @@ describe("Downloads: each target of a bulk action answers for itself", () => {
   test("a single row's failure keeps its own banner", () =>
     play({ jobs: EVERY_STATE }, (server, page) =>
       Effect.gen(function* () {
-        yield* eventually(page.expect(jobRows).toHaveCount(6));
+        yield* eventually(page.expect(jobRows).toHaveCount(5));
         server.state.refuse.set("/api/jobs/downloading/pause", {
           error: "InvalidJobState",
           detail: "Job downloading is done",
@@ -384,6 +400,7 @@ const model = (fields: Partial<Model> = {}): Model => ({
 const pending = {
   id: 2,
   action: "pause" as const,
+  deleteFileIds: [],
   targets: [
     { id: "a", name: "a.iso" },
     { id: "b", name: "b.iso" },
@@ -394,10 +411,9 @@ const pending = {
 describe("Downloads: replies and their batch", () => {
   test("a late reply from a batch already reported is ignored", () => {
     const now = model({ batch: pending, batchCount: 2 });
-    expect(withResult(now, 1, { id: "a", outcome: "done", reason: "" })).toBe(now);
-    expect(withResult(now, 2, { id: "a", outcome: "done", reason: "" }).batch?.results).toEqual([
-      { id: "a", outcome: "done", reason: "" },
-    ]);
+    const answer = { id: "a", outcome: "done", reason: "", file: null } as const;
+    expect(withResult(now, 1, answer)).toBe(now);
+    expect(withResult(now, 2, answer).batch?.results).toEqual([answer]);
   });
 
   test("Back or forward drops a pending batch, and says tracking ended", () => {

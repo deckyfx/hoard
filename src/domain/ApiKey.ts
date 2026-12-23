@@ -4,8 +4,10 @@ import { Schema } from "effect";
 export const NAME_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$";
 
 /**
- * A key as it can be listed: never the secret or its hash. Every active key may
- * use the jobs API and `GET /api/me`; managing keys needs the admin sign-in.
+ * A key as it can be listed: never the secret or its hash. Every key may use
+ * the jobs API and `GET /api/me`; managing keys needs the admin sign-in. A key
+ * is deleted, never kept as revoked: a job whose `createdByKeyId` is not in the
+ * key list was added by a deleted key.
  */
 export const ApiKeyInfo = Schema.Struct({
   /** Never reused, also after a delete; jobs record it as `createdByKeyId`. */
@@ -13,12 +15,6 @@ export const ApiKeyInfo = Schema.Struct({
   name: Schema.String,
   /** ISO 8601. */
   createdAt: Schema.String,
-  /**
-   * Always `null`: a key is deleted, not kept as revoked. Still sent so the
-   * dashboard of this release keeps working; it goes when the dashboard moves to
-   * Delete. A job whose `createdByKeyId` is not in the key list names a deleted key.
-   */
-  revokedAt: Schema.NullOr(Schema.String),
   /** ISO 8601, updated at most once a minute; `null` if never used. */
   lastUsedAt: Schema.NullOr(Schema.String),
 });
@@ -38,7 +34,7 @@ export type CreatedApiKey = typeof CreatedApiKey.Type;
 /**
  * Why a request has no caller.
  * - `missing`: no key and no sign-in
- * - `key`: an unknown or revoked key
+ * - `key`: an unknown or deleted key
  * - `session`: an unknown or expired sign-in
  * - `admin-only`: a key, on a route that needs the admin sign-in
  */

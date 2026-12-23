@@ -3,14 +3,14 @@ import { Effect, Schema } from "effect";
 import { Command } from "effect/ui";
 
 import { Clipboard } from "../shared/CopyButton.ts";
-import { Action, DownloadsMessage } from "./components/model.ts";
 import { ListKeys } from "../keys/queries/ListKeys.ts";
+import { type Batch, DownloadsMessage, RunAction } from "./components/model.ts";
 import { ListJobs } from "./queries/ListJobs.ts";
 import { JobsApi } from "./services/JobsApi.ts";
 
-/** Pauses, resumes or cancels a job. The list refetches after it. */
+/** Pauses or resumes a job. The list refetches after it. */
 export class ControlJob extends Command.Service<ControlJob>()("downloads/ControlJob", {
-  args: { id: Schema.String, action: Action, batch: Schema.NullOr(Schema.Finite) },
+  args: { id: Schema.String, action: RunAction, batch: Schema.NullOr(Schema.Finite) },
   group: ["id"],
   success: DownloadsMessage,
   invalidates: () => [ListJobs],
@@ -30,6 +30,56 @@ export class ControlJob extends Command.Service<ControlJob>()("downloads/Control
     }),
   );
 }
+
+/**
+ * Removes a job: an unfinished one is stopped and its partial files deleted; a
+ * finished one keeps its file unless `deleteFile`. The answer says what
+ * happened to the file. The list refetches after it.
+ */
+export class RemoveJob extends Command.Service<RemoveJob>()("downloads/RemoveJob", {
+  args: {
+    id: Schema.String,
+    name: Schema.String,
+    deleteFile: Schema.Boolean,
+    batch: Schema.NullOr(Schema.Finite),
+  },
+  group: ["id"],
+  success: DownloadsMessage,
+  invalidates: () => [ListJobs],
+}) {
+  /** Runs through {@link JobsApi}. */
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* JobsApi;
+      return ({ id, name, deleteFile, batch }) =>
+        api.remove(id, deleteFile).pipe(
+          Effect.match({
+            onSuccess: ({ file }) => DownloadsMessage.SucceededRemoveJob({ id, name, batch, file }),
+            onFailure: ({ status, reason }) =>
+              DownloadsMessage.FailedControlJob({ id, batch, status, reason }),
+          }),
+        );
+    }),
+  );
+}
+
+/**
+ * One request per target of a batch, each carrying the batch's id. A removal
+ * deletes a target's file only if the batch names it in `deleteFileIds`.
+ */
+export const batchRequests = (batch: typeof Batch.Type) => {
+  const action = batch.action;
+  return action === "remove"
+    ? batch.targets.map((target) =>
+        RemoveJob.make({
+          id: target.id,
+          name: target.name,
+          deleteFile: batch.deleteFileIds.includes(target.id),
+          batch: batch.id,
+        }),
+      )
+    : batch.targets.map((target) => ControlJob.make({ id: target.id, action, batch: batch.id }));
+};
 
 /**
  * Asks the server for the list now, without waiting for the next poll, and for

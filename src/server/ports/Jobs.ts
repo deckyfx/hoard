@@ -32,8 +32,6 @@ export class Jobs extends Context.Service<
     pause(id: string): Effect.Effect<Job, JobNotFound | InvalidJobState>;
     /** Only paused jobs: a finished job's cookies are gone. */
     resume(id: string): Effect.Effect<Job, JobNotFound | InvalidJobState>;
-    /** Stops the job and deletes its partial files. */
-    cancel(id: string): Effect.Effect<Job, JobNotFound | InvalidJobState>;
     /**
      * Removes the job in any state. An unfinished one is stopped first and its
      * partial files are deleted; a finished one keeps its file unless

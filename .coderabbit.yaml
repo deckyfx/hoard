@@ -119,7 +119,10 @@ reviews:
         because Chrome's context menu data has no document id to bind the lookup to; a server
         change saved during a confirm, or while a job window is open, can send that confirm's
         cookies, or the window's Pause and Cancel, to the new server; editing the address keeps
-        the old key, and Test connection sends it there, with Chrome's prompt naming the host.
+        the old key, and Test connection sends it there, with Chrome's prompt naming the host. The
+        extension talks to one Hoard server, and switching it while a job window is open is
+        not supported: a 404 while the window polls means the job is gone, so the window
+        shows Removed even if the saved server changed meanwhile. Do not report that.
     - path: "src/server/**"
       instructions: >-
         Two kinds of caller. An admin signs in with username and password and gets the
@@ -276,10 +279,13 @@ reviews:
         the download folder is an exclusive create and never overwrites: a name that is taken,
         by another job or by a file from outside Hoard, gets a counter suffix. Interference from
         outside Hoard with the staging folder or published files is accepted; do not flag that
-        the target file may not be the one this job wrote. The progress stream of
-        a removed job ends; there is no "removed" event, a client learns it from the 404 that
-        follows. The cancel route and the cancelled state stay until the dashboard and the
-        extension switch to remove.
+        the target file may not be the one this job wrote. Names are reserved only by files on
+        disk, not by job records: when a finished file is moved or deleted outside Hoard, its
+        name is free for the next download, and removing the older job with deleteFile then
+        deletes the newer file. This is accepted, through the API and the dashboard alike; do
+        not report it. The progress stream of a removed job ends; there is no "removed" event,
+        a client learns it from the 404 that follows. There is no cancel route or cancelled
+        state: Remove replaced them.
 
         Settled design for settings and the speed limit, so do not report it: settings live in
         the database (one row, id 1), not in the environment, because they change while the

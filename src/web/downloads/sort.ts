@@ -29,7 +29,6 @@ const STATE_ORDER: Readonly<Record<JobState, number>> = {
   paused: 4,
   failed: 5,
   done: 6,
-  cancelled: 7,
 };
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
