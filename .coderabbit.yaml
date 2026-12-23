@@ -250,7 +250,14 @@ reviews:
         which silent targets are recorded as unconfirmed, and a "Stop waiting" button; the
         full list of failures is available behind "Show all". Leaving the Downloads page
         during a batch is not tracked (the list always shows current state); a history
-        restore says tracking ended. The row menu opens with `popovertarget` because the
+        restore says tracking ended.
+        Shared UI in src/ui (since the refactor): `button()` renders `type="button"` unless
+        `type: "submit"` is passed, so Show/Back/Skip never submit a form; `.children(...)` on an
+        Effect UI element APPENDS (it does not replace), so `field(...).children(hint)` keeps the
+        labelled control (the options and setup tests type into those inputs, and the e2e fills
+        them in a real browser); the progress bar is a `role="progressbar"` element moved with
+        `translateX` (not scaleX, which squashes the rounded end), gliding only while a job
+        keeps moving and redrawn per job, so a restart never animates backwards. The row menu opens with `popovertarget` because the
         test host drives only that. Dates in tests are local calendar days, never UTC
         instants, so the suite passes in any timezone.
     - path: "src/scripts/e2e/**"

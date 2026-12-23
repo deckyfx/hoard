@@ -6,12 +6,12 @@ import {
   allows,
   countByView,
   matchesSearch,
-  nextSort,
   parseTags,
-  sortJobs,
+  sourceLabel,
   summarize,
   totalSpeed,
 } from "./list.ts";
+import { nextSort, sortJobs } from "./sort.ts";
 
 const STATES: ReadonlyArray<JobState> = [
   "queued",
@@ -165,5 +165,28 @@ describe("parseTags", () => {
   test("splits on commas, trims, drops blanks and repeats", () => {
     expect(parseTags(" linux, iso ,linux,, ")).toEqual(["linux", "iso"]);
     expect(parseTags("")).toEqual([]);
+  });
+});
+
+describe("sourceLabel", () => {
+  const laptop = { id: 1, name: "laptop", createdAt: "", lastUsedAt: null, revokedAt: null };
+  test("names the key, the dashboard, or nothing for old jobs", () => {
+    expect(sourceLabel(job({ id: "a", createdBy: "laptop", createdByKeyId: 1 }), [laptop])).toBe(
+      "from laptop",
+    );
+    expect(
+      sourceLabel(job({ id: "a", createdBy: "laptop", createdByKeyId: 1 }), [
+        { ...laptop, revokedAt: "2026-12-21T00:00:00.000Z" },
+      ]),
+    ).toBe("from laptop (revoked)");
+    // A new key with the old name is another key.
+    expect(
+      sourceLabel(job({ id: "a", createdBy: "laptop", createdByKeyId: 1 }), [
+        { ...laptop, revokedAt: "2026-12-21T00:00:00.000Z" },
+        { ...laptop, id: 3 },
+      ]),
+    ).toBe("from laptop (revoked)");
+    expect(sourceLabel(job({ id: "a" }), [])).toBe("from dashboard");
+    expect(sourceLabel(job({ id: "a", createdBy: null }), [])).toBeNull();
   });
 });

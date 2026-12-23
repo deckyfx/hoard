@@ -1,8 +1,7 @@
 import type { Html } from "effect/ui/html";
 
 import type { Job, JobState } from "../../domain/Job.ts";
-import { button } from "../../ui/IconButton.ts";
-import { FAILURE, HINT } from "./styles.ts";
+import { HINT } from "../../ui/tokens.ts";
 
 /**
  * The brand mark: the extension's icon, drawn inline so the bundle needs no
@@ -34,10 +33,6 @@ export const spinner = <M>(h: Html.H<M>) =>
 /** A message with a spinner, for something loading. */
 export const waiting = <M>(h: Html.H<M>, text: string) =>
   h.p.class(`flex items-center gap-2 py-6 ${HINT}`).children(spinner(h), text);
-
-/** A boxed failure that screen readers announce. */
-export const failure = <M>(h: Html.H<M>, text: string) =>
-  h.p.class(FAILURE).attr("role", "alert").children(text);
 
 /** How each state reads. */
 export const STATE_LABEL: Readonly<Record<JobState, string>> = {
@@ -97,23 +92,3 @@ export const jobName = (job: Pick<Job, "fileName" | "url">): string => {
 
 /** The host a job downloads from, such as `example.com`. */
 export const jobHost = (job: Pick<Job, "url">): string => URL.parse(job.url)?.host ?? job.url;
-
-/**
- * A dialog's title with a Close button beside it. The heading is an `h1`: a
- * modal dialog is a page of its own.
- */
-export const dialogTitle = <M>(h: Html.H<M>, id: string, title: string, close: M | null) =>
-  h.div.class("flex items-start justify-between gap-4").children(
-    h.h1.class("pt-1.5 text-lg font-semibold text-balance").attr("id", id).children(title),
-    close === null
-      ? null
-      : button(h, {
-          kind: "icon",
-          // A page may hold several dialogs: each Close names its own tooltip.
-          key: `close:${id}`,
-          label: "Close",
-          icon: "close",
-          onClick: close,
-          className: "-mt-1 -mr-2",
-        }),
-  );

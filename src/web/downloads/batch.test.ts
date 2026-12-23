@@ -1,6 +1,16 @@
 import { describe, expect, test } from "bun:test";
 
-import { batchReport, expireBatch, recordResult } from "./BulkActions.ts";
+import { job } from "../testing.ts";
+import {
+  batchReport,
+  confirmedBatch,
+  expireBatch,
+  expireNow,
+  planBulk,
+  recordResult,
+  startBatch,
+} from "./batch.ts";
+import { INITIAL } from "./components/model.ts";
 
 const targets = ["a.iso", "b.iso", "c.iso"].map((name, index) => ({ id: `${index}`, name }));
 const done = (id: string) => ({ id, outcome: "done" as const, reason: "" });
@@ -97,5 +107,63 @@ describe("the full list of failures", () => {
       detail: "no answer: it may or may not have been cancelled",
     });
     expect(report.text.endsWith(", and 3 more.")).toBe(true);
+  });
+});
+
+describe("starting a bulk action", () => {
+  const ticked = [
+    job({ id: "run", fileName: "run.iso", state: "downloading" }),
+    job({ id: "wait", fileName: "wait.iso", state: "paused" }),
+    job({ id: "end", fileName: "end.iso", state: "done" }),
+  ];
+
+  test("pause runs at once on the ticked jobs that allow it, as a new batch", () => {
+    const plan = planBulk({ ...INITIAL, batchCount: 4, announcement: "old" }, ticked, "pause");
+    expect(plan._tag).toBe("Run");
+    if (plan._tag !== "Run") return;
+    expect(plan.model.batch).toEqual({
+      id: 5,
+      action: "pause",
+      targets: [{ id: "run", name: "run.iso" }],
+      results: [],
+    });
+    expect(plan.model.batchCount).toBe(5);
+    // Emptied, so the next report is said even with the same words.
+    expect(plan.model.announcement).toBe("");
+  });
+
+  test("cancel asks first, naming its targets", () => {
+    expect(planBulk(INITIAL, ticked, "cancel")).toEqual({
+      _tag: "Confirm",
+      confirming: { ids: ["run", "wait"], names: ["run.iso", "wait.iso"], bulk: true },
+    });
+  });
+
+  test("nothing it applies to, or a batch still waiting, does nothing", () => {
+    expect(planBulk(INITIAL, [ticked[2]!], "pause")._tag).toBe("Ignore");
+    const busy = startBatch(INITIAL, "resume", [{ id: "x", name: "x" }]);
+    expect(planBulk(busy, ticked, "pause")._tag).toBe("Ignore");
+  });
+
+  test("a confirmed cancel becomes a batch, unless another still waits", () => {
+    const confirming = { ids: ["a", "b"], names: ["a.iso"], bulk: true };
+    const next = confirmedBatch({ ...INITIAL, confirming }, confirming);
+    expect(next?.confirming).toBeNull();
+    expect(next?.batch.targets).toEqual([
+      { id: "a", name: "a.iso" },
+      // A missing name falls back to the id.
+      { id: "b", name: "b" },
+    ]);
+    const busy = startBatch(INITIAL, "pause", [{ id: "x", name: "x" }]);
+    expect(confirmedBatch(busy, confirming)).toBeNull();
+  });
+
+  test("stopping the wait reports the silent targets as no answer", () => {
+    const busy = startBatch(INITIAL, "pause", [{ id: "x", name: "x.iso" }]);
+    const reported = expireNow(busy);
+    expect(reported.batch).toBeNull();
+    expect(reported.report?.tone).toBe("failure");
+    expect(reported.announcement).toBe(reported.report?.text ?? "missing");
+    expect(expireNow(INITIAL)).toBe(INITIAL);
   });
 });

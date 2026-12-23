@@ -43,7 +43,7 @@ describe("JobProgress", () => {
         s.expect(role("status"))
           .toHaveText("Downloading")
           .expect(bar)
-          .toHaveAttributes({ value: "25", max: "100" })
+          .toHaveAttributes({ "aria-valuenow": "25", "aria-valuemin": "0", "aria-valuemax": "100" })
           .expect(Locator.text("1.0 MiB of 4.0 MiB"))
           .toExist()
           .expect(Locator.text("1.0 MiB/s, 3 s left"))
@@ -63,7 +63,7 @@ describe("JobProgress", () => {
     run(
       Effect.gen(function* () {
         const s = yield* scene({ ...downloading, sizeBytes: null });
-        s.expect(bar).toHaveAttributes({ value: false });
+        s.expect(bar).toHaveAttributes({ "aria-valuenow": false, "data-indeterminate": "" });
       }),
     ));
 
@@ -71,10 +71,17 @@ describe("JobProgress", () => {
     run(
       Effect.gen(function* () {
         const moving = yield* scene({ ...downloading, sizeBytes: null });
-        moving.expect(bar).toHaveAttributes({ value: false, "data-state": "downloading" });
+        moving.expect(bar).toHaveAttributes({
+          "aria-valuenow": false,
+          "data-state": "downloading",
+        });
 
         const queued = yield* scene({ ...downloading, state: "queued", sizeBytes: null });
-        queued.expect(bar).toHaveAttributes({ value: "0", "data-state": "queued" });
+        queued.expect(bar).toHaveAttributes({
+          "aria-valuenow": "0",
+          "data-indeterminate": false,
+          "data-state": "queued",
+        });
       }),
     ));
 

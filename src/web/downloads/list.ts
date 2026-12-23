@@ -1,7 +1,7 @@
 /**
- * What the downloads list shows and in which order: the views of the
- * sidebar, the search, the sort and the actions each state allows. Pure, so
- * the sidebar, the table and the tests share one set of rules.
+ * What the downloads list shows: the views of the sidebar, the search, the
+ * summary and the actions each state allows. Pure, so the sidebar, the table
+ * and the tests share one set of rules. The order is in `sort.ts`.
  */
 import { Schema } from "effect";
 
@@ -25,18 +25,6 @@ export const DownloadsView = Schema.Literals([
 
 /** Decoded form of {@link DownloadsView}. */
 export type DownloadsView = typeof DownloadsView.Type;
-
-/** A sortable column. */
-export const SortKey = Schema.Literals(["name", "size", "status", "added"]);
-
-/** Decoded form of {@link SortKey}. */
-export type SortKey = typeof SortKey.Type;
-
-/** Which way a column is sorted. */
-export const SortDirection = Schema.Literals(["asc", "desc"]);
-
-/** Decoded form of {@link SortDirection}. */
-export type SortDirection = typeof SortDirection.Type;
 
 /** How a view is named and drawn, and what it says when empty. */
 export interface ViewInfo {
@@ -183,83 +171,6 @@ export const matchesSearch = (job: Job, query: string): boolean => {
   return words.every((word) => haystack.includes(word));
 };
 
-/** The order states sort in: what needs attention first. */
-const STATE_ORDER: Readonly<Record<JobState, number>> = {
-  downloading: 0,
-  resolving: 1,
-  "post-processing": 2,
-  queued: 3,
-  paused: 4,
-  failed: 5,
-  done: 6,
-  cancelled: 7,
-};
-
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-
-/** Compares two jobs by one column, ascending; {@link sortJobs} puts unknown sizes last. */
-const compare = (key: SortKey, a: Job, b: Job): number => {
-  switch (key) {
-    case "name":
-      return collator.compare(jobName(a), jobName(b));
-    case "size":
-      return (a.sizeBytes ?? 0) - (b.sizeBytes ?? 0);
-    case "status":
-      return STATE_ORDER[a.state] - STATE_ORDER[b.state];
-    case "added":
-      return a.createdAt.localeCompare(b.createdAt);
-  }
-};
-
-/** The jobs in the order the table shows: by `key` and `direction`, newest first among equals. */
-export const sortJobs = (
-  jobs: ReadonlyArray<Job>,
-  key: SortKey,
-  direction: SortDirection,
-): ReadonlyArray<Job> => {
-  const factor = direction === "asc" ? 1 : -1;
-  return [...jobs].sort((a, b) => {
-    // An unknown size goes last whichever way the column runs: the direction
-    // applies only between two known sizes.
-    if (key === "size" && (a.sizeBytes === null) !== (b.sizeBytes === null)) {
-      return a.sizeBytes === null ? 1 : -1;
-    }
-    return factor * compare(key, a, b) || b.createdAt.localeCompare(a.createdAt);
-  });
-};
-
-/** The direction a column starts in when first chosen: names A to Z, the rest largest or newest first. */
-export const FIRST_DIRECTION: Readonly<Record<SortKey, SortDirection>> = {
-  name: "asc",
-  size: "desc",
-  status: "asc",
-  added: "desc",
-};
-
-/** The sort after a click on `clicked`: the same column turns around, another starts afresh. */
-export const nextSort = (
-  current: SortKey,
-  direction: SortDirection,
-  clicked: SortKey,
-): { readonly sort: SortKey; readonly dir: SortDirection } =>
-  clicked === current
-    ? { sort: clicked, dir: direction === "asc" ? "desc" : "asc" }
-    : { sort: clicked, dir: FIRST_DIRECTION[clicked] };
-
-/** How each column is named in words, for the sort control and the announcement. */
-export const SORT_LABEL: Readonly<Record<SortKey, string>> = {
-  name: "Name",
-  size: "Size",
-  status: "Status",
-  added: "Added",
-};
-
-/** What a sort announces: "Sorted by date added, descending." */
-export const sortAnnouncement = (sort: SortKey, dir: SortDirection): string =>
-  `Sorted by ${sort === "added" ? "date added" : SORT_LABEL[sort].toLowerCase()}, ${
-    dir === "asc" ? "ascending" : "descending"
-  }.`;
-
 /** `1 item` or `3 items`. */
 export const plural = (count: number, one: string, many = `${one}s`): string =>
   `${count} ${count === 1 ? one : many}`;
@@ -286,14 +197,6 @@ export const totalSpeed = (jobs: ReadonlyArray<Job>): number =>
  */
 export const hasProgress = (job: Pick<Job, "state" | "doneBytes">): boolean =>
   RUNNING.has(job.state) || job.state === "done" || job.doneBytes > 0;
-
-/** Percent done, or `null` when the size is unknown. */
-export const percentOf = ({ state, sizeBytes, doneBytes }: Job): number | null =>
-  state === "done"
-    ? 100
-    : sizeBytes === null || sizeBytes === 0
-      ? null
-      : Math.min(100, Math.floor((doneBytes / sizeBytes) * 100));
 
 /** Splits what was typed in the tags field: comma separated, trimmed, without blanks or repeats. */
 export const parseTags = (text: string): ReadonlyArray<string> => [

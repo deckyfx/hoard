@@ -5,7 +5,9 @@ import { FormFocusInvalid } from "effect/ui/kit";
 
 import { button } from "../../../ui/IconButton.ts";
 import { brandMark } from "../../shared/parts.ts";
-import { CARD, ERROR, FAILURE, HINT, INPUT, LABEL, WARNING } from "../../shared/styles.ts";
+import { field, firstError } from "../../../ui/form.ts";
+import { liveRegion, Notice } from "../../../ui/Notice.ts";
+import { CARD, HINT, INPUT } from "../../../ui/tokens.ts";
 import { GetSession } from "../queries/GetSession.ts";
 import { SessionApi, SessionState } from "../services/SessionApi.ts";
 
@@ -132,22 +134,22 @@ export const SignInFormNoDeps = Html.component({
   },
   view: (h, model) => {
     const { fields } = SignInValidation.validate(model.form);
-    const invalid = (name: typeof FieldName.Type) => fields[name]._tag === "Invalid";
-    const fieldError = (name: typeof FieldName.Type) => {
-      const field = fields[name];
-      return h.p
-        .class(ERROR)
-        .attr("id", h.id(`${name}-error`))
-        .children(field._tag === "Invalid" ? field.errors[0] : null);
+    const shared = {
+      required: "",
+      autocapitalize: "none",
+      autocorrect: "off",
+      spellcheck: "false",
+      readonly: model.signingIn ? "" : undefined,
     };
-
     return page(
       h,
       "max-w-md",
       h.h1.class("text-xl font-semibold").attr("id", h.id("title")).children("Sign in"),
       h.p.class(`mt-1 ${HINT}`).children("Use the admin account made on the server."),
       h.props.expired
-        ? h.p.class(`mt-4 ${WARNING}`).children("Your sign-in ended. Sign in again to go on.")
+        ? Notice(h, "warning", { className: "mt-4" }).children(
+            "Your sign-in ended. Sign in again to go on.",
+          )
         : null,
       h.form
         .ref(SignInFormRef)
@@ -155,68 +157,62 @@ export const SignInFormNoDeps = Html.component({
         .attrs({ novalidate: "", "aria-labelledby": h.id("title") })
         .on("submit", SignInMessage.SubmittedForm())
         .children(
-          h.div.class("space-y-1.5").children(
-            h.label.class(LABEL).attr("for", "username").children("Username"),
-            h.input
-              .class(INPUT)
-              .attrs({
-                id: "username",
-                name: "username",
-                type: "text",
-                required: "",
-                autocomplete: "username",
-                autocapitalize: "none",
-                autocorrect: "off",
-                spellcheck: "false",
-                enterkeyhint: "next",
-                readonly: model.signingIn ? "" : undefined,
-                "aria-invalid": invalid("username") ? "true" : undefined,
-                "aria-describedby": h.id("username-error"),
-              })
-              .value(fields.username.value)
-              .on("input", ({ value }) => SignInMessage.ChangedUsername({ value }))
-              .on("blur", SignInMessage.LeftField({ name: "username" })),
-            fieldError("username"),
-          ),
-          h.div.class("space-y-1.5").children(
-            h.label.class(LABEL).attr("for", "current-password").children("Password"),
-            h.div.class("flex gap-2").children(
+          field(h, {
+            name: "username",
+            id: "username",
+            label: "Username",
+            error: firstError(fields.username),
+            control: (wiring) =>
               h.input
                 .class(INPUT)
                 .attrs({
-                  id: "current-password",
-                  name: "password",
-                  type: model.showPassword ? "text" : "password",
-                  required: "",
-                  autocomplete: "current-password",
-                  autocapitalize: "none",
-                  autocorrect: "off",
-                  spellcheck: "false",
-                  enterkeyhint: "go",
-                  readonly: model.signingIn ? "" : undefined,
-                  "aria-invalid": invalid("password") ? "true" : undefined,
-                  "aria-describedby": h.id("password-error"),
+                  ...wiring,
+                  ...shared,
+                  name: "username",
+                  type: "text",
+                  autocomplete: "username",
+                  enterkeyhint: "next",
                 })
-                .value(Redacted.value(fields.password.value))
-                .on("input", ({ value }) =>
-                  SignInMessage.ChangedPassword({ value: Redacted.make(value) }),
-                )
-                .on("blur", SignInMessage.LeftField({ name: "password" })),
-              // One name, its state in `aria-pressed`, the glyph following it.
-              button(h, {
-                kind: "icon",
-                label: "Show password",
-                icon: model.showPassword ? "hide" : "show",
-                pressed: model.showPassword,
-                onClick: SignInMessage.ToggledShowPassword(),
-              }),
-            ),
-            fieldError("password"),
-          ),
+                .value(fields.username.value)
+                .on("input", ({ value }) => SignInMessage.ChangedUsername({ value }))
+                .on("blur", SignInMessage.LeftField({ name: "username" })),
+          }),
+          field(h, {
+            name: "password",
+            id: "current-password",
+            label: "Password",
+            error: firstError(fields.password),
+            control: (wiring) =>
+              h.div.class("flex gap-2").children(
+                h.input
+                  .class(INPUT)
+                  .attrs({
+                    ...wiring,
+                    ...shared,
+                    name: "password",
+                    type: model.showPassword ? "text" : "password",
+                    autocomplete: "current-password",
+                    enterkeyhint: "go",
+                  })
+                  .value(Redacted.value(fields.password.value))
+                  .on("input", ({ value }) =>
+                    SignInMessage.ChangedPassword({ value: Redacted.make(value) }),
+                  )
+                  .on("blur", SignInMessage.LeftField({ name: "password" })),
+                // One name, its state in `aria-pressed`, the glyph following it.
+                button(h, {
+                  kind: "icon",
+                  label: "Show password",
+                  icon: model.showPassword ? "hide" : "show",
+                  pressed: model.showPassword,
+                  onClick: SignInMessage.ToggledShowPassword(),
+                }),
+              ),
+          }),
           // Always in the page, so screen readers hear what appears in it.
-          h.div
-            .attr("role", "alert")
-            .children(model.error === null ? null : h.p.class(FAILURE).children(model.error)),
+          liveRegion(h, "alert").children(
+            model.error === null ? null : Notice(h, "danger").children(model.error),
+          ),
           button(h, {
             kind: "icon-text",
             tone: "primary",
