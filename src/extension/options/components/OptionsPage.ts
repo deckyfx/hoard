@@ -5,7 +5,7 @@ import { Html } from "effect/ui/html";
 
 import { BrowserError, HostAccess, SettingsStore } from "../../shared/Browser.ts";
 import { pageHeading, waiting } from "../../shared/parts.ts";
-import { FAILURE } from "../../shared/styles.ts";
+import { Notice } from "../../../ui/Notice.ts";
 import { ALL_SITES } from "../../shared/url.ts";
 import { OptionsFormNoDeps, SaveSettings, TestConnection } from "./OptionsForm.ts";
 
@@ -67,7 +67,9 @@ export const OptionsPageNoDeps = Html.component({
         AsyncResult.match(h.queries.saved, {
           onInitial: () => waiting(h, "Loading…"),
           onFailure: () =>
-            h.p.class(`${FAILURE} mt-2`).attr("role", "alert").children("Can't read the settings."),
+            Notice(h, "danger", { announce: true, className: "mt-2" }).children(
+              "Can't read the settings.",
+            ),
           onSuccess: ({ value }) => OptionsForm(h, { props: value }),
         }),
       ),

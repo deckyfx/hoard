@@ -1,6 +1,6 @@
 /*
- * Shared look of Hoard's pages: the fonts, the icon-button tooltip and the
- * download bar.
+ * Shared look of Hoard's pages: the fonts, the icon-button tooltip, the
+ * dialogs and the download bar.
  * Import it after Tailwind. The fonts are bundled, never fetched from a CDN:
  * the server is one executable, and extension pages may not load remote code.
  * Latin only, to keep the files small; `swap` shows text at once.
@@ -70,22 +70,63 @@
 
 @layer components {
   /*
-   * A job's bar. A native <progress> keeps its role and value for screen
-   * readers; it is restyled because the browser's own is thin and ignores
-   * the dark theme. `data-state` tints the fill of a job that stopped. The
-   * WebKit and Firefox rules stay apart: grouped, both are dropped.
+   * The native modal dialogs. The browser gives focus handling, the inert
+   * page and Escape; this gives the look, and keeps scrolling inside.
    */
-  progress.meter {
+  dialog.app {
+    inline-size: min(32rem, 100vw - 2rem);
+    max-block-size: min(40rem, 100dvh - 2rem);
+    margin: auto;
+    padding: 1.5rem;
+    border: 1px solid light-dark(#e2e8f0, #1e293b);
+    border-radius: 0.875rem;
+    background: var(--surface, light-dark(#ffffff, #0e131c));
+    color: inherit;
+    box-shadow:
+      0 24px 60px -12px rgb(15 23 42 / 0.35),
+      0 0 0 1px rgb(15 23 42 / 0.02);
+  }
+
+  dialog.app:modal {
+    overscroll-behavior: contain;
+  }
+
+  dialog.app::backdrop {
+    background: rgb(15 23 42 / 0.45);
+    backdrop-filter: blur(2px);
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    dialog.app[open] {
+      transition:
+        opacity 0.15s ease-out,
+        scale 0.15s ease-out;
+
+      @starting-style {
+        opacity: 0;
+        scale: 0.97;
+      }
+    }
+  }
+
+  /*
+   * A job's bar: a track and a fill, with `role="progressbar"` and
+   * `aria-valuenow` on the track. The fill is moved with a transform, so a
+   * new value glides from the last one for about one poll (`.meter-glide`),
+   * instead of jumping. `data-state` tints the fill of a job that stopped.
+   */
+  .meter {
     --meter-track: light-dark(#e2e8f0, #334155);
     --meter-fill: light-dark(#047857, #34d399);
     --meter-size: 35%;
     --meter-duration: 1.6s;
-    appearance: none;
-    border: 0 solid;
-    overflow: clip;
+    --meter-glide: 1.2s;
     display: block;
     inline-size: 100%;
     block-size: 0.5rem;
+    overflow: clip;
     border-radius: 1e5px;
     background: var(--meter-track);
 
@@ -96,11 +137,27 @@
   }
 
   /*
-   * A transfer of unknown size: a segment sweeps along the track. Chromium
-   * does not run animations on its progress pseudo-elements, so the segment
-   * is a background layer of the bar itself, and the fill stays empty.
+   * The fill is as wide as the track and slides in from the start, so its
+   * rounded end keeps its shape at any value.
    */
-  progress.meter:indeterminate {
+  .meter-fill {
+    display: block;
+    block-size: 100%;
+    border-radius: 1e5px;
+    background: var(--meter-fill);
+  }
+
+  /* Eases out over about one poll, so the bar is still when the next value comes. */
+  .meter-glide {
+    transition: transform var(--meter-glide) ease-out;
+
+    @media (prefers-reduced-motion: reduce) {
+      transition: none;
+    }
+  }
+
+  /* A transfer of unknown size: a segment sweeps along the track. */
+  .meter[data-indeterminate] {
     background:
       linear-gradient(var(--meter-fill), var(--meter-fill)) no-repeat,
       var(--meter-track);
@@ -110,39 +167,16 @@
     animation: meter-sweep var(--meter-duration) infinite linear;
   }
 
-  progress.meter[data-state="failed"] {
+  .meter[data-state="failed"] {
     --meter-fill: light-dark(#b91c1c, #f87171);
   }
 
-  progress.meter[data-state="paused"] {
+  .meter[data-state="paused"] {
     --meter-fill: light-dark(#b45309, #fbbf24);
   }
 
-  progress.meter:is([data-state="cancelled"], [data-state="queued"]) {
+  .meter:is([data-state="cancelled"], [data-state="queued"]) {
     --meter-fill: light-dark(#64748b, #94a3b8);
-  }
-
-  progress.meter::-webkit-progress-bar {
-    background: transparent;
-  }
-
-  progress.meter::-webkit-progress-value {
-    background: var(--meter-fill);
-    border-radius: 1e5px;
-    transition: inline-size 0.3s;
-  }
-
-  progress.meter:indeterminate::-webkit-progress-value {
-    background: transparent;
-  }
-
-  progress.meter::-moz-progress-bar {
-    background: var(--meter-fill);
-    border-radius: 1e5px;
-  }
-
-  progress.meter:indeterminate::-moz-progress-bar {
-    background: transparent;
   }
 
   /* Physical left to right: with a 35% segment, -54% and 154% are just off each end. */
@@ -156,6 +190,46 @@
       background-position:
         154% 0,
         0 0;
+    }
+  }
+}
+
+/* On a phone, dialogs become bottom sheets, above the keyboard and clear of the home bar. */
+@media (width < 40rem) {
+  dialog.app {
+    inline-size: 100%;
+    max-inline-size: 100%;
+    margin: auto 0 0;
+    max-block-size: calc(100dvh - max(1rem, env(safe-area-inset-top, 0px)));
+    padding: 1.25rem max(1rem, env(safe-area-inset-right, 0px))
+      max(1rem, env(safe-area-inset-bottom, 0px)) max(1rem, env(safe-area-inset-left, 0px));
+    border-inline: 0;
+    border-block-end: 0;
+    border-radius: 1.125rem 1.125rem 0 0;
+
+    @media (prefers-reduced-motion: no-preference) {
+      &[open] {
+        transition: translate 0.2s ease-out;
+
+        @starting-style {
+          translate: 0 100%;
+          scale: 1;
+          opacity: 1;
+        }
+      }
+    }
+  }
+
+  /* The buttons of a sheet stay in sight while its fields scroll under the keyboard. */
+  .sheet-actions {
+    position: sticky;
+    inset-block-end: calc(-1 * max(1rem, env(safe-area-inset-bottom, 0px)));
+    margin-inline: -1rem;
+    padding: 0.75rem 1rem max(1rem, env(safe-area-inset-bottom, 0px));
+    background: var(--surface, light-dark(#ffffff, #0e131c));
+
+    & > * {
+      flex: 1;
     }
   }
 }

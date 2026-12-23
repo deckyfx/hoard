@@ -7,3 +7,5 @@ dist/
 data/
 .claude/worktrees/
 deploy/downloads/
+screenshoots/
+TODO.txt

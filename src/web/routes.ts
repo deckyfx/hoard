@@ -1,7 +1,8 @@
 import { Effect, Schema } from "effect";
 import { Route } from "effect/ui";
 
-import { DownloadsView, SortDirection, SortKey } from "./downloads/list.ts";
+import { DownloadsView } from "./downloads/list.ts";
+import { SortDirection, SortKey } from "./downloads/sort.ts";
 
 /**
  * The dashboard's pages. The server answers every path outside `/api` with

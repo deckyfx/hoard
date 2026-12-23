@@ -12,7 +12,9 @@ import {
 } from "../../shared/Browser.ts";
 import { button } from "../../../ui/IconButton.ts";
 import { pageHeading, waiting } from "../../shared/parts.ts";
-import { FAILURE, HINT, INPUT, LABEL, WARNING } from "../../shared/styles.ts";
+import { field } from "../../../ui/form.ts";
+import { Notice } from "../../../ui/Notice.ts";
+import { HINT, INPUT } from "../../../ui/tokens.ts";
 import { ALL_SITES, isDownloadable } from "../../shared/url.ts";
 import { GetHandoff, type Handoff } from "../queries/GetHandoff.ts";
 import { buildJob } from "../services/buildJob.ts";
@@ -109,48 +111,46 @@ const form = (
         )
         .attr("title", url)
         .children(url),
-      h.div.class("space-y-1.5").children(
-        h.label.class(LABEL).attr("for", h.id("name")).children("File name"),
-        h.input
-          .class(INPUT)
-          .attrs({
-            id: h.id("name"),
-            name: "fileName",
-            type: "text",
-            autocomplete: "off",
-            spellcheck: "false",
-            autofocus: "",
-            placeholder: "Chosen by the server",
-          })
-          .value(fileName)
-          .on("input", ({ value }) => ConfirmMessage.UpdatedFileName({ value })),
-      ),
-      h.div.class("space-y-1.5").children(
-        h.label.class(LABEL).attr("for", h.id("tags")).children("Tags"),
-        h.input
-          .class(INPUT)
-          .attrs({
-            id: h.id("tags"),
-            name: "tags",
-            type: "text",
-            autocomplete: "off",
-            "aria-describedby": h.id("tags-hint"),
-          })
-          .value(model.tags)
-          .on("input", ({ value }) => ConfirmMessage.UpdatedTags({ value })),
-        h.p.class(HINT).attr("id", h.id("tags-hint")).children("Separate tags with commas."),
-      ),
+      field(h, {
+        name: "name",
+        label: "File name",
+        control: (wiring) =>
+          h.input
+            .class(INPUT)
+            .attrs({
+              ...wiring,
+              name: "fileName",
+              type: "text",
+              autocomplete: "off",
+              spellcheck: "false",
+              autofocus: "",
+              placeholder: "Chosen by the server",
+            })
+            .value(fileName)
+            .on("input", ({ value }) => ConfirmMessage.UpdatedFileName({ value })),
+      }),
+      field(h, {
+        name: "tags",
+        label: "Tags",
+        hint: "Separate tags with commas.",
+        control: (wiring) =>
+          h.input
+            .class(INPUT)
+            .attrs({ ...wiring, name: "tags", type: "text", autocomplete: "off" })
+            .value(model.tags)
+            .on("input", ({ value }) => ConfirmMessage.UpdatedTags({ value })),
+      }),
       handoff.cookieAccess
         ? null
-        : h.p
-            .class(WARNING)
-            .children(
-              "Hoard may not read this site's cookies, so a download behind a login will fail. Allow it in the settings.",
-            ),
+        : Notice(h, "warning").children(
+            "Hoard may not read this site's cookies, so a download behind a login will fail. Allow it in the settings.",
+          ),
       handoff.configured
         ? null
-        : h.p.class(WARNING).children("Set the server address and API key in the settings first."),
-      model.error === null ? null : h.p.class(FAILURE).attr("role", "alert").children(model.error),
+        : Notice(h, "warning").children(
+            "Set the server address and API key in the settings first.",
+          ),
+      model.error === null ? null : Notice(h, "danger", { announce: true }).children(model.error),
       h.div.class("flex gap-2 pt-1").children(
         button(h, {
           kind: "icon-text",
@@ -205,7 +205,9 @@ export const ConfirmDownloadNoDeps = Html.component({
       AsyncResult.match(h.queries.handoff, {
         onInitial: () => waiting(h, "Loading…"),
         onFailure: () =>
-          h.p.class(`mt-5 ${FAILURE}`).attr("role", "alert").children("Can't read the download."),
+          Notice(h, "danger", { announce: true, className: "mt-5" }).children(
+            "Can't read the download.",
+          ),
         onSuccess: ({ value }) => {
           if (value.pending === null) {
             return h.p
@@ -213,12 +215,9 @@ export const ConfirmDownloadNoDeps = Html.component({
               .children("Nothing is waiting here. Right-click the link again.");
           }
           if (!isDownloadable(value.pending.url)) {
-            return h.p
-              .class(`mt-5 ${FAILURE}`)
-              .attr("role", "alert")
-              .children(
-                "Hoard can only download web addresses. This media is built by the page itself.",
-              );
+            return Notice(h, "danger", { announce: true, className: "mt-5" }).children(
+              "Hoard can only download web addresses. This media is built by the page itself.",
+            );
           }
           return form(h, model, value, value.pending.url, h.isRunning(AddDownload));
         },

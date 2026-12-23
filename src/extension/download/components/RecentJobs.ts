@@ -6,7 +6,8 @@ import { Html } from "effect/ui/html";
 import { ExtensionPage } from "../../shared/Browser.ts";
 import { button } from "../../../ui/IconButton.ts";
 import { brandMark, STATE_BADGE, STATE_TONE, waiting } from "../../shared/parts.ts";
-import { FAILURE, HINT } from "../../shared/styles.ts";
+import { Notice } from "../../../ui/Notice.ts";
+import { HINT } from "../../../ui/tokens.ts";
 import { ListJobs } from "../queries/ListJobs.ts";
 import { JobsApi } from "../services/JobsApi.ts";
 import { OpenSettings } from "./ConfirmDownload.ts";
@@ -71,15 +72,12 @@ export const RecentJobsNoDeps = Html.component({
       AsyncResult.match(h.queries.jobs, {
         onInitial: () => waiting(h, "Loading…"),
         onFailure: () =>
-          h.p
-            .class(`mt-5 ${FAILURE}`)
-            .attr("role", "alert")
-            .children(
-              Option.match(AsyncResult.error(h.queries.jobs), {
-                onNone: () => "Can't list the downloads.",
-                onSome: ({ reason }) => reason,
-              }),
-            ),
+          Notice(h, "danger", { announce: true, className: "mt-5" }).children(
+            Option.match(AsyncResult.error(h.queries.jobs), {
+              onNone: () => "Can't list the downloads.",
+              onSome: ({ reason }) => reason,
+            }),
+          ),
         onSuccess: ({ value }) =>
           value.length === 0
             ? h.div

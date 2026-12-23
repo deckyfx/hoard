@@ -1,50 +1,15 @@
 /**
- * The downloads page's Schemas: its Model, the rules of the add form, and the
- * messages and events every part of the page sends. Their own module, so the
- * table, the rows and the dialogs draw with them without importing the page.
+ * The downloads page's Schemas: its Model, and the messages and events every
+ * part of the page sends. Their own module, so the table, the rows and the
+ * dialogs draw with them without importing the page. The add form has its
+ * own, in `AddForm.ts`.
  */
 import { Context, Schema } from "effect";
-import { UiSchema, Validation } from "effect/ui";
+import { UiSchema } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
-import { Job, LIMITS } from "../../../domain/Job.ts";
-import { parseTags, SortDirection, SortKey } from "../list.ts";
-
-/** Rules of the add form. */
-export const AddValidation = Validation.make(
-  {
-    url: {
-      required: "Enter the address of a file",
-      rules: [
-        [
-          (url) => /^https?:\/\/\S+$/i.test(url.trim()) && URL.canParse(url.trim()),
-          "Start with https:// or http://, such as https://example.com/file.iso",
-        ],
-      ],
-    },
-    fileName: {
-      rules: [
-        [
-          (name) => name.trim().length <= LIMITS.fileNameLength,
-          `At most ${LIMITS.fileNameLength} characters`,
-        ],
-      ],
-    },
-    tags: {
-      rules: [
-        [(text) => parseTags(text).length <= 32, "At most 32 tags"],
-        [
-          (text) => parseTags(text).every((tag) => tag.length <= LIMITS.tagLength),
-          `Each tag at most ${LIMITS.tagLength} characters`,
-        ],
-      ],
-    },
-  },
-  { mode: "onBlur" },
-);
-
-/** The fields of the add form. */
-export const FieldName = Schema.Literals(["url", "fileName", "tags"]);
+import { Job } from "../../../domain/Job.ts";
+import { SortDirection, SortKey } from "../sort.ts";
 
 /** A change of state the user can ask for. */
 export const Action = Schema.Literals(["pause", "resume", "cancel"]);
@@ -104,15 +69,11 @@ export const BatchReport = Schema.Struct({
 
 /** Facts the downloads page reacts to. */
 export const DownloadsMessage = UiSchema.TaggedEnum({
-  ChangedUrl: { value: Schema.String },
-  ChangedFileName: { value: Schema.String },
-  ChangedTags: { value: Schema.String },
-  LeftField: { name: FieldName },
   ClickedAdd: {},
+  /** The add dialog closed without adding. */
   ClosedAddDialog: {},
-  SubmittedAddForm: {},
-  SucceededAddJob: { job: Job },
-  FailedAddJob: { status: Schema.Finite, reason: Schema.String },
+  /** The add dialog added `job`. */
+  AddedJob: { job: Job },
   ClickedControl: { id: Schema.String, action: Action },
   ClickedBulk: { action: Action },
   ClickedCancel: { id: Schema.String, name: Schema.String },
@@ -174,18 +135,10 @@ export type DownloadsMessage = typeof DownloadsMessage.Type;
 /** What the page tells its parent. */
 export const DownloadsEvents = UiSchema.TaggedEnum({ LostSession: {}, OpenedNavigation: {} });
 
-/** What the add dialog says after a try. */
-export const Notice = UiSchema.TaggedEnum({
-  Idle: {},
-  Refused: { reason: Schema.String },
-});
-
 /** The downloads page's Model. Fetched jobs live in the query, never here. */
 export const Model = Schema.Struct({
-  form: AddValidation.State,
-  adding: Schema.Boolean,
+  /** The add dialog is open. */
   addOpen: Schema.Boolean,
-  notice: Notice,
   /** Ids of the ticked rows. Rows outside the current view are kept but not acted on. */
   selected: Schema.Array(Schema.String),
   /** The jobs whose cancel waits for a yes, with their names for the question. */
@@ -237,3 +190,42 @@ export type Model = typeof Model.Type;
 
 /** The page's view builder, typed by its messages. */
 export type H = Html.H<DownloadsMessage>;
+
+/** The page as it opens: nothing ticked, open or in flight. */
+export const INITIAL: Model = {
+  addOpen: false,
+  selected: [],
+  confirming: null,
+  batch: null,
+  report: null,
+  batchCount: 0,
+  reportOpen: false,
+  trackingEnded: false,
+  actionError: null,
+  announcement: "",
+  menuFor: null,
+  query: "",
+  highlight: null,
+  now: 0,
+  compact: false,
+  searchOpen: false,
+  selecting: false,
+  pressing: null,
+  pressCount: 0,
+};
+
+/**
+ * What Back and forward bring back: nothing in flight, no dialog or menu. A
+ * bulk action still waiting for answers can't be followed any more, so the
+ * page says so instead of guessing its outcome.
+ */
+export const restoreDownloads = (model: Model): Model => ({
+  ...model,
+  addOpen: false,
+  confirming: null,
+  menuFor: null,
+  announcement: "",
+  pressing: null,
+  batch: null,
+  trackingEnded: model.trackingEnded || model.batch !== null,
+});

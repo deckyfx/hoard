@@ -7,8 +7,9 @@ import type { Job } from "../../../domain/Job.ts";
 import { button } from "../../../ui/IconButton.ts";
 import { icon, type IconName } from "../../../ui/icons.ts";
 import type { DownloadsRoute } from "../../routes.ts";
-import { type SortKey, sourceLabel, viewInfo } from "../list.ts";
-import { DownloadsMessage, type H, type Model } from "./model.ts";
+import { DownloadsMessage, type H, type Model } from "../components/model.ts";
+import { sourceLabel, viewInfo } from "../list.ts";
+import type { SortKey } from "../sort.ts";
 import { jobRow, skeletonRow } from "./Row.ts";
 
 /** A column of the table. `sort` makes its head a button. */

@@ -11,7 +11,7 @@ import { Setup } from "./setup/components/Setup.ts";
 import { Shell } from "./Shell.ts";
 import { DEFAULT_PREFS, Prefs, Theme } from "./shell/Preferences.ts";
 import { brandMark, waiting } from "./shared/parts.ts";
-import { FAILURE } from "./shared/styles.ts";
+import { Notice } from "../ui/Notice.ts";
 import { button } from "../ui/IconButton.ts";
 
 /** Facts the root reacts to. */
@@ -142,15 +142,12 @@ export const AppNoDeps = Html.component({
         bare(
           h,
           h.div.class("w-full max-w-md space-y-4").children(
-            h.p
-              .class(`${FAILURE} text-left`)
-              .attr("role", "alert")
-              .children(
-                Option.match(AsyncResult.error(h.queries.session), {
-                  onNone: () => "Can't reach the Hoard server.",
-                  onSome: ({ reason }) => reason,
-                }),
-              ),
+            Notice(h, "danger", { announce: true, className: "text-left" }).children(
+              Option.match(AsyncResult.error(h.queries.session), {
+                onNone: () => "Can't reach the Hoard server.",
+                onSome: ({ reason }) => reason,
+              }),
+            ),
             // The only action on this page, so it is named in words too.
             button(h, {
               kind: "icon-text",

@@ -16,7 +16,8 @@ import { AppRoute } from "./routes.ts";
 import { GetSession } from "./session/queries/GetSession.ts";
 import { SessionApi, SessionState } from "./session/services/SessionApi.ts";
 import { pushSample } from "./shared/Sparkline.ts";
-import { FAILURE, FOCUS } from "./shared/styles.ts";
+import { Notice } from "../ui/Notice.ts";
+import { FOCUS } from "../ui/tokens.ts";
 import { panel, topBar, viewHeader } from "./shell/Panel.ts";
 import { DEFAULT_PREFS, Prefs, SavePrefs, Theme } from "./shell/Preferences.ts";
 import { navSections, sidebar, type SpeedFacts } from "./shell/Sidebar.ts";
@@ -236,7 +237,7 @@ export const ShellNoDeps = Html.component({
           .children(
             model.error === null
               ? null
-              : h.p.class(`m-3 ${FAILURE}`).attr("role", "alert").children(model.error),
+              : Notice(h, "danger", { announce: true, className: "m-3" }).children(model.error),
             AppRoute.match(route, {
               Downloads: (downloads) =>
                 Downloads(h, { key: "downloads", props: { route: downloads }, onEmit: pageEvents }),

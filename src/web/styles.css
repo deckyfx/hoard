@@ -44,48 +44,6 @@
 }
 
 @layer components {
-  /*
-   * The native modal dialogs. The browser gives focus handling, the inert
-   * page and Escape; this gives the look, and keeps scrolling inside.
-   */
-  dialog.app {
-    inline-size: min(32rem, 100vw - 2rem);
-    max-block-size: min(40rem, 100dvh - 2rem);
-    margin: auto;
-    padding: 1.5rem;
-    border: 1px solid light-dark(#e2e8f0, #1e293b);
-    border-radius: 0.875rem;
-    background: var(--surface);
-    color: inherit;
-    box-shadow:
-      0 24px 60px -12px rgb(15 23 42 / 0.35),
-      0 0 0 1px rgb(15 23 42 / 0.02);
-  }
-
-  dialog.app:modal {
-    overscroll-behavior: contain;
-  }
-
-  dialog.app::backdrop {
-    background: rgb(15 23 42 / 0.45);
-    backdrop-filter: blur(2px);
-    overflow: hidden;
-    overscroll-behavior: contain;
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    dialog.app[open] {
-      transition:
-        opacity 0.15s ease-out,
-        scale 0.15s ease-out;
-
-      @starting-style {
-        opacity: 0;
-        scale: 0.97;
-      }
-    }
-  }
-
   /* ---------------------------------------------------------------------
    * The shell: the sidebar on the page, the main column as a raised panel.
    * Only the list scrolls; the window never does.
@@ -646,7 +604,7 @@
     display: none;
   }
 
-  progress.meter.meter-thin {
+  .meter.meter-thin {
     block-size: 0.3125rem;
   }
 
@@ -929,7 +887,7 @@
         margin: 0 !important;
       }
 
-      & > progress {
+      & > .meter {
         order: -1;
       }
     }
@@ -1109,44 +1067,6 @@
 
   .data-table tbody tr {
     padding-inline-start: 0.875rem;
-  }
-
-  /* Dialogs become bottom sheets, above the keyboard and clear of the home bar. */
-  dialog.app {
-    inline-size: 100%;
-    max-inline-size: 100%;
-    margin: auto 0 0;
-    max-block-size: calc(100dvh - max(1rem, env(safe-area-inset-top, 0px)));
-    padding: 1.25rem max(1rem, env(safe-area-inset-right, 0px))
-      max(1rem, env(safe-area-inset-bottom, 0px)) max(1rem, env(safe-area-inset-left, 0px));
-    border-inline: 0;
-    border-block-end: 0;
-    border-radius: 1.125rem 1.125rem 0 0;
-
-    @media (prefers-reduced-motion: no-preference) {
-      &[open] {
-        transition: translate 0.2s ease-out;
-
-        @starting-style {
-          translate: 0 100%;
-          scale: 1;
-          opacity: 1;
-        }
-      }
-    }
-  }
-
-  /* The buttons of a sheet stay in sight while its fields scroll under the keyboard. */
-  .sheet-actions {
-    position: sticky;
-    inset-block-end: calc(-1 * max(1rem, env(safe-area-inset-bottom, 0px)));
-    margin-inline: -1rem;
-    padding: 0.75rem 1rem max(1rem, env(safe-area-inset-bottom, 0px));
-    background: var(--surface);
-
-    & > * {
-      flex: 1;
-    }
   }
 
   /* Menus open as a sheet from the bottom edge, with their items in thumb's reach. */

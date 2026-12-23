@@ -1,0 +1,134 @@
+/** What fills the list's place: grey rows, a failure, an empty state, or the table; and the status bar. */
+import { Option } from "effect";
+import { AsyncResult } from "effect/reactivity";
+
+import type { ApiError } from "../../../domain/ApiError.ts";
+
+import type { ApiKeyInfo } from "../../../domain/ApiKey.ts";
+import { type Job, LIMITS } from "../../../domain/Job.ts";
+import { Notice } from "../../../ui/Notice.ts";
+import type { DownloadsRoute } from "../../routes.ts";
+import { formatClock } from "../../shared/format.ts";
+import { statusBar } from "../../shell/Panel.ts";
+import type { H, Model } from "../components/model.ts";
+import { countByView, inView, type ViewInfo, viewInfo } from "../list.ts";
+import { shownIn } from "../selection.ts";
+import { sortJobs } from "../sort.ts";
+import { emptyState, jobTable, skeletonTable } from "./Table.ts";
+
+/** What the list draws from. */
+export interface ListFacts {
+  /** The jobs, once listed. */
+  readonly jobs: Option.Option<ReadonlyArray<Job>>;
+  /** Why the first list failed, if it did. */
+  readonly failure: Option.Option<string> | null;
+  readonly all: ReadonlyArray<Job>;
+  readonly inThisView: ReadonlyArray<Job>;
+  readonly shown: ReadonlyArray<Job>;
+  readonly info: ViewInfo;
+  /** When the list shown was fetched; while the server is away, the last good one's. */
+  readonly updatedAt: number | null;
+  /** The server didn't answer the last poll. */
+  readonly unreachable: boolean;
+}
+
+/** What the page draws from the jobs query, for its route and search. */
+export const listFacts = (
+  result: AsyncResult.AsyncResult<ReadonlyArray<Job>, ApiError>,
+  route: DownloadsRoute,
+  query: string,
+): ListFacts => {
+  const { view, sort, dir } = route.search;
+  const jobs = AsyncResult.value(result);
+  const all = Option.getOrElse(jobs, () => []);
+  return {
+    jobs,
+    failure: AsyncResult.isFailure(result)
+      ? Option.map(AsyncResult.error(result), ({ reason }) => reason)
+      : null,
+    all,
+    inThisView: all.filter((job) => inView(view, job.state)),
+    shown: sortJobs(shownIn(all, view, query), sort, dir),
+    info: viewInfo(view),
+    updatedAt: AsyncResult.isSuccess(result)
+      ? result.timestamp
+      : AsyncResult.isFailure(result)
+        ? Option.getOrNull(Option.map(result.previousSuccess, (success) => success.timestamp))
+        : null,
+    unreachable: Option.exists(AsyncResult.error(result), (error) => error.status === 0),
+  };
+};
+
+/** The list's content for what is known so far. */
+export const listContent = (
+  h: H,
+  facts: ListFacts,
+  model: Model,
+  route: DownloadsRoute,
+  keys: ReadonlyArray<ApiKeyInfo>,
+  busy: (id: string) => boolean,
+) =>
+  Option.match(facts.jobs, {
+    onNone: () =>
+      facts.failure === null
+        ? skeletonTable(h)
+        : h.div
+            .class("p-4")
+            .children(
+              Notice(h, "danger", { announce: true }).children(
+                Option.getOrElse(facts.failure, () => "Can't list the downloads."),
+              ),
+            ),
+    onSome: () =>
+      facts.all.length === 0
+        ? emptyState(
+            h,
+            "empty",
+            "No downloads yet.",
+            "Paste a link with Add URL, or right-click a link in Chrome and choose Download with Hoard.",
+            "add",
+          )
+        : facts.inThisView.length === 0
+          ? emptyState(
+              h,
+              facts.info.icon,
+              facts.info.empty,
+              "Choose All to see every download, or add one.",
+              "add",
+            )
+          : facts.shown.length === 0
+            ? emptyState(
+                h,
+                "noMatch",
+                `No downloads match “${model.query.trim()}”.`,
+                "Search looks in file names, hosts, tags and who added them.",
+                "clear",
+              )
+            : jobTable(h, facts.shown, model, route, keys, busy),
+  });
+
+/** The status bar: what runs, when the list was last fetched, and the cap on what is listed. */
+export const listStatus = (h: H, all: ReadonlyArray<Job>, updatedAt: number | null) => {
+  const counts = countByView(all);
+  return statusBar(
+    h,
+    [
+      h.span.children(
+        `${counts.downloading} downloading · ${counts.queued} queued · ${counts.paused} paused`,
+      ),
+      updatedAt === null
+        ? null
+        : h.span.children(
+            "Updated ",
+            h.time
+              .attr("datetime", new Date(updatedAt).toISOString())
+              .children(formatClock(updatedAt)),
+          ),
+    ],
+    [
+      all.length >= LIMITS.listedJobs
+        ? h.span.children(`Showing the newest ${LIMITS.listedJobs}.`)
+        : null,
+    ],
+  );
+};

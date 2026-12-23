@@ -7,7 +7,9 @@ import { isFinished, type Job, type JobState } from "../../../domain/Job.ts";
 import { formatBytes, formatEta, formatSpeed } from "../../shared/format.ts";
 import { button } from "../../../ui/IconButton.ts";
 import { pageHeading, STATE_BADGE, STATE_TONE, waiting } from "../../shared/parts.ts";
-import { CARD, FAILURE, HINT } from "../../shared/styles.ts";
+import { meter, percentOf } from "../../../ui/Meter.ts";
+import { Notice } from "../../../ui/Notice.ts";
+import { CARD, HINT } from "../../../ui/tokens.ts";
 import { WatchJob } from "../queries/WatchJob.ts";
 import { JobsApi } from "../services/JobsApi.ts";
 import type { Watched } from "../services/watchJob.ts";
@@ -101,68 +103,49 @@ const details = (
 ) => {
   const { sizeBytes, doneBytes, speedBps, state } = job;
   const moving = state === "downloading";
-  const percent =
-    state === "done"
-      ? 100
-      : sizeBytes === null || sizeBytes === 0
-        ? null
-        : Math.min(100, Math.floor((doneBytes / sizeBytes) * 100));
+  const percent = percentOf(job);
   const eta = moving ? formatEta(sizeBytes, doneBytes, speedBps) : null;
 
-  return h.div.class(`${CARD} mt-5 space-y-4`).children(
-    h.p
-      .class("font-mono text-[0.9375rem] leading-snug font-medium break-all")
-      .children(jobName(job)),
-    h.p
-      .class("flex items-center justify-between gap-4")
-      .children(
-        h.span
-          .class(`${STATE_BADGE} ${STATE_TONE[state]}`)
-          .attr("role", "status")
-          .children(STATE_LABEL[state]),
-        percent === null
-          ? null
-          : h.span.class("text-2xl font-semibold tabular-nums").children(`${percent}%`),
-      ),
-    // Without a value the bar moves, which only fits a transfer of unknown size.
-    // The host writes `value` as a property, and clearing it leaves 0, so the
-    // moving bar is its own element, made without one.
-    percent === null && moving
-      ? h.progress
-          .key("moving")
-          .class("meter")
-          .attrs({ "aria-label": "Download progress", max: "100", "data-state": state })
-      : h.progress
-          .key("still")
-          .class("meter")
-          .attrs({
-            "aria-label": "Download progress",
-            max: "100",
-            value: String(percent ?? 0),
-            "data-state": state,
-          }),
-    h.p
-      .class(`flex flex-wrap justify-between gap-x-4 tabular-nums ${HINT}`)
-      .children(
-        h.span.children(
-          sizeBytes === null
-            ? formatBytes(doneBytes)
-            : `${formatBytes(doneBytes)} of ${formatBytes(sizeBytes)}`,
+  return h.div
+    .class(`${CARD} mt-5 space-y-4 p-4`)
+    .children(
+      h.p
+        .class("font-mono text-[0.9375rem] leading-snug font-medium break-all")
+        .children(jobName(job)),
+      h.p
+        .class("flex items-center justify-between gap-4")
+        .children(
+          h.span
+            .class(`${STATE_BADGE} ${STATE_TONE[state]}`)
+            .attr("role", "status")
+            .children(STATE_LABEL[state]),
+          percent === null
+            ? null
+            : h.span.class("text-2xl font-semibold tabular-nums").children(`${percent}%`),
         ),
-        moving
-          ? h.span.children(
-              eta === null ? formatSpeed(speedBps) : `${formatSpeed(speedBps)}, ${eta} left`,
-            )
-          : null,
-      ),
-    job.error === null ? null : h.p.class(FAILURE).attr("role", "alert").children(job.error),
-    reconnecting
-      ? h.p.class(HINT).children("Can't reach the server. Trying again…")
-      : polling === null || isFinished(state)
-        ? null
-        : h.p.class(HINT).children(`Updating every second. ${polling}.`),
-    controls(h, job, busy),
-  );
+      meter(h, { label: "Download progress", percent, state }),
+      h.p
+        .class(`flex flex-wrap justify-between gap-x-4 tabular-nums ${HINT}`)
+        .children(
+          h.span.children(
+            sizeBytes === null
+              ? formatBytes(doneBytes)
+              : `${formatBytes(doneBytes)} of ${formatBytes(sizeBytes)}`,
+          ),
+          moving
+            ? h.span.children(
+                eta === null ? formatSpeed(speedBps) : `${formatSpeed(speedBps)}, ${eta} left`,
+              )
+            : null,
+        ),
+      job.error === null ? null : Notice(h, "danger", { announce: true }).children(job.error),
+      reconnecting
+        ? h.p.class(HINT).children("Can't reach the server. Trying again…")
+        : polling === null || isFinished(state)
+          ? null
+          : h.p.class(HINT).children(`Updating every second. ${polling}.`),
+      controls(h, job, busy),
+    );
 };
 
 /** Step 2, without its Layers, for tests. */
@@ -188,20 +171,17 @@ export const JobProgressNoDeps = Html.component({
       AsyncResult.match(h.queries.watch, {
         onInitial: () => waiting(h, "Connecting…"),
         onFailure: () =>
-          h.p
-            .class(`mt-5 ${FAILURE}`)
-            .attr("role", "alert")
-            .children(
-              Option.match(AsyncResult.error(h.queries.watch), {
-                onNone: () => "Lost track of this job.",
-                onSome: ({ reason }) => reason,
-              }),
-            ),
+          Notice(h, "danger", { announce: true, className: "mt-5" }).children(
+            Option.match(AsyncResult.error(h.queries.watch), {
+              onNone: () => "Lost track of this job.",
+              onSome: ({ reason }) => reason,
+            }),
+          ),
         onSuccess: ({ value, waiting }) => details(h, value, waiting, h.isRunning(ControlJob)),
       }),
       model.error === null
         ? null
-        : h.p.class(`mt-3 ${FAILURE}`).attr("role", "alert").children(model.error),
+        : Notice(h, "danger", { announce: true, className: "mt-3" }).children(model.error),
     ),
 });
 
