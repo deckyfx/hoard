@@ -3,7 +3,9 @@
  * Save, and Apply to running downloads now. One fieldset with a legend, radios
  * with their labels after them, and the number's error tied to it. While a
  * save runs the fieldset is disabled, so nothing typed then is lost when the
- * saved limit fills the form, and Apply waits for the save.
+ * saved limit fills the form, and Apply waits for the save. Until the saved
+ * limit is known the form is locked too: saving its Off before then would
+ * overwrite a limit nobody had seen.
  */
 import { Html } from "effect/ui/html";
 
@@ -130,6 +132,7 @@ const amountRow = (h: H, model: SettingsModel) => {
 export const limitForm = (h: H, model: SettingsModel, state: LimitFormState) => {
   const headingId = h.id("downloads-heading");
   const hintId = h.id("limit-hint");
+  const locked = state.saving || state.saved === undefined;
   return h.section
     .class(`${CARD} p-5`)
     .attr("aria-labelledby", headingId)
@@ -142,7 +145,7 @@ export const limitForm = (h: H, model: SettingsModel, state: LimitFormState) => 
         .children(
           h.fieldset
             .class("space-y-3 disabled:opacity-60")
-            .attr("disabled", state.saving ? "" : undefined)
+            .attr("disabled", locked ? "" : undefined)
             .children(
               h.legend.class(LABEL).children("Download speed limit"),
               h.p
@@ -175,6 +178,7 @@ export const limitForm = (h: H, model: SettingsModel, state: LimitFormState) => 
               busyLabel: "Saving…",
               icon: "save",
               busy: state.saving,
+              disabled: state.saved === undefined,
             }),
             button(h, {
               kind: "icon-text",
@@ -189,7 +193,7 @@ export const limitForm = (h: H, model: SettingsModel, state: LimitFormState) => 
           h.p
             .class(`text-xs ${HINT}`)
             .children(
-              "Applying restarts the running downloads with the new limit. Most continue where they stopped; one from a server that can't resume starts over.",
+              "Applying restarts the running downloads; each takes the saved limit as it starts again. Most continue where they stopped; one from a server that can't resume starts over.",
             ),
         ),
     );

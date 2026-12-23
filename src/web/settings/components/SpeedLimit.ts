@@ -33,7 +33,7 @@ const savedText = ({ downloadSpeedLimit }: ServerSettings): string =>
 const appliedText = (restarted: number): string =>
   restarted === 0
     ? "No running download was rescheduled."
-    : `Rescheduled ${plural(restarted, "running download")} with the new limit.`;
+    : `Rescheduled ${plural(restarted, "running download")}. Each takes the saved limit as it starts again.`;
 
 /** Focuses the number after a submit it failed. */
 const focusAmount = HtmlCommand.focus(AmountRef, () => SettingsMessage.FocusedAmount());
@@ -105,6 +105,8 @@ export const SpeedLimitNoDeps = Html.component({
     ChosePreset: ($, { bytes }) =>
       $.evolve({ mode: "limit", ...splitLimit(bytes), edited: true, error: null }),
     SubmittedSettings: ($) => {
+      // Not before the saved limit is known: the form's Off would overwrite one nobody saw.
+      if (!AsyncResult.isSuccess($.queries.settings)) return $.model;
       const parsed =
         $.model.mode === "off"
           ? ({ ok: true, bytes: null } as const)

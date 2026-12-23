@@ -182,7 +182,9 @@ describe("Speed limit: applying to running downloads", () => {
         yield* eventually(
           page
             .expect(role("status"))
-            .toHaveText("Rescheduled 1 running download with the new limit."),
+            .toHaveText(
+              "Rescheduled 1 running download. Each takes the saved limit as it starts again.",
+            ),
         );
         expect(server.requests).toContain("POST /api/settings/apply");
       }),
@@ -230,5 +232,16 @@ describe("Speed limit: a limit changed elsewhere", () => {
       .send(SettingsMessage.ChoseUnit({ unit: "KiB" }))
       .pipe(loaded(1024 ** 2));
     expect([s.model.mode, s.model.amount, s.model.unit]).toEqual(["limit", "7", "KiB"]);
+  });
+
+  test("a submit before the saved limit is known does nothing, so Off cannot overwrite it", () => {
+    // A wrong number shows its error on a submit that is handled; here none is.
+    const s = Story.start(SpeedLimitNoDeps, {})
+      .keepPending("settings")
+      .send(SettingsMessage.ChangedAmount({ value: "abc" }))
+      .send(SettingsMessage.SubmittedSettings());
+    expect(s.model.error).toBeNull();
+    s.pipe(loaded(null)).send(SettingsMessage.SubmittedSettings());
+    expect(s.model.error).not.toBeNull();
   });
 });
