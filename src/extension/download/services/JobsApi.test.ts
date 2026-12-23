@@ -18,21 +18,21 @@ const run = <A, E>(program: Effect.Effect<A, E, JobsApi>, setup: Setup = {}) =>
   );
 
 describe("JobsApi", () => {
-  test("adds, reads, controls and lists jobs", async () => {
-    const [created, paused, events, jobs] = await run(
+  test("adds, reads and controls jobs", async () => {
+    const [created, paused, events, read] = await run(
       Effect.gen(function* () {
         const api = yield* JobsApi;
         const created = yield* api.create(input);
         const paused = yield* api.control(created.id, "pause");
         const events = yield* Stream.runCollect(api.events(created.id));
-        return [created, paused, events, yield* api.list] as const;
+        return [created, paused, events, yield* api.get(created.id)] as const;
       }),
     );
 
     expect(created.state).toBe("queued");
     expect(paused.state).toBe("paused");
     expect(events.map(({ state }) => state)).toEqual(["paused"]);
-    expect(jobs.map(({ id }) => id)).toEqual([created.id]);
+    expect(read).toMatchObject({ id: created.id, state: "paused" });
     // Date-like text stays text.
     expect(created.tags).toEqual(["2024-02-02"]);
     expect(typeof events[0]?.createdAt).toBe("string");
@@ -50,7 +50,7 @@ describe("JobsApi", () => {
   });
 
   test("asks for settings before there are any", async () => {
-    const error = await run(Effect.flip(JobsApi.use((api) => api.list)), { settings: null });
+    const error = await run(Effect.flip(JobsApi.use((api) => api.get("j1"))), { settings: null });
     expect(error.reason).toContain("in the settings first");
   });
 
@@ -70,7 +70,7 @@ describe("JobsApi", () => {
 
   test("reports an unreachable server as such, not as its answer", async () => {
     const error = await Effect.runPromise(
-      Effect.flip(JobsApi.use((api) => api.list)).pipe(
+      Effect.flip(JobsApi.use((api) => api.get("j1"))).pipe(
         Effect.provide(
           overFetch(
             Object.assign(() => Promise.reject(new TypeError("Failed to fetch")), {

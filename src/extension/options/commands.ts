@@ -4,6 +4,7 @@ import { Command } from "effect/ui";
 
 import type { Caller } from "../../domain/Auth.ts";
 import { HostAccess, SettingsStore } from "../shared/Browser.ts";
+import { GetConnection, GetDashboard } from "../shared/connection.ts";
 import { HoardClient, request } from "../shared/HoardClient.ts";
 import { ALL_SITES, normalizeServer, originPattern } from "../shared/url.ts";
 import { OptionsMessage, Secret } from "./model.ts";
@@ -16,6 +17,8 @@ import { OptionsMessage, Secret } from "./model.ts";
 export class SaveSettings extends Command.Service<SaveSettings>()("extension/SaveSettings", {
   args: { server: Schema.String, apiKey: Secret, cookies: Schema.Boolean },
   success: OptionsMessage,
+  // The versions and the dashboard follow what is saved.
+  invalidates: () => [GetConnection, GetDashboard],
 }) {
   /** Runs over permissions and storage. */
   static readonly layer = this.toLayer(
@@ -99,6 +102,53 @@ export class TestConnection extends Command.Service<TestConnection>()("extension
         }).pipe(
           Effect.catch((error) =>
             Effect.succeed(OptionsMessage.FailedAction({ reason: error.reason })),
+          ),
+        );
+    }),
+  );
+}
+
+/**
+ * Back to first use: gives back Chrome's access to the server and to all
+ * sites, then forgets the server, the key and the cookie choice. The access
+ * goes first, and must be gone by Chrome's own account, so that a failure
+ * keeps the settings and a retry still knows the server's origin.
+ */
+export class ResetSettings extends Command.Service<ResetSettings>()("extension/ResetSettings", {
+  success: OptionsMessage,
+  invalidates: () => [GetConnection, GetDashboard],
+}) {
+  /** Runs over permissions and storage. */
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const access = yield* HostAccess;
+      const store = yield* SettingsStore;
+      return () =>
+        Effect.gen(function* () {
+          const previous = yield* store.load;
+          const server = Option.getOrNull(
+            Option.flatMapNullishOr(previous, (settings) => originPattern(settings.server)),
+          );
+          const removedServer = server === null || (yield* access.remove([server]));
+          const removedSites = yield* access.remove(ALL_SITES);
+          // Chrome may report success and keep a grant, so ask it after both.
+          // Asked last, as access to all sites also covers the server.
+          const kept =
+            !removedServer ||
+            !removedSites ||
+            (yield* access.has(ALL_SITES)) ||
+            (server !== null && (yield* access.has([server])));
+          if (kept) {
+            return OptionsMessage.FailedAction({
+              reason:
+                "Not reset: Chrome kept its access to the server or to all sites, so the settings were kept. Try again, or remove the access on the extension's page in Chrome.",
+            });
+          }
+          yield* store.clear;
+          return OptionsMessage.SucceededReset({ text: "Settings reset to defaults." });
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.succeed(OptionsMessage.FailedAction({ reason: `Not reset: ${error.reason}` })),
           ),
         );
     }),

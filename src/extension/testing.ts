@@ -3,7 +3,7 @@ import { treaty } from "@elysiajs/eden";
 import { Effect, Layer, Option, Redacted } from "effect";
 
 import type { Cookie } from "../domain/Job.ts";
-import { createApp } from "../server/app.ts";
+import { type App, createApp } from "../server/app.ts";
 import type { ApiRuntime } from "../server/routes/access.ts";
 import { TEST_KEY, testRuntime } from "../server/testing.ts";
 import {
@@ -45,6 +45,12 @@ export const COOKIE: Cookie = {
   hostOnly: true,
 };
 
+/** A `fetch` that never reaches anything, as for a server that is down. */
+export const refuse: typeof fetch = Object.assign(
+  () => Promise.reject(new TypeError("Failed to fetch")),
+  { preconnect: fetch.preconnect },
+);
+
 /** What a test starts with. */
 export interface Setup {
   readonly settings?: Settings | null;
@@ -57,6 +63,8 @@ export interface Setup {
   readonly keepsAccess?: boolean;
   /** Chrome says it took access back, and has not. */
   readonly lingers?: boolean;
+  /** Chrome answers `false` when asked to take access back, and keeps it. */
+  readonly declines?: boolean;
   /**
    * Chrome's coverage rule: access to all sites covers every host, so a host
    * asked for meanwhile gets no grant of its own, and taking all sites back
@@ -64,6 +72,10 @@ export interface Setup {
    */
   readonly coverage?: boolean;
   readonly runtime?: ApiRuntime;
+  /** Nothing answers at the server's address. */
+  readonly unreachable?: boolean;
+  /** The server takes requests and never answers; `state.stalls` changes it later. */
+  readonly stalls?: boolean;
 }
 
 /** The fake browser: its Layers, and what they recorded. */
@@ -75,8 +87,11 @@ export const testBrowser = ({
   grants = true,
   keepsAccess = false,
   lingers = false,
+  declines = false,
   coverage = false,
   runtime = testRuntime(),
+  unreachable = false,
+  stalls = false,
 }: Setup = {}) => {
   const state = {
     settings: Option.fromNullishOr(settings),
@@ -88,11 +103,28 @@ export const testBrowser = ({
     permissionCalls: [] as Array<"request" | "remove">,
     shown: [] as Array<string>,
     settingsOpened: 0,
+    /** Addresses opened in new tabs. */
+    tabs: [] as Array<string>,
     /** How often cookies were read. */
     cookieReads: 0,
+    /** Requests that reached the server: their path, and the `Authorization` header sent. */
+    requests: [] as Array<{ readonly path: string; readonly authorization: string | null }>,
+    stalls,
   };
   const everySite = () => ALL_SITES.every((site) => state.granted.has(site));
   const app = createApp(runtime);
+  /** The server app in memory, noting what each request carried. */
+  const recording: typeof fetch = Object.assign(
+    (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      state.requests.push({
+        path: new URL(request.url).pathname,
+        authorization: request.headers.get("authorization"),
+      });
+      return state.stalls ? new Promise<Response>(() => {}) : app.handle(request);
+    },
+    { preconnect: fetch.preconnect },
+  );
 
   const layer = Layer.mergeAll(
     Layer.succeed(SettingsStore, {
@@ -101,6 +133,9 @@ export const testBrowser = ({
         Effect.sync(() => {
           state.settings = Option.some(next);
         }),
+      clear: Effect.sync(() => {
+        state.settings = Option.none();
+      }),
     }),
     Layer.succeed(HostAccess, {
       has: (origins) =>
@@ -120,11 +155,13 @@ export const testBrowser = ({
           ? Effect.fail(new BrowserError({ reason: "Chrome could not remove the access" }))
           : Effect.sync(() => {
               state.permissionCalls.push("remove");
-              if (lingers) return;
+              if (declines) return false;
+              if (lingers) return true;
               for (const origin of origins) state.granted.delete(origin);
               if (coverage && origins.some((origin) => ALL_SITES.includes(origin))) {
                 state.granted.clear();
               }
+              return true;
             }),
     }),
     Layer.succeed(PendingDownloads, {
@@ -143,11 +180,16 @@ export const testBrowser = ({
       openSettings: Effect.sync(() => {
         state.settingsOpened += 1;
       }),
+      openTab: (url) => Effect.sync(() => void state.tabs.push(url)),
       showsJob: (jobId) => Effect.sync(() => void state.shown.push(jobId)),
     }),
-    // The real server app, called in memory.
+    // The real server app, called in memory; or nothing at all.
     Layer.succeed(HoardClient, {
-      connect: ({ apiKey }) => treaty(app, clientConfig(apiKey)),
+      connect: ({ apiKey }) =>
+        treaty<App>(unreachable ? "http://hoard.invalid" : "http://localhost", {
+          ...clientConfig(apiKey),
+          fetcher: unreachable ? refuse : recording,
+        }),
     }),
   );
 

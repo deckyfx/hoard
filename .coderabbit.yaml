@@ -121,8 +121,10 @@ reviews:
         cookies, or the window's Pause and Cancel, to the new server; editing the address keeps
         the old key, and Test connection sends it there, with Chrome's prompt naming the host. The
         extension talks to one Hoard server, and switching it while a job window is open is
-        not supported: a 404 while the window polls means the job is gone, so the window
-        shows Removed even if the saved server changed meanwhile. Do not report that.
+        not supported: a 404 while the window polls, the first poll's included, means the job
+        is gone, so the window shows Removed even if the saved server was changed to another
+        Hoard meanwhile, including between confirming a download and the window's first poll.
+        Do not report that.
     - path: "src/server/**"
       instructions: >-
         Two kinds of caller. An admin signs in with username and password and gets the

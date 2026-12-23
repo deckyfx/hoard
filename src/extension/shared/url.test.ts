@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import {
   isInsecureRemote,
+  dashboardUrl,
   keysPageUrl,
   normalizeServer,
   originPattern,
@@ -120,4 +121,18 @@ describe("pickTarget", () => {
 test("parseTags drops blanks and repeats", () => {
   expect(parseTags(" work, , books,work ,\u0001x")).toEqual(["work", "books", "x"]);
   expect(parseTags("")).toEqual([]);
+});
+
+describe("dashboardUrl", () => {
+  test("is the server's own address and path, without a query or fragment", () => {
+    expect(dashboardUrl("https://hoard.example.com")).toBe("https://hoard.example.com/");
+    expect(dashboardUrl(" http://192.168.1.9:3000/// ")).toBe("http://192.168.1.9:3000/");
+    expect(dashboardUrl("https://host.example/hoard?x=1#y")).toBe("https://host.example/hoard/");
+  });
+
+  test("is nothing for an address that is not a web one", () => {
+    expect(dashboardUrl("")).toBeNull();
+    expect(dashboardUrl("hoard.local")).toBeNull();
+    expect(dashboardUrl("javascript:alert(1)")).toBeNull();
+  });
 });

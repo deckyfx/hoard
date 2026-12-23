@@ -1,6 +1,6 @@
 import { Effect, Layer, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, UiSchema } from "effect/ui";
+import { Command, Component, Head, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import {
@@ -11,7 +11,8 @@ import {
   SettingsStore,
 } from "../../shared/Browser.ts";
 import { button } from "../../../ui/IconButton.ts";
-import { pageHeading, waiting } from "../../shared/parts.ts";
+import { OpenDashboard, OpenSettings } from "../../shared/commands.ts";
+import { waiting, windowHeader } from "../../shared/parts.ts";
 import { field } from "../../../ui/form.ts";
 import { Notice } from "../../../ui/Notice.ts";
 import { HINT, INPUT } from "../../../ui/tokens.ts";
@@ -19,6 +20,7 @@ import { ALL_SITES, isDownloadable } from "../../shared/url.ts";
 import { GetHandoff, type Handoff } from "../queries/GetHandoff.ts";
 import { buildJob } from "../services/buildJob.ts";
 import { JobsApi } from "../services/JobsApi.ts";
+import { CONFIRM_TITLE } from "../titles.ts";
 
 /** Facts the confirm step reacts to. */
 export const ConfirmMessage = UiSchema.TaggedEnum({
@@ -26,6 +28,7 @@ export const ConfirmMessage = UiSchema.TaggedEnum({
   UpdatedTags: { value: Schema.String },
   SubmittedForm: { fileName: Schema.String },
   ClickedOpenSettings: {},
+  ClickedOpenDashboard: {},
   SucceededAddDownload: { jobId: Schema.String },
   FailedAddDownload: { reason: Schema.String },
 });
@@ -77,17 +80,6 @@ export class AddDownload extends Command.Service<AddDownload>()("extension/AddDo
             Effect.succeed(ConfirmMessage.FailedAddDownload({ reason: error.reason })),
           ),
         );
-    }),
-  );
-}
-
-/** Opens the options page. */
-export class OpenSettings extends Command.Service<OpenSettings>()("extension/OpenSettings", {}) {
-  /** Runs over {@link ExtensionPage}. */
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const page = yield* ExtensionPage;
-      return () => Effect.ignore(page.openSettings);
     }),
   );
 }
@@ -196,12 +188,14 @@ export const ConfirmDownloadNoDeps = Html.component({
         AddDownload.make({ pendingId: $.props.pendingId, fileName, tags: $.model.tags }),
       ),
     ClickedOpenSettings: ($) => $.run(OpenSettings.make()),
+    ClickedOpenDashboard: ($) => $.run(OpenDashboard.make()),
     SucceededAddDownload: ($, { jobId }) => $.emit(ConfirmEvents.Added({ jobId })),
     FailedAddDownload: ($, { reason }) => $.evolve({ error: reason }),
   },
+  head: () => [Head.title(CONFIRM_TITLE)],
   view: (h, model) =>
     h.section.children(
-      pageHeading(h, "Download with Hoard"),
+      windowHeader(h, CONFIRM_TITLE, ConfirmMessage.ClickedOpenDashboard()),
       AsyncResult.match(h.queries.handoff, {
         onInitial: () => waiting(h, "Loading…"),
         onFailure: () =>
@@ -228,8 +222,11 @@ export const ConfirmDownloadNoDeps = Html.component({
 /** Step 1: confirm the name and tags. Entry modules provide the platform. */
 export const ConfirmDownload = ConfirmDownloadNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(GetHandoff.layer, AddDownload.layer, OpenSettings.layer).pipe(
-      Layer.provide(JobsApi.layer),
-    ),
+    Layer.mergeAll(
+      GetHandoff.layer,
+      AddDownload.layer,
+      OpenSettings.layer,
+      OpenDashboard.layer,
+    ).pipe(Layer.provide(JobsApi.layer)),
   ),
 );

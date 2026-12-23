@@ -4,6 +4,7 @@ import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
 import type { Job } from "../../../domain/Job.ts";
+import { following, Removed } from "../services/watchJob.ts";
 import { ControlJob, JobProgressNoDeps, ProgressMessage } from "./JobProgress.ts";
 
 const downloading: Job = {
@@ -32,7 +33,7 @@ const scene = Effect.fn("scene")(function* (
   removed = false,
 ) {
   const s = yield* HtmlScene.make(JobProgressNoDeps, { id: job.id });
-  s.loaded("watch", { job, polling, removed });
+  s.loaded("watch", removed ? Removed.make({ job }) : following(job, polling));
   return s;
 });
 
@@ -136,14 +137,18 @@ describe("JobProgress", () => {
       }),
     ));
 
-  test("a removed job says so, with nothing to control", () =>
+  test("a removed job says so, with its last name and nothing to control", () =>
     run(
       Effect.gen(function* () {
         const s = yield* scene(downloading, null, true);
         s.expect(role("status"))
           .toHaveText("Removed")
+          .expect(Locator.text("big.iso"))
+          .toExist()
           .expect(Locator.text("This download was removed from Hoard."))
           .toExist()
+          .expect(role("alert"))
+          .toBeAbsent()
           .expect(bar)
           .toBeAbsent()
           .expect(button("Pause"))
@@ -164,6 +169,34 @@ describe("JobProgress", () => {
           .resolve(ControlJob, ProgressMessage.FailedControlJob({ reason: "Not possible" }))
           .expect(role("alert"))
           .toHaveText("Not possible");
+      }),
+    ));
+
+  test("a job never seen before it was removed shows as removed, not as an error", () =>
+    run(
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(JobProgressNoDeps, { id: "j1" });
+        s.loaded("watch", Removed.make({ job: null }));
+        s.expect(role("status"))
+          .toHaveText("Removed")
+          .expect(Locator.text("big.iso"))
+          .toBeAbsent()
+          .expect(Locator.text("removed from Hoard"))
+          .toExist()
+          .expect(role("alert"))
+          .toBeAbsent()
+          .expect(bar)
+          .toBeAbsent()
+          .expect(button("Pause"))
+          .toBeAbsent();
+      }),
+    ));
+
+  test("offers the dashboard as plain text in the header", () =>
+    run(
+      Effect.gen(function* () {
+        const s = yield* scene(downloading);
+        s.expect(Locator.inside(button("Open Dashboard"), Locator.tag("svg"))).toBeAbsent();
       }),
     ));
 });

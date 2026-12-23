@@ -5,7 +5,7 @@ import { TestClock } from "effect/testing";
 import { ApiError } from "../../../domain/ApiError.ts";
 import type { Job, JobState } from "../../../domain/Job.ts";
 import type { JobsApi } from "./JobsApi.ts";
-import { watchJob } from "./watchJob.ts";
+import { type Watched, watchJob } from "./watchJob.ts";
 
 const job = (state: JobState, doneBytes = 0): Job => ({
   id: "j1",
@@ -31,7 +31,6 @@ const api = (
 ): JobsApi["Service"] => {
   let next = 0;
   return {
-    list: unused,
     create: () => unused,
     control: () => unused,
     remove: () => unused,
@@ -56,12 +55,25 @@ const collect = (service: JobsApi["Service"], seconds = 0) =>
   );
 
 const lost = new ApiError({ status: 0, reason: "lost" });
+const gone = new ApiError({ status: 404, reason: "No such job" });
+
+/** A watched job's state and why it is polled, or `removed` and its last name. */
+const followed = (watched: Watched): readonly [string, string | null] =>
+  watched._tag === "Following"
+    ? [watched.job.state, watched.polling]
+    : ["removed", watched.job?.fileName ?? null];
+
+/** State, bytes, why it is polled and whether it is removed, for either kind of value. */
+const progress = (watched: Watched) =>
+  watched._tag === "Following"
+    ? [watched.job.state, watched.job.doneBytes, watched.polling, false]
+    : [watched.job?.state ?? null, watched.job?.doneBytes ?? null, null, true];
 
 describe("watchJob", () => {
   test("follows live events to the end without asking", async () => {
     const seen = await collect(api(Stream.make(job("downloading"), job("done", 100))));
 
-    expect(seen.map(({ job, polling }) => [job.state, polling])).toEqual([
+    expect(seen.map(followed)).toEqual([
       ["downloading", null],
       ["done", null],
     ]);
@@ -73,7 +85,7 @@ describe("watchJob", () => {
       1,
     );
 
-    expect(seen.map(({ job, polling }) => [job.state, polling])).toEqual([
+    expect(seen.map(followed)).toEqual([
       ["downloading", "lost"],
       ["done", "lost"],
     ]);
@@ -82,35 +94,29 @@ describe("watchJob", () => {
   test("polls when the live stream ends before the job does", async () => {
     const seen = await collect(api(Stream.make(job("queued")), [job("failed")]));
 
-    expect(seen.map(({ job, polling }) => [job.state, polling])).toEqual([
+    expect(seen.map(followed)).toEqual([
       ["queued", null],
       ["failed", "The live connection closed"],
     ]);
   });
 
   test("a job that is gone after it was seen was removed: the last value says so", async () => {
-    const gone = new ApiError({ status: 404, reason: "No such job" });
     // The server ends the live stream when the job is removed; polling then finds it gone.
     const seen = await collect(api(Stream.make(job("downloading", 40)), [gone]));
 
-    expect(
-      seen.map(({ job, polling, removed }) => [job.state, job.doneBytes, polling, removed]),
-    ).toEqual([
+    expect(seen.map(progress)).toEqual([
       ["downloading", 40, null, false],
       ["downloading", 40, null, true],
     ]);
   });
 
   test("a removal found by polling ends on the job as last polled, not as last seen live", async () => {
-    const gone = new ApiError({ status: 404, reason: "No such job" });
     const seen = await collect(
       api(Stream.make(job("queued")), [job("downloading", 30), job("downloading", 70), gone]),
       2,
     );
 
-    expect(
-      seen.map(({ job, polling, removed }) => [job.state, job.doneBytes, polling, removed]),
-    ).toEqual([
+    expect(seen.map(progress)).toEqual([
       ["queued", 0, null, false],
       ["downloading", 30, "The live connection closed", false],
       ["downloading", 70, "The live connection closed", false],
@@ -119,12 +125,11 @@ describe("watchJob", () => {
   });
 
   test("a job seen only by polling still counts as seen when it is removed", async () => {
-    const gone = new ApiError({ status: 404, reason: "No such job" });
     const seen = await collect(api(Stream.fail(lost), [job("paused", 20), gone]), 1);
 
-    expect(seen.map(({ job, removed }) => [job.state, job.doneBytes, removed])).toEqual([
-      ["paused", 20, false],
-      ["paused", 20, true],
+    expect(seen.map(progress)).toEqual([
+      ["paused", 20, "lost", false],
+      ["paused", 20, null, true],
     ]);
   });
 
@@ -134,13 +139,31 @@ describe("watchJob", () => {
       3,
     );
 
-    expect(seen.map(({ job }) => job.state)).toEqual(["done"]);
+    expect(seen.map((watched) => followed(watched)[0])).toEqual(["done"]);
   });
 
-  test("stops on an answer that will not change", async () => {
-    const gone = new ApiError({ status: 404, reason: "No such job" });
-    const failed = await collect(api(Stream.fail(gone), [gone])).catch((error: Error) => error);
+  test("says a job that is not on the server was removed", async () => {
+    const seen = await collect(api(Stream.fail(gone), [gone]));
 
-    expect(failed).toMatchObject({ status: 404 });
+    expect(seen.map(followed)).toEqual([["removed", null]]);
+  });
+
+  test("says so when the job is removed while it is followed, with its last name", async () => {
+    // The server ends the live stream of a removed job, and the poll finds it gone.
+    const seen = await collect(api(Stream.make(job("downloading", 50)), [gone]));
+
+    expect(seen.map(followed)).toEqual([
+      ["downloading", null],
+      ["removed", "f.zip"],
+    ]);
+  });
+
+  test("stops on any other answer that will not change", async () => {
+    const refused = new ApiError({ status: 401, reason: "Missing, unknown or revoked API key" });
+    const failed = await collect(api(Stream.fail(refused), [refused])).catch(
+      (error: Error) => error,
+    );
+
+    expect(failed).toMatchObject({ status: 401 });
   });
 });

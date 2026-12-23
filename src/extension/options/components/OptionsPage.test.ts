@@ -11,10 +11,14 @@ import { OptionsPage } from "./OptionsPage.ts";
 const role = HtmlLocator.role;
 const server = role("textbox", { name: "Server address" });
 const key = HtmlLocator.label("API key");
-const cookies = role("checkbox", { name: /Send cookies/ });
+const cookies = role("switch", { name: "Send cookies" });
 const save = role("button", { name: "Save" });
 const testButton = role("button", { name: "Test connection" });
 const status = role("status");
+const reset = role("button", { name: "Reset to defaults" });
+
+/** The installed extension's version, as the entry module reads it from the manifest. */
+const PROPS = { extensionVersion: "0.1.0" };
 
 /** Runs a test over a fake browser and the real server app in memory. */
 const play = <E>(
@@ -42,7 +46,7 @@ describe("OptionsPage", () => {
   test("asks for the server only on first use, with cookies off", () =>
     play(firstUse, ({ state }) =>
       Effect.gen(function* () {
-        const page = yield* HtmlPlay.make(OptionsPage, {});
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
         yield* page.expect(cookies).toBeChecked(false);
         yield* page.type(server, "https://hoard.example.com/ ");
         yield* page.type(key, TEST_KEY);
@@ -57,7 +61,7 @@ describe("OptionsPage", () => {
   test("asks for the server and all sites when cookies are chosen, then saves", () =>
     play(firstUse, ({ state }) =>
       Effect.gen(function* () {
-        const page = yield* HtmlPlay.make(OptionsPage, {});
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
         yield* page.click(cookies);
         yield* page.type(server, "https://hoard.example.com/ ");
         yield* page.type(key, TEST_KEY);
@@ -75,7 +79,7 @@ describe("OptionsPage", () => {
   test("keeps cookies off in what is saved when Chrome keeps the grant", () =>
     play({ lingers: true }, ({ state }) =>
       Effect.gen(function* () {
-        const page = yield* HtmlPlay.make(OptionsPage, {});
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
         yield* page.click(cookies);
         yield* page.click(save);
 
@@ -87,7 +91,7 @@ describe("OptionsPage", () => {
   test("asks for the server only without cookies, and gives up all sites", () =>
     play({}, ({ state }) =>
       Effect.gen(function* () {
-        const page = yield* HtmlPlay.make(OptionsPage, {});
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
         yield* page.expect(cookies).toBeChecked();
         yield* page.click(cookies);
         yield* page.type(server, "https://other.example");
@@ -104,7 +108,7 @@ describe("OptionsPage", () => {
   test("does not say saved when access to all sites cannot be taken back", () =>
     play({ keepsAccess: true }, ({ state }) =>
       Effect.gen(function* () {
-        const page = yield* HtmlPlay.make(OptionsPage, {});
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
         yield* page.click(cookies);
         yield* page.type(server, "https://other.example");
         yield* page.click(save);
@@ -117,7 +121,7 @@ describe("OptionsPage", () => {
   test("asks again when taking back all sites also took the server", () =>
     play({ granted: ALL_SITES, coverage: true }, ({ state }) =>
       Effect.gen(function* () {
-        const page = yield* HtmlPlay.make(OptionsPage, {});
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
         yield* page.click(cookies);
         yield* page.click(save);
 
@@ -132,7 +136,7 @@ describe("OptionsPage", () => {
   test("saves nothing when access is refused", () =>
     play({ ...firstUse, grants: false }, ({ state }) =>
       Effect.gen(function* () {
-        const page = yield* HtmlPlay.make(OptionsPage, {});
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
         yield* page.type(server, "https://hoard.example.com");
         yield* page.type(key, TEST_KEY);
         yield* page.click(save);
@@ -145,7 +149,7 @@ describe("OptionsPage", () => {
   test("shows what is wrong with the fields and asks Chrome nothing", () =>
     play(firstUse, ({ state }) =>
       Effect.gen(function* () {
-        const page = yield* HtmlPlay.make(OptionsPage, {});
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
         yield* page.click(save);
         yield* page.expect(Locator.text("Enter the server address")).toExist();
         yield* page.expect(Locator.text("Enter an API key")).toExist();
@@ -163,7 +167,7 @@ describe("OptionsPage", () => {
   test("warns about plain http to another machine", () =>
     play(firstUse, () =>
       Effect.gen(function* () {
-        const page = yield* HtmlPlay.make(OptionsPage, {});
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
         const warning = Locator.text("is not encrypted");
         yield* page.type(server, "http://localhost:3000");
         yield* page.expect(warning).toBeAbsent();
@@ -175,7 +179,7 @@ describe("OptionsPage", () => {
   test("tests the connection with what is typed", () =>
     play({}, ({ state }) =>
       Effect.gen(function* () {
-        const page = yield* HtmlPlay.make(OptionsPage, {});
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
         yield* page.click(testButton);
         yield* page.expect(status).toHaveText('Connected as key "laptop".');
 
@@ -194,7 +198,7 @@ describe("OptionsPage", () => {
   test("hides the key until asked", () =>
     play({}, () =>
       Effect.gen(function* () {
-        const page = yield* HtmlPlay.make(OptionsPage, {});
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
         const show = role("button", { name: "Show API key" });
         yield* page.expect(key).toHaveAttributes({ type: "password" });
         yield* page.click(show);
@@ -206,7 +210,7 @@ describe("OptionsPage", () => {
   test("shows the key's toggle as an icon, and the commits as icon and text", () =>
     play({}, () =>
       Effect.gen(function* () {
-        const page = yield* HtmlPlay.make(OptionsPage, {});
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
         const show = role("button", { name: "Show API key" });
         yield* page.expect(show).toHaveAttribute("title", "Show API key");
         yield* page.expect(Locator.inside(show, Locator.tag("svg"))).toExist();
@@ -222,7 +226,7 @@ describe("OptionsPage", () => {
   test("links to the dashboard's API keys page on the server in the form", () =>
     play(firstUse, () =>
       Effect.gen(function* () {
-        const page = yield* HtmlPlay.make(OptionsPage, {});
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
         const link = role("link", { name: "API keys (opens in a new tab)" });
         yield* page.expect(link).toBeAbsent();
         yield* page.type(server, "https://hoard.example.com/?view=all#top ");
@@ -230,6 +234,205 @@ describe("OptionsPage", () => {
           href: "https://hoard.example.com/keys",
           target: "_blank",
         });
+      }),
+    ));
+
+  test("is titled Hoard Extension Settings, in the tab and the heading", () =>
+    play({}, () =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        yield* page.expect(role("heading", { name: "Hoard Extension Settings" })).toExist();
+        expect(page.root.head<{ readonly title?: string }>().title).toBe(
+          "Hoard Extension Settings",
+        );
+      }),
+    ));
+
+  test("Send cookies is a switch: a checkbox announced as on or off, described by its row", () =>
+    play(firstUse, () =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        yield* page.expect(cookies).toHaveAttributes({ type: "checkbox", role: "switch" });
+        yield* page.expect(cookies).toHaveAttribute("aria-describedby", /cookies.*hint/);
+        yield* page.expect(cookies).toBeChecked(false);
+        yield* page.click(cookies);
+        yield* page.expect(cookies).toBeChecked();
+        yield* page.click(cookies);
+        yield* page.expect(cookies).toBeChecked(false);
+      }),
+    ));
+
+  test("resets to defaults after asking: forgets everything and gives back all sites", () =>
+    play({}, ({ state }) =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        const dialog = role("dialog", { name: "Reset to defaults?" });
+        yield* page.click(reset);
+        yield* page.expect(dialog).toExist();
+        // Keeping is the safe answer, and changes nothing.
+        yield* page.click(role("button", { name: "Keep settings" }));
+        expect(Option.isSome(state.settings)).toBe(true);
+
+        yield* page.click(reset);
+        yield* page.click(role("button", { name: "Reset" }));
+        yield* page.expect(status).toHaveText("Settings reset to defaults.");
+        expect(Option.isNone(state.settings)).toBe(true);
+        expect(ALL_SITES.some((site) => state.granted.has(site))).toBe(false);
+        expect(state.granted.has("http://localhost/*")).toBe(false);
+        // Nothing to ask Chrome for: giving back needs no click.
+        expect(state.requested).toEqual([]);
+        // The form starts over, blank.
+        yield* page.expect(server).toHaveValue("");
+        yield* page.expect(key).toHaveValue("");
+        yield* page.expect(cookies).toBeChecked(false);
+        yield* page.expect(Locator.text("No server set")).toExist();
+      }),
+    ));
+
+  test("gives back access to both the server and all sites", () =>
+    play({ granted: [...ALL_SITES, "http://localhost/*"] }, ({ state }) =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        yield* page.click(reset);
+        yield* page.click(role("button", { name: "Reset" }));
+        yield* page.expect(status).toHaveText("Settings reset to defaults.");
+        expect(state.permissionCalls).toEqual(["remove", "remove"]);
+        expect(state.granted.size).toBe(0);
+        expect(Option.isNone(state.settings)).toBe(true);
+      }),
+    ));
+
+  test("also gives back the server when all sites covered it", () =>
+    play({ granted: ALL_SITES, coverage: true }, ({ state }) =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        yield* page.click(reset);
+        yield* page.click(role("button", { name: "Reset" }));
+        yield* page.expect(status).toHaveText("Settings reset to defaults.");
+        expect(state.granted.size).toBe(0);
+        expect(Option.isNone(state.settings)).toBe(true);
+      }),
+    ));
+
+  test("keeps the settings, and says so, when Chrome does not give access back", () =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        for (const [setup, why] of [
+          // Chrome answers no.
+          [{ declines: true }, /^Not reset: Chrome kept its access/],
+          // Chrome answers yes, and keeps the grant.
+          [{ lingers: true }, /^Not reset: Chrome kept its access/],
+          // Chrome fails.
+          [{ keepsAccess: true }, "Not reset: Chrome could not remove the access"],
+        ] as const) {
+          yield* Effect.promise(() =>
+            play(setup, ({ state }) =>
+              Effect.gen(function* () {
+                const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+                yield* page.click(reset);
+                yield* page.click(role("button", { name: "Reset" }));
+                yield* page.expect(status).toHaveText(why);
+                // Still saved, so a retry knows which server to give back.
+                expect(Option.getOrThrow(state.settings).server).toBe("http://localhost");
+                yield* page.expect(server).toHaveValue("http://localhost");
+              }),
+            ),
+          );
+        }
+      }),
+    ));
+
+  test("shows the extension's version and the connected server's", () =>
+    play({}, () =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        yield* page.expect(Locator.text("v0.1.0")).toHaveCount(2);
+        yield* page.expect(Locator.text("update the")).toBeAbsent();
+      }),
+    ));
+
+  test("notes when the extension and the server differ", () =>
+    play({}, () =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, { extensionVersion: "0.2.0" });
+        yield* page.expect(Locator.text("v0.2.0")).toExist();
+        yield* page
+          .expect(Locator.text("The extension is 0.2.0, the server 0.1.0: update the server."))
+          .toExist();
+      }),
+    ));
+
+  test("shows no server version without a server, or when it can't be reached", () =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        for (const [setup, why] of [
+          [firstUse, "No server set"],
+          [{ unreachable: true }, "Not connected"],
+        ] as const) {
+          yield* Effect.promise(() =>
+            play(setup, () =>
+              Effect.gen(function* () {
+                const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+                yield* page.expect(Locator.text(why)).toExist();
+                yield* page.expect(Locator.text("v0.1.0")).toHaveCount(1);
+              }),
+            ),
+          );
+        }
+      }),
+    ));
+
+  test("while the server is asked again after a save, says nothing about the old one", () =>
+    play({}, ({ state }) =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        const dashboard = role("button", { name: "Open Dashboard" });
+        yield* page.expect(Locator.text("v0.1.0")).toHaveCount(2);
+        state.stalls = true;
+        yield* page.type(server, "https://other.example");
+        yield* page.click(save);
+        yield* page.expect(status).toHaveText("Settings saved.");
+        // The version was the old server's: the new one has not answered.
+        yield* page.expect(Locator.text("Checking…")).toExist();
+        yield* page.expect(Locator.text("v0.1.0")).toHaveCount(1);
+        // The dashboard needs only what is saved.
+        yield* page.expect(dashboard).toHaveAttribute("aria-disabled", false);
+        yield* page.click(dashboard);
+        expect(state.tabs).toEqual(["https://other.example/"]);
+      }),
+    ));
+
+  test("after the first save, does not say there is no server while it is asked", () =>
+    play({ ...firstUse, stalls: true }, () =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        yield* page.expect(Locator.text("No server set")).toExist();
+        yield* page.type(server, "https://hoard.example.com");
+        yield* page.type(key, TEST_KEY);
+        yield* page.click(save);
+        yield* page.expect(status).toHaveText("Settings saved.");
+        yield* page.expect(Locator.text("Checking…")).toExist();
+        yield* page.expect(Locator.text("No server set")).toBeAbsent();
+        yield* page.expect(Locator.text("Save a server address first")).toBeAbsent();
+      }),
+    ));
+
+  test("opens the saved server's dashboard, and waits for one to be saved", () =>
+    play(firstUse, ({ state }) =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        const dashboard = role("button", { name: "Open Dashboard" });
+        yield* page.expect(dashboard).toHaveAttributes({ "aria-disabled": "true" });
+        yield* page.expect(Locator.text("Save a server address first")).toExist();
+        // Typing is not saving: the dashboard follows what is saved.
+        yield* page.type(server, "https://hoard.example.com");
+        yield* page.type(key, TEST_KEY);
+        yield* page.expect(dashboard).toHaveAttributes({ "aria-disabled": "true" });
+        yield* page.click(save);
+        yield* page.expect(status).toHaveText("Settings saved.");
+        yield* page.expect(dashboard).toHaveAttribute("aria-disabled", false);
+        yield* page.click(dashboard);
+        expect(state.tabs).toEqual(["https://hoard.example.com/"]);
       }),
     ));
 });

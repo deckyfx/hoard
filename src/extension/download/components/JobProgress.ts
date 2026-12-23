@@ -1,18 +1,27 @@
 import { Effect, Layer, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, UiSchema } from "effect/ui";
+import { Command, Component, Head, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { isFinished, type Job, type JobState } from "../../../domain/Job.ts";
-import { formatBytes, formatEta, formatSpeed } from "../../shared/format.ts";
 import { button } from "../../../ui/IconButton.ts";
-import { pageHeading, REMOVED_TONE, STATE_BADGE, STATE_TONE, waiting } from "../../shared/parts.ts";
 import { meter, percentOf } from "../../../ui/Meter.ts";
 import { Notice } from "../../../ui/Notice.ts";
 import { CARD, HINT } from "../../../ui/tokens.ts";
+import { OpenDashboard } from "../../shared/commands.ts";
+import { formatBytes, formatEta, formatSpeed } from "../../shared/format.ts";
+import {
+  REMOVED_TONE,
+  STATE_BADGE,
+  STATE_TONE,
+  waiting,
+  windowHeader,
+} from "../../shared/parts.ts";
 import { WatchJob } from "../queries/WatchJob.ts";
+import { jobName } from "../services/jobName.ts";
 import { JobsApi } from "../services/JobsApi.ts";
-import type { Watched } from "../services/watchJob.ts";
+import type { Following } from "../services/watchJob.ts";
+import { progressTitle } from "../titles.ts";
 
 /** How each state reads to the user. */
 export const STATE_LABEL: Readonly<Record<JobState, string>> = {
@@ -30,11 +39,16 @@ const Action = Schema.Literals(["pause", "resume", "remove"]);
 /** Facts the progress step reacts to. */
 export const ProgressMessage = UiSchema.TaggedEnum({
   ClickedControl: { action: Action },
+  ClickedOpenDashboard: {},
   SucceededControlJob: {},
   FailedControlJob: { reason: Schema.String },
 });
 
-/** Pauses, resumes or removes a job. The watched job shows the outcome. */
+/**
+ * Pauses, resumes or removes a job. Removing stops an unfinished job and
+ * deletes its partial files; this window never deletes a finished file. The
+ * watched job shows the outcome.
+ */
 export class ControlJob extends Command.Service<ControlJob>()("extension/ControlJob", {
   args: { id: Schema.String, action: Action },
   success: ProgressMessage,
@@ -56,10 +70,6 @@ export class ControlJob extends Command.Service<ControlJob>()("extension/Control
     }),
   );
 }
-
-/** A name for a job the engine hasn't named yet. */
-export const jobName = (job: Job): string =>
-  job.fileName ?? URL.parse(job.url)?.pathname.split("/").filter(Boolean).pop() ?? job.url;
 
 /** A button for each change the job's state allows. */
 const controls = (h: Html.H<typeof ProgressMessage.Type>, job: Job, busy: boolean) =>
@@ -96,28 +106,13 @@ const controls = (h: Html.H<typeof ProgressMessage.Type>, job: Job, busy: boolea
         }),
       );
 
-/** A job that is gone from Hoard: its name and that it was removed, nothing to control. */
-const removed = (h: Html.H<typeof ProgressMessage.Type>, job: Job) =>
-  h.div
-    .class(`${CARD} mt-5 space-y-3 p-4`)
-    .children(
-      h.p
-        .class("font-mono text-[0.9375rem] leading-snug font-medium break-all")
-        .children(jobName(job)),
-      h.p.children(
-        h.span.class(`${STATE_BADGE} ${REMOVED_TONE}`).attr("role", "status").children("Removed"),
-      ),
-      h.p.class(HINT).children("This download was removed from Hoard."),
-    );
-
 /** Name, state, bar and numbers of one job. */
 const details = (
   h: Html.H<typeof ProgressMessage.Type>,
-  { job, polling, removed: gone }: Watched,
+  { job, polling }: typeof Following.Type,
   reconnecting: boolean,
   busy: boolean,
 ) => {
-  if (gone) return removed(h, job);
   const { sizeBytes, doneBytes, speedBps, state } = job;
   const moving = state === "downloading";
   const percent = percentOf(job);
@@ -165,6 +160,25 @@ const details = (
     );
 };
 
+/**
+ * A job that is gone from the server: not an error, and nothing more will
+ * happen here. `job` is the job as last seen, when the window saw it.
+ */
+const removed = (h: Html.H<typeof ProgressMessage.Type>, job: Job | null) =>
+  h.div
+    .class(`${CARD} mt-5 space-y-2 p-4`)
+    .children(
+      job === null
+        ? null
+        : h.p.class("font-mono text-[0.9375rem] font-medium break-all").children(jobName(job)),
+      h.p.class(`${STATE_BADGE} ${REMOVED_TONE}`).attr("role", "status").children("Removed"),
+      h.p
+        .class(HINT)
+        .children(
+          "This download was removed from Hoard. Nothing more will happen here; you can close this window.",
+        ),
+    );
+
 /** Step 2, without its Layers, for tests. */
 export const JobProgressNoDeps = Html.component({
   name: "JobProgress",
@@ -179,12 +193,21 @@ export const JobProgressNoDeps = Html.component({
   update: {
     ClickedControl: ($, { action }) =>
       $.evolve({ error: null }).run(ControlJob.make({ id: $.props.id, action })),
+    ClickedOpenDashboard: ($) => $.run(OpenDashboard.make()),
     SucceededControlJob: ($) => $.model,
     FailedControlJob: ($, { reason }) => $.evolve({ error: reason }),
   },
+  head: ($) => [
+    Head.title(
+      progressTitle(
+        AsyncResult.isSuccess($.queries.watch) ? $.queries.watch.value : null,
+        AsyncResult.isFailure($.queries.watch),
+      ),
+    ),
+  ],
   view: (h, model) =>
     h.section.children(
-      pageHeading(h, "Hoard download"),
+      windowHeader(h, "Hoard download", ProgressMessage.ClickedOpenDashboard()),
       AsyncResult.match(h.queries.watch, {
         onInitial: () => waiting(h, "Connecting…"),
         onFailure: () =>
@@ -194,7 +217,10 @@ export const JobProgressNoDeps = Html.component({
               onSome: ({ reason }) => reason,
             }),
           ),
-        onSuccess: ({ value, waiting }) => details(h, value, waiting, h.isRunning(ControlJob)),
+        onSuccess: ({ value, waiting }) =>
+          value._tag === "Removed"
+            ? removed(h, value.job)
+            : details(h, value, waiting, h.isRunning(ControlJob)),
       }),
       model.error === null
         ? null
@@ -205,6 +231,8 @@ export const JobProgressNoDeps = Html.component({
 /** Step 2: follow and control one job. Entry modules provide the platform. */
 export const JobProgress = JobProgressNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(WatchJob.layer, ControlJob.layer).pipe(Layer.provide(JobsApi.layer)),
+    Layer.mergeAll(WatchJob.layer, ControlJob.layer, OpenDashboard.layer).pipe(
+      Layer.provide(JobsApi.layer),
+    ),
   ),
 );

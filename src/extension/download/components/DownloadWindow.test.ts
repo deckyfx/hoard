@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Layer, type Scope } from "effect";
+import { Effect, Layer, ManagedRuntime, type Scope, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
+import type { Job, JobState } from "../../../domain/Job.ts";
 import { Jobs } from "../../../server/ports/Jobs.ts";
+import { memoryStorage } from "../../../server/testing.ts";
 import { PENDING, SAVED, testBrowser, type Setup } from "../../testing.ts";
 import { DownloadWindow, windowProps } from "./DownloadWindow.ts";
 
@@ -13,6 +15,44 @@ const name = role("textbox", { name: "File name" });
 const tags = role("textbox", { name: "Tags" });
 const download = role("button", { name: "Download" });
 const status = role("status");
+
+/** The window's title, as the host would write it into the document. */
+const titleOf = (window: { readonly root: { head(): { readonly title?: string | undefined } } }) =>
+  window.root.head().title;
+
+/** A server that has one job, `j1`, in `state`: one that already ended, which the fake jobs can't. */
+const oneJob = (state: JobState) => {
+  const job: Job = {
+    id: "j1",
+    url: "https://a.example/f.zip",
+    fileName: "f.zip",
+    state,
+    tags: [],
+    sizeBytes: 100,
+    doneBytes: state === "done" ? 100 : 40,
+    speedBps: 0,
+    error: state === "failed" ? "The site answered 404" : null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    createdBy: "laptop",
+    createdByKeyId: 1,
+  };
+  const unused = Effect.die("unused");
+  return ManagedRuntime.make(
+    Layer.merge(
+      Layer.succeed(Jobs, {
+        create: () => unused,
+        get: () => Effect.succeed(job),
+        list: Effect.succeed([job]),
+        pause: () => unused,
+        resume: () => unused,
+        remove: () => unused,
+        restartRunning: unused,
+        watch: () => Stream.make(job),
+      }),
+      memoryStorage,
+    ),
+  );
+};
 
 /** Runs a test over a fake browser and the real server app in memory. */
 const play = <E>(
@@ -55,6 +95,7 @@ describe("DownloadWindow", () => {
         yield* window.click(download);
 
         yield* window.expect(status).toHaveText("Queued");
+        expect(titleOf(window)).toBe("Hoard is Downloading…");
         expect(state.shown).toHaveLength(1);
         expect(state.pending.size).toBe(0);
 
@@ -63,6 +104,7 @@ describe("DownloadWindow", () => {
         yield* window.click(role("button", { name: "Pause" }));
         yield* TestClock.adjust("1 second");
         yield* window.expect(status).toHaveText("Paused");
+        expect(titleOf(window)).toBe("Hoard: Paused");
         yield* window.click(role("button", { name: "Resume" }));
         yield* TestClock.adjust("1 second");
         yield* window.expect(status).toHaveText("Queued");
@@ -156,29 +198,72 @@ describe("DownloadWindow", () => {
       }),
     ));
 
-  test("lists recent jobs from the toolbar and reopens one", () =>
-    play({}, ({ runtime, state }) =>
+  test("titles each step, and shows a job removed elsewhere as removed", () =>
+    play({}, ({ runtime }) =>
       Effect.gen(function* () {
-        yield* Effect.promise(() =>
-          runtime.runPromise(
-            Jobs.use((jobs) =>
-              jobs.create(
-                { url: "https://a.example/old.zip", tags: [], cookies: [] },
-                { createdBy: "laptop", createdByKeyId: 1 },
-              ),
-            ),
-          ),
-        );
-        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: null, jobId: null });
-        // A row's button is an icon, named and explained by its label.
-        const show = role("button", { name: "Show old.zip" });
-        yield* window.expect(show).toHaveAttribute("title", "Show old.zip");
-        yield* window.expect(Locator.inside(show, Locator.tag("svg"))).toExist();
-        yield* window.click(show);
+        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+        yield* window.expect(name).toHaveValue("report.pdf");
+        expect(titleOf(window)).toBe("Download with Hoard");
+        yield* window.click(download);
         yield* window.expect(status).toHaveText("Queued");
-        yield* window.expect(role("progressbar", { name: "Download progress" })).toExist();
-        // The address now names the job, so a refresh stays on it.
-        expect(state.shown).toHaveLength(1);
+        expect(titleOf(window)).toBe("Hoard is Downloading…");
+
+        const [job] = yield* Effect.promise(() =>
+          runtime.runPromise(Jobs.use((jobs) => jobs.list)),
+        );
+        yield* Effect.promise(() =>
+          runtime.runPromise(Jobs.use((jobs) => jobs.remove(job!.id, { deleteFile: false }))),
+        );
+        yield* TestClock.adjust("1 second");
+        yield* window.expect(status).toHaveText("Removed");
+        yield* window.expect(Locator.text("removed from Hoard")).toExist();
+        yield* window.expect(role("alert")).toBeAbsent();
+        expect(titleOf(window)).toBe("Hoard: Removed");
+      }),
+    ));
+
+  test("titles a finished job by how it ended", () =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        for (const [state, title] of [
+          ["done", "Hoard: Downloaded"],
+          ["failed", "Hoard: Download failed"],
+        ] as const) {
+          const browser = testBrowser({ runtime: oneJob(state) });
+          yield* Effect.gen(function* () {
+            const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: null, jobId: "j1" });
+            yield* window.expect(status).toHaveText(state === "done" ? "Done" : "Failed");
+            expect(titleOf(window)).toBe(title);
+          }).pipe(
+            Effect.provide(browser.layer.pipe(Layer.provideMerge(TestHost.layer()))),
+            Effect.scoped,
+          );
+        }
+      }),
+    ));
+
+  test("opens the saved server's dashboard from either step", () =>
+    play({}, ({ state }) =>
+      Effect.gen(function* () {
+        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+        const dashboard = role("button", { name: "Open Dashboard" });
+        yield* window.click(dashboard);
+        yield* window.click(download);
+        yield* window.expect(status).toHaveText("Queued");
+        yield* window.click(dashboard);
+        expect(state.tabs).toEqual([`${SAVED.server}/`, `${SAVED.server}/`]);
+      }),
+    ));
+
+  test("says so when opened with nothing to show", () =>
+    play({}, ({ state }) =>
+      Effect.gen(function* () {
+        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: null, jobId: null });
+        yield* window.expect(Locator.text("Nothing is waiting here")).toExist();
+        yield* window.expect(role("progressbar")).toBeAbsent();
+        expect(titleOf(window)).toBe("Download with Hoard");
+        yield* window.click(role("button", { name: "Open Dashboard" }));
+        expect(state.tabs).toHaveLength(1);
       }),
     ));
 });

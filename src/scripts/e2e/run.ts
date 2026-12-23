@@ -183,7 +183,7 @@ const configureExtension = async (
   await page.getByLabel("API key", { exact: true }).fill(key);
   await page.getByRole("button", { name: "Test connection" }).click();
   await page.getByRole("status").filter({ hasText: 'Connected as key "e2e"' }).waitFor();
-  await page.getByRole("checkbox", { name: /Send cookies/ }).check();
+  await page.getByRole("switch", { name: "Send cookies" }).check();
   await page.getByRole("button", { name: "Save" }).click();
   await page.getByRole("status").filter({ hasText: "Settings saved." }).waitFor();
 };
@@ -217,6 +217,10 @@ const clickDownload = async (
   await popup.waitForLoadState();
   return popup;
 };
+
+/** Waits until the page's title, which Chrome shows on the window, reads `title`. */
+const titled = (page: Page, title: string) =>
+  page.waitForFunction((expected) => document.title === expected, title, { timeout: 10_000 });
 
 /** Sizes of the partial files aria2 keeps for unfinished jobs, for the log. */
 const partialSizes = async (downloads: string): Promise<string[]> => {
@@ -336,14 +340,30 @@ const scenario = async (workdir: string, tools: Tools) => {
     await configureExtension(context, base, address, key);
     step("extension connected to the real server");
 
+    // The toolbar's popup, opened as a page: Chrome gives no way to click the action.
+    const toolbar = await context.newPage();
+    await toolbar.goto(`${base}/popup/index.html`);
+    await toolbar
+      .getByRole("status")
+      .filter({ hasText: `Connected · v${packageJson.version}` })
+      .waitFor();
+    const settingsPage = context.pages().find((page) => page.url().includes("/options/"));
+    if ((await settingsPage?.title()) !== "Hoard Extension Settings") {
+      fail(`the options page is titled ${await settingsPage?.title()}`);
+    }
+    await toolbar.close();
+    step(`the popup reads "Connected · v${packageJson.version}"`);
+
     const library = await context.newPage();
     await library.goto(`${siteUrl}/library`);
     const link = `${siteUrl}${FILE_PATH}`;
     let popup = await clickDownload(context, worker, link, `${siteUrl}/library`);
     await popup.getByRole("textbox", { name: "File name" }).waitFor();
+    await titled(popup, "Download with Hoard");
     await popup.getByRole("button", { name: "Download" }).click();
     const status = (window: Page) => window.getByRole("status");
     await status(popup).filter({ hasText: "Downloading" }).waitFor();
+    await titled(popup, "Hoard is Downloading…");
     const progress = async (window: Page) =>
       (await window.locator("section p span").allTextContents()).join(" | ");
     const first = await progress(popup);
@@ -359,6 +379,7 @@ const scenario = async (workdir: string, tools: Tools) => {
 
     await popup.getByRole("button", { name: "Pause" }).click();
     await status(popup).filter({ hasText: "Paused" }).waitFor();
+    await titled(popup, "Hoard: Paused");
     await popup.waitForTimeout(1500);
     const beforeResume = site.seen.length;
     await popup.waitForTimeout(1500);
@@ -405,6 +426,8 @@ const scenario = async (workdir: string, tools: Tools) => {
       .filter({ hasText: /Done|Finished|Complete/ })
       .waitFor({ timeout: 120_000 });
     note(`final window status: ${await status(popup).textContent()}`);
+    await titled(popup, "Hoard: Downloaded");
+    step("the window's title follows the download: confirm, downloading, paused, downloaded");
     if (!site.seen.slice(beforeRestart).some((r) => r.range && !r.range.startsWith("bytes=0-"))) {
       fail("the restart did not use a range");
     }
@@ -431,6 +454,23 @@ const scenario = async (workdir: string, tools: Tools) => {
     if (left.length > 0) fail("partial files left after removing from the window");
     if (jobs().some((job) => job.state !== "done")) fail("the removed job is still stored");
     step("removing from the window stops the download, deletes its partial files and the job");
+    await popup.close();
+
+    // Removed elsewhere, as from the dashboard: the window says so instead of failing.
+    popup = await clickDownload(context, worker, link, `${siteUrl}/library`);
+    await popup.getByRole("button", { name: "Download" }).click();
+    await status(popup).filter({ hasText: "Downloading" }).waitFor();
+    const removedId = new URL(popup.url()).searchParams.get("job");
+    if (removedId === null) fail("the window does not name its job");
+    const removal = await fetch(`${address}/api/jobs/${removedId}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${key}` },
+    });
+    if (!removal.ok) fail(`removing the job answered ${removal.status}`);
+    await status(popup).filter({ hasText: "Removed" }).waitFor();
+    await titled(popup, "Hoard: Removed");
+    if ((await popup.getByRole("alert").count()) > 0) fail("a removed job shows as an error");
+    step("a job removed elsewhere shows as removed in its window");
 
     const post = (body: BodyInit) =>
       fetch(`${address}/api/jobs`, {
