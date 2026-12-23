@@ -5,6 +5,7 @@
 import { PAUSED_KEY, pendingKey } from "../shared/keys.ts";
 import type { PartitionKey } from "../shared/Settings.ts";
 import { handoffFrom } from "./handoff.ts";
+import { mayHandOff, serialized } from "./pause.ts";
 
 const MENU_ID = "download-with-hoard";
 
@@ -41,50 +42,57 @@ const partitionOf = async (
   }
 };
 
-/** The popup's pause switch; unreadable storage counts as on, the default. */
-const isPaused = async (): Promise<boolean> => {
+/** The popup's pause switch as stored; `null` when Chrome cannot read it. */
+const readPaused = async (): Promise<boolean | null> => {
   try {
     const items = await chrome.storage.local.get(PAUSED_KEY);
     return items[PAUSED_KEY] === true;
   } catch {
-    return false;
+    return null;
   }
 };
 
 /**
- * Shows the pause in the browser: the menu item hides, so another download
- * extension has the page to itself, and the toolbar icon says "off".
+ * Brings the browser in line with the stored switch: while paused the menu
+ * item hides, so another download extension has the page to itself, and the
+ * toolbar icon says "off". It reads the switch on every run and runs one at a
+ * time, so a toggle during the menu's creation is not lost.
  */
-const showPaused = (paused: boolean) => {
-  chrome.contextMenus.update(MENU_ID, { visible: !paused }, () => {
-    // The item is made on install; until then there is nothing to update.
-    void chrome.runtime.lastError;
-  });
-  void chrome.action.setBadgeBackgroundColor({ color: "#475569" });
-  void chrome.action.setBadgeText({ text: paused ? "off" : "" });
-};
+const syncPaused = serialized(async () => {
+  const paused = await readPaused();
+  // Unreadable: keep what is shown; a click still checks for itself.
+  if (paused === null) return;
+  // Fails until the item is made; its creation syncs again.
+  await chrome.contextMenus.update(MENU_ID, { visible: !paused }).catch(() => undefined);
+  await chrome.action.setBadgeBackgroundColor({ color: "#475569" });
+  await chrome.action.setBadgeText({ text: paused ? "off" : "" });
+});
 
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
-  const paused = await isPaused();
   // Menu items outlive the worker, so they are made once per install or update.
-  chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({
-      id: MENU_ID,
-      title: "Download with Hoard",
-      contexts: ["link", "image", "video", "audio"],
-      visible: !paused,
-    });
+  await chrome.contextMenus.removeAll();
+  await new Promise<void>((resolve) => {
+    chrome.contextMenus.create(
+      {
+        id: MENU_ID,
+        title: "Download with Hoard",
+        contexts: ["link", "image", "video", "audio"],
+      },
+      () => {
+        void chrome.runtime.lastError;
+        resolve();
+      },
+    );
   });
-  showPaused(paused);
+  void syncPaused();
   if (reason === "install") void chrome.runtime.openOptionsPage();
 });
 
 // The badge does not outlive the browser, so it is set again at each start.
-chrome.runtime.onStartup.addListener(async () => showPaused(await isPaused()));
+chrome.runtime.onStartup.addListener(() => void syncPaused());
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  const change = changes[PAUSED_KEY];
-  if (area === "local" && change !== undefined) showPaused(change.newValue === true);
+  if (area === "local" && PAUSED_KEY in changes) void syncPaused();
 });
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
@@ -94,10 +102,10 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const [storeId, partitionKey, paused] = await Promise.all([
     storeOf(tab?.id),
     partitionOf(tab?.id, info.frameId),
-    isPaused(),
+    readPaused(),
   ]);
-  // A click on a menu opened just before the pause.
-  if (paused) return;
+  // A click on a menu opened just before the pause, or with the switch unreadable.
+  if (!mayHandOff(paused)) return;
   const pending = handoffFrom(info, storeId, partitionKey);
   if (pending === null) return;
   const id = crypto.randomUUID();
