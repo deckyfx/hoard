@@ -6,9 +6,11 @@
  * aria2. The run starts with no `HOARD_SECRET` and sets the server up as a
  * person does (setup key, admin, key). It then covers cookie and referer
  * hand-over, pause, resume, a restart mid-download, a byte-for-byte match,
- * cancel, a refused 30 MB body without a key, key revocation closing a live
- * stream while the key's download still completes intact, and that no cookie
- * or key reaches the server log or the database.
+ * cancel, a refused 30 MB body without a key, key deletion closing a live
+ * stream while the key's download still completes intact, removing jobs with
+ * and without their files, a speed limit set through the settings API that
+ * reaches aria2 and slows the download, and that no cookie or key reaches the
+ * server log or the database.
  *
  * Run it with `bun run e2e`; add `--build` to build `dist/hoard` and
  * `dist/extension` first. Without it a missing build ends the run at once.
@@ -34,6 +36,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type BrowserContext, type Page, type Worker } from "playwright-core";
+import packageJson from "../../../package.json" with { type: "json" };
 import { LoginSite } from "./fixture.ts";
 import {
   aria2Running,
@@ -81,16 +84,23 @@ const modeOf = (path: string): number => statSync(path).mode & 0o777;
 /** The admin the run makes through the setup page. */
 const ADMIN = { username: "e2e-admin", password: `e2e-${crypto.randomUUID()}` } as const;
 
+/** What setup leaves the run: the extension's key and the admin's session cookie. */
+interface Access {
+  readonly key: string;
+  /** The `Cookie` header of the admin's session. */
+  readonly session: string;
+}
+
 /**
  * Sets the server up as a person does on a first start: reads the setup key
  * from the data folder, sends a wrong one and then the right one with this
- * server's `Origin`, signs in, and makes the extension's key. Returns that key.
+ * server's `Origin`, signs in, and makes the extension's key.
  */
 const setUpAndMakeKey = async (
   address: string,
   dataDir: string,
   hoard: HoardProcess,
-): Promise<string> => {
+): Promise<Access> => {
   const keyFile = join(dataDir, "setup-key");
   const secretFile = join(dataDir, "secret.key");
   for (const file of [keyFile, secretFile]) {
@@ -141,8 +151,23 @@ const setUpAndMakeKey = async (
   const key = ((await created.json()) as { secret: string }).secret;
   hideSecret(key);
   if (!key.startsWith("hk_")) fail("the new key is not a Hoard key");
-  return key;
+  return { key, session: session.cookie };
 };
+
+/**
+ * The command line of this run's aria2c processes, one per line. Reads `ps -ax
+ * -o command=`, which prints full command lines on Linux and macOS alike;
+ * `pgrep -a` does not (on macOS `-a` means ancestors, and only pids are printed).
+ */
+const aria2Commands = (folder: string): string =>
+  Bun.spawnSync(["ps", "-ax", "-o", "command="])
+    .stdout.toString()
+    .split("\n")
+    .filter((line) => {
+      const program = line.indexOf("aria2c");
+      return program !== -1 && line.indexOf(folder, program) !== -1;
+    })
+    .join("\n");
 
 /** Opens the options page, connects to the server, and turns cookies on. */
 const configureExtension = async (
@@ -266,8 +291,16 @@ const scenario = async (workdir: string, tools: Tools) => {
     // No HOARD_SECRET and no key made beforehand: a first start has nothing to prepare.
     await hoard.start();
     step("compiled server is up on an empty folder, with no HOARD_SECRET");
+    const health = await fetch(`${address}/api/health`).then((r) => r.json());
+    const expected = { status: "ok", name: "hoard", version: packageJson.version };
+    if (JSON.stringify(health) !== JSON.stringify(expected)) {
+      fail(`health answered ${JSON.stringify(health)}`);
+    }
+    const built = await Bun.file(join(builds.extension, "manifest.json")).json();
+    if (built.version !== packageJson.version) fail(`the extension is ${built.version}`);
+    step(`the executable and the built extension both carry version ${packageJson.version}`);
     const dataDir = join(workdir, "data");
-    const key = await setUpAndMakeKey(address, dataDir, hoard);
+    const { key, session: adminSession } = await setUpAndMakeKey(address, dataDir, hoard);
     step("first-run setup: setup key, wrong key and foreign origin refused, admin made, key made");
     if (!(await (await fetch(`${address}/`)).text()).includes("<title>Hoard</title>")) {
       fail("the web page is not served");
@@ -457,15 +490,15 @@ const scenario = async (workdir: string, tools: Tools) => {
     const stream = events.body?.getReader() ?? fail("the event stream has no body");
     if ((await stream.read()).done) fail("the event stream sent nothing");
     // Keep reading for the whole second: a frame can arrive in several chunks, and
-    // the stream must not end before the key is revoked.
+    // the stream must not end before the key is deleted.
     let pending = stream.read();
     for (const until = Date.now() + 1000; Date.now() < until;) {
       const read = await Promise.race([pending, Bun.sleep(until - Date.now()).then(() => null)]);
       if (read === null) break;
-      if (read.done) fail("the event stream closed before the key was revoked");
+      if (read.done) fail("the event stream closed before the key was deleted");
       pending = stream.read();
     }
-    hoard.key("revoke", "temp");
+    hoard.key("delete", "temp");
     const ended = await Promise.race([
       (async () => {
         while (!(await pending).done) pending = stream.read();
@@ -473,17 +506,22 @@ const scenario = async (workdir: string, tools: Tools) => {
       })(),
       Bun.sleep(12_000).then(() => false),
     ]);
-    if (!ended) fail("the stream stayed open after the key was revoked");
-    step("revoking a key from the command line closes its open stream");
+    if (!ended) fail("the stream stayed open after the key was deleted");
+    step("deleting a key from the command line closes its open stream");
 
     // The job outlives its key: another key resumes it and watches it finish.
     const revived = await fetch(`${address}/api/jobs/${added.id}/resume`, {
       method: "POST",
       headers: { authorization: `Bearer ${key}` },
     });
-    if (!revived.ok) fail(`resuming the revoked key's job answered ${revived.status}`);
-    step("another key resumes the revoked key's paused job");
-    type Finished = { state: string; fileName: string | null; createdBy: string | null };
+    if (!revived.ok) fail(`resuming the deleted key's job answered ${revived.status}`);
+    step("another key resumes the deleted key's paused job");
+    type Finished = {
+      state: string;
+      fileName: string | null;
+      createdBy: string | null;
+      error: string | null;
+    };
     let finished: Finished | undefined;
     for (let waited = 0; waited < 120_000; waited += 500) {
       const response = await fetch(`${address}/api/jobs/${added.id}`, {
@@ -500,15 +538,132 @@ const scenario = async (workdir: string, tools: Tools) => {
       await Bun.sleep(500);
     }
     note(
-      `revoked key's job: ${finished?.state} as ${finished?.fileName} by ${finished?.createdBy}`,
+      `deleted key's job: ${finished?.state} as ${finished?.fileName} by ${finished?.createdBy}` +
+        (finished?.error ? ` (${finished.error})` : ""),
     );
     if (finished?.state !== "done" || !finished.fileName) {
-      fail(`the revoked key's job ended as ${finished?.state}`);
+      fail(`the deleted key's job ended as ${finished?.state}`);
     }
     if (finished?.createdBy !== "temp") fail("the job does not name the key that added it");
     const again = await Bun.file(join(downloads, finished?.fileName ?? "")).bytes();
     if (Bun.hash(again) !== Bun.hash(data)) fail(`the file differs (${again.length} bytes)`);
-    step("the revoked key's download still completes and matches byte for byte");
+    step("the deleted key's download still completes and matches byte for byte");
+
+    const asKey = { authorization: `Bearer ${key}` };
+    /** Removes a job and returns the server's answer. */
+    const remove = async (id: string, deleteFile?: boolean) => {
+      const query = deleteFile === undefined ? "" : `?deleteFile=${deleteFile}`;
+      const response = await fetch(`${address}/api/jobs/${id}${query}`, {
+        method: "DELETE",
+        headers: asKey,
+      });
+      if (!response.ok) fail(`removing job ${id} answered ${response.status}`);
+      return (await response.json()) as { removed: boolean; file: string };
+    };
+    type Listed = { id: string; fileName: string | null; state: string };
+    const listed: Listed[] = await fetch(`${address}/api/jobs`, { headers: asKey }).then((r) =>
+      r.json(),
+    );
+    const finishedFile = join(downloads, finished?.fileName ?? "");
+    const deletion = await remove(added.id, true);
+    if (deletion.file !== "deleted") fail(`removing with its file answered ${deletion.file}`);
+    if (existsSync(finishedFile)) fail("the finished file is still there after removing its job");
+    const gone = await fetch(`${address}/api/jobs/${added.id}`, { headers: asKey });
+    if (gone.status !== 404) fail(`a removed job answered ${gone.status}, not 404`);
+    step("removing a finished job with deleteFile deletes its file and the job");
+    const report = listed.find((job) => job.fileName === "report.bin" && job.state === "done");
+    if (!report) fail("the first download is not listed as done");
+    const keeping = await remove(report?.id ?? "");
+    if (keeping.file !== "kept") fail(`removing without deleteFile answered ${keeping.file}`);
+    if (!existsSync(join(downloads, "report.bin"))) fail("removing a job deleted its file");
+    const cancelledJob = listed.find((job) => job.state === "cancelled");
+    if ((await remove(cancelledJob?.id ?? "", true)).file !== "partial-deleted") {
+      fail("removing the cancelled job did not report its partial files as deleted");
+    }
+    step("removing without deleteFile keeps the file; an unfinished job loses its partial files");
+
+    // The admin sets a low limit through the settings API, as the dashboard will.
+    const LIMIT = 64 * 1024;
+    const asAdmin = { cookie: adminSession, origin: address, "content-type": "application/json" };
+    const setLimit = (downloadSpeedLimit: number | null) =>
+      fetch(`${address}/api/settings`, {
+        method: "PUT",
+        headers: asAdmin,
+        body: JSON.stringify({ downloadSpeedLimit }),
+      });
+    const limitedByKey = await fetch(`${address}/api/settings`, {
+      method: "PUT",
+      headers: { ...asKey, "content-type": "application/json" },
+      body: JSON.stringify({ downloadSpeedLimit: LIMIT }),
+    });
+    if (limitedByKey.status !== 401) fail(`a key set the speed limit: ${limitedByKey.status}`);
+    const limited = await setLimit(LIMIT);
+    if (!limited.ok) fail(`setting the speed limit answered ${limited.status}`);
+    const slow = await fetch(`${address}/api/jobs`, {
+      method: "POST",
+      headers: { ...asKey, "content-type": "application/json" },
+      body: JSON.stringify({
+        url: link,
+        fileName: "limited.bin",
+        referer: `${siteUrl}/`,
+        cookies: [session],
+      }),
+    });
+    if (!slow.ok) fail(`adding the limited job answered ${slow.status}`);
+    const slowJob: { id: string } = await slow.json();
+    /** The limited job's bytes so far: a finite count from a successful answer, or the run fails. */
+    const doneBytes = async (): Promise<number> => {
+      const response = await fetch(`${address}/api/jobs/${slowJob.id}`, { headers: asKey });
+      if (!response.ok) fail(`reading the limited job answered ${response.status}`);
+      const { doneBytes: bytes } = (await response.json()) as { doneBytes?: unknown };
+      if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) {
+        fail(`the limited job reported ${String(bytes)} bytes done`);
+      }
+      return Number(bytes);
+    };
+    await Bun.sleep(2000);
+    if (!aria2Commands(workdir).includes(`--max-download-limit=${LIMIT}`)) {
+      fail(`aria2 runs without the limit: ${redact(aria2Commands(workdir))}`);
+    }
+    const from = await doneBytes();
+    await Bun.sleep(4000);
+    const rate = ((await doneBytes()) - from) / 4;
+    note(`limited to ${LIMIT} B/s: ${Math.round(rate)} B/s (the site alone sends about 480 KB/s)`);
+    // It must move, or a stalled transfer would pass, and stay near the limit.
+    if (!(rate > 0)) fail(`the limited download made no progress (${rate} B/s)`);
+    if (rate > LIMIT * 1.5) fail(`the limited download ran at ${Math.round(rate)} B/s`);
+    step("a speed limit set through the settings API reaches aria2 and slows the download");
+
+    if (!(await setLimit(null)).ok) fail("turning the speed limit off failed");
+    const applied = await fetch(`${address}/api/settings/apply`, {
+      method: "POST",
+      headers: asAdmin,
+    });
+    if (!applied.ok) fail(`applying the settings answered ${applied.status}`);
+    const restarted = (await applied.json()) as { restarted?: unknown };
+    if (restarted.restarted !== 1)
+      fail(`applying restarted ${String(restarted.restarted)} downloads`);
+    await Bun.sleep(1500);
+    if (aria2Commands(workdir).includes("--max-download-limit")) {
+      fail("aria2 still runs with the limit after it was turned off and applied");
+    }
+    const beforeApply = await doneBytes();
+    await Bun.sleep(2000);
+    const faster = ((await doneBytes()) - beforeApply) / 2;
+    note(`after the limit was turned off and applied: ${Math.round(faster)} B/s`);
+    if (!Number.isFinite(faster) || !(faster > LIMIT * 2)) {
+      fail(`the download did not speed up once the limit was off (${faster} B/s)`);
+    }
+    step("applying the settings restarts the running download without the limit");
+
+    if ((await remove(slowJob.id, false)).file !== "partial-deleted") {
+      fail("removing the running job did not report its partial files as deleted");
+    }
+    await Bun.sleep(500);
+    if (aria2Running(workdir)) fail("aria2 kept running after its job was removed");
+    if (partialJobs(downloads).includes(slowJob.id)) fail("the removed job left partial files");
+    if (existsSync(join(downloads, "limited.bin"))) fail("the removed job left a file");
+    step("removing a running job stops aria2 and deletes its partial files");
 
     const secret = readFileSync(join(dataDir, "secret.key"), "utf8").trim();
     for (const secretText of [site.cookieValue, key, temp, secret, ADMIN.password]) {

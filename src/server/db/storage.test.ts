@@ -15,14 +15,16 @@ import { dirname, join } from "node:path";
 
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { migrate } from "drizzle-orm/bun-sqlite/migrator";
-import { Effect, Logger, Option } from "effect";
+import { Cause, Effect, Exit, Logger, Option } from "effect";
 import { TestClock } from "effect/testing";
 
 import { LoginFailed } from "../../domain/Auth.ts";
+import { SPEED_LIMIT } from "../../domain/Settings.ts";
 import { hashSecret } from "../auth/secret.ts";
 import { Admins } from "../ports/Admins.ts";
 import { ApiKeys } from "../ports/ApiKeys.ts";
 import { type JobRecord, JobRepository } from "../ports/JobRepository.ts";
+import { Settings } from "../ports/Settings.ts";
 import { openDatabase } from "./database.ts";
 import { MANIFEST_PATH, MIGRATIONS_DIR, renderManifest } from "./embed-migrations.ts";
 import { type Storage, storageLayer } from "./index.ts";
@@ -156,6 +158,23 @@ describe("JobRepository", () => {
     );
   });
 
+  test("removes a job with its cookies, leaving no trace on disk", async () => {
+    await run(JobRepository.use((jobs) => jobs.insert(record("one"))));
+    await run(JobRepository.use((jobs) => jobs.insert(record("two", { cookies: null }))));
+
+    await run(
+      Effect.gen(function* () {
+        const jobs = yield* JobRepository;
+        expect(yield* jobs.remove("one")).toBe(true);
+        expect(yield* Effect.promise(() => onDisk("sealed-cookie-marker"))).toBe(false);
+        expect(yield* jobs.remove("one")).toBe(false);
+      }),
+    );
+    expect((await run(JobRepository.use((jobs) => jobs.list))).map((job) => job.id)).toEqual([
+      "two",
+    ]);
+  });
+
   test("warns when a reader keeps deleted cookies in the write-ahead log", async () => {
     const sqlite = openDatabase(databasePath);
     sqlite.run("PRAGMA busy_timeout = 50");
@@ -175,6 +194,36 @@ describe("JobRepository", () => {
 
     expect(updated.cookies).toBeNull();
     expect(warnings).toEqual([expect.stringContaining("write-ahead log")]);
+  });
+
+  test("a checkpoint that throws after a committed delete or update never fails it", async () => {
+    const sqlite = openDatabase(databasePath);
+    const db = drizzle(sqlite);
+    const jobs = makeJobRepository(db);
+    await Effect.runPromise(jobs.insert(record("one")));
+    await Effect.runPromise(jobs.insert(record("two")));
+    // Only the checkpoint goes through `db.all`; queries use their builders.
+    const checkpoint = spyOn(db, "all").mockImplementation(() => {
+      throw Object.assign(new Error("disk I/O error near sealed-cookie-marker"), {
+        code: "SQLITE_IOERR",
+      });
+    });
+    const logged: unknown[][] = [];
+    const error = spyOn(console, "error").mockImplementation((...args) => void logged.push(args));
+    try {
+      expect(await Effect.runPromise(jobs.remove("one"))).toBe(true);
+      const updated = await Effect.runPromise(jobs.update("two", { cookies: null }));
+      expect(updated.cookies).toBeNull();
+      expect(checkpoint).toHaveBeenCalledTimes(2);
+    } finally {
+      error.mockRestore();
+      checkpoint.mockRestore();
+    }
+    expect((await Effect.runPromise(jobs.list)).map((job) => job.id)).toEqual(["two"]);
+    sqlite.close(true);
+    expect(logText(logged)).toContain("Could not empty the write-ahead log");
+    expect(logText(logged)).toContain("SQLITE_IOERR");
+    expect(logText(logged)).not.toContain("sealed-cookie-marker");
   });
 
   test("closes the database with the Layer", async () => {
@@ -246,19 +295,18 @@ describe("ApiKeys", () => {
     }
   });
 
-  test("never authenticates a revoked key, and frees its name", async () => {
+  test("deletes a key: it never authenticates again, is not listed, and frees its name", async () => {
     const first = await run(ApiKeys.use((keys) => keys.create("chrome")));
     const taken = await run(ApiKeys.use((keys) => keys.create("chrome")).pipe(Effect.flip));
     expect(taken._tag).toBe("ApiKeyExists");
 
-    const revoked = await run(ApiKeys.use((keys) => keys.revoke("chrome")));
-    expect(Option.getOrThrow(revoked)).toMatchObject({
-      id: first.key.id,
-      revokedAt: expect.any(String),
-    });
-    expect(Option.isNone(await run(ApiKeys.use((keys) => keys.revoke("chrome"))))).toBe(true);
+    const deleted = await run(ApiKeys.use((keys) => keys.remove("chrome")));
+    expect(Option.getOrThrow(deleted)).toEqual(first.key);
+    expect(await run(ApiKeys.use((keys) => keys.list))).toEqual([]);
+    expect(Option.isNone(await run(ApiKeys.use((keys) => keys.remove("chrome"))))).toBe(true);
     const second = await run(ApiKeys.use((keys) => keys.create("chrome")));
-    expect(second.key.id).not.toBe(first.key.id);
+    // A deleted key's id is never given out again, so jobs that name it stay apart.
+    expect(second.key.id).toBeGreaterThan(first.key.id);
 
     const refused = await run(
       ApiKeys.use((keys) => keys.authenticate(first.secret)).pipe(Effect.flip),
@@ -269,7 +317,62 @@ describe("ApiKeys", () => {
     );
 
     const list = await run(ApiKeys.use((keys) => keys.list));
-    expect(list.map((key) => key.revokedAt !== null)).toEqual([true, false]);
+    expect(list).toEqual([{ ...second.key, lastUsedAt: expect.any(String) }]);
+    expect(await onDisk(hashSecret(first.secret))).toBe(false);
+  });
+
+  test("a deleted key's id is not reused even when it was the newest", async () => {
+    const first = await run(ApiKeys.use((keys) => keys.create("a")));
+    await run(ApiKeys.use((keys) => keys.remove("a")));
+    const next = await run(ApiKeys.use((keys) => keys.create("a")));
+    expect(next.key.id).toBeGreaterThan(first.key.id);
+  });
+});
+
+describe("Settings", () => {
+  test("start with no speed limit, and keep a change across reopen", async () => {
+    expect(await run(Settings.use((settings) => settings.get))).toEqual({
+      downloadSpeedLimit: null,
+    });
+    expect(
+      await run(Settings.use((settings) => settings.set({ downloadSpeedLimit: 65_536 }))),
+    ).toEqual({ downloadSpeedLimit: 65_536 });
+    expect(await run(Settings.use((settings) => settings.get))).toEqual({
+      downloadSpeedLimit: 65_536,
+    });
+    await run(Settings.use((settings) => settings.set({ downloadSpeedLimit: null })));
+    expect(await run(Settings.use((settings) => settings.get))).toEqual({
+      downloadSpeedLimit: null,
+    });
+    const sqlite = new Database(databasePath);
+    expect(sqlite.query("SELECT count(*) AS n FROM settings").get()).toEqual({ n: 1 });
+    // One row only, by the table's own rule.
+    expect(() => sqlite.run("INSERT INTO settings (id) VALUES (2)")).toThrow();
+    sqlite.close();
+  });
+
+  test("refuse a stored limit out of bounds, as a defect, rather than hand it to aria2", async () => {
+    await run(Settings.use((settings) => settings.set({ downloadSpeedLimit: SPEED_LIMIT.min })));
+    const sqlite = new Database(databasePath);
+    sqlite.run("UPDATE settings SET download_speed_limit = 5");
+    sqlite.close();
+    const exit = await Effect.runPromiseExit(
+      Settings.use((settings) => settings.get).pipe(
+        Effect.provide(storageLayer(databasePath), { local: true }),
+      ),
+    );
+    // A defect, not a typed failure: what the job core's fallback catches, and
+    // how the test fake `memorySettings` fails too.
+    expect(Exit.isFailure(exit) && Cause.hasDies(exit.cause)).toBe(true);
+    expect(Exit.isFailure(exit) && Cause.hasFails(exit.cause)).toBe(false);
+    expect(
+      Effect.runSync(
+        Settings.use((settings) => settings.set({ downloadSpeedLimit: 5 })).pipe(
+          Effect.provide(storageLayer(databasePath), { local: true }),
+          Effect.exit,
+        ),
+      )._tag,
+    ).toBe("Failure");
   });
 });
 
@@ -517,19 +620,27 @@ describe("migrations", () => {
     expect(statSync(databasePath).mode & 0o777).toBe(0o600);
   });
 
-  test("bring a database from before admins up to date, keeping its keys and jobs", async () => {
-    // The first migration alone, as the previous release left it.
+  /** A database migrated by the first `count` migrations only, as an older release left it. */
+  const olderDatabase = async (count: number): Promise<Database> => {
     mkdirSync(dirname(databasePath), { recursive: true });
     const folder = mkdtempSync(join(directory, "old-"));
     mkdirSync(join(folder, "meta"));
-    const journal = await Bun.file(join(MIGRATIONS_DIR, "meta", "_journal.json")).json();
-    writeFileSync(
-      join(folder, "meta", "_journal.json"),
-      JSON.stringify({ ...journal, entries: journal.entries.slice(0, 1) }),
-    );
-    copyFileSync(join(MIGRATIONS_DIR, "0000_init.sql"), join(folder, "0000_init.sql"));
+    const journal: { entries: ReadonlyArray<{ tag: string }> } = await Bun.file(
+      join(MIGRATIONS_DIR, "meta", "_journal.json"),
+    ).json();
+    const entries = journal.entries.slice(0, count);
+    writeFileSync(join(folder, "meta", "_journal.json"), JSON.stringify({ ...journal, entries }));
+    for (const { tag } of entries) {
+      copyFileSync(join(MIGRATIONS_DIR, `${tag}.sql`), join(folder, `${tag}.sql`));
+    }
     const old = new Database(databasePath);
     migrate(drizzle(old), { migrationsFolder: folder });
+    return old;
+  };
+
+  test("bring a database from before admins up to date, keeping its keys and jobs", async () => {
+    // The first migration alone, as the release before admins left it.
+    const old = await olderDatabase(1);
     const secret = "hk_from_the_previous_release";
     old
       .query("INSERT INTO api_keys (name, hash, scopes, created_at) VALUES (?, ?, ?, ?)")
@@ -551,6 +662,103 @@ describe("migrations", () => {
     const columns = sqlite.query<{ name: string }, []>("PRAGMA table_info(api_keys)").all();
     sqlite.close();
     expect(columns.map((column) => column.name)).not.toContain("scopes");
+  });
+
+  test("bring a database from the release with revoked keys up to date, keeping its jobs", async () => {
+    // Every migration up to 0001, as release 0.1.0 before key deletion left it.
+    const old = await olderDatabase(2);
+    const insertKey = old.query(
+      "INSERT INTO api_keys (name, hash, created_at, revoked_at, last_used_at) VALUES (?, ?, ?, ?, ?)",
+    );
+    const at = "2026-01-01T00:00:00.000Z";
+    // A revoked key whose name an active key took again, the case a unique name would refuse.
+    insertKey.run("laptop", hashSecret("hk_old_laptop"), at, at, null);
+    insertKey.run("laptop", hashSecret("hk_new_laptop"), at, null, at);
+    insertKey.run("phone", hashSecret("hk_old_phone"), at, at, null);
+    insertKey.run("desktop", hashSecret("hk_desktop"), at, null, null);
+    // Revoked last, so a purged key holds the highest id (5).
+    insertKey.run("tablet", hashSecret("hk_old_tablet"), at, at, null);
+    const insertJob = old.query(
+      `INSERT INTO jobs (id, url, file_name, state, tags, size_bytes, done_bytes, speed_bps, error,
+       created_at, cookies, created_by, created_by_key_id)
+       VALUES (?, ?, ?, ?, '["t"]', 10, ?, 0, ?, ?, ?, ?, ?)`,
+    );
+    const rows = [
+      ["done", "a.bin", "done", 10, null, null, "phone", 3],
+      ["paused", "b.bin", "paused", 4, null, new Uint8Array([1, 2, 3]), "laptop", 1],
+      ["failed", null, "failed", 0, "The server answered 404", null, "laptop", 2],
+      ["cancelled", null, "cancelled", 0, null, null, "dashboard", null],
+      ["queued", null, "queued", 0, null, new Uint8Array([4]), null, null],
+    ] as const;
+    for (const [id, fileName, state, done, error, cookies, by, keyId] of rows) {
+      insertJob.run(
+        id,
+        `https://example.com/${id}`,
+        fileName,
+        state,
+        done,
+        error,
+        at,
+        cookies,
+        by,
+        keyId,
+      );
+    }
+    old.close();
+
+    const keys = await run(ApiKeys.use((store) => store.list));
+    expect(keys.map(({ id, name, revokedAt }) => ({ id, name, revokedAt }))).toEqual([
+      { id: 2, name: "laptop", revokedAt: null },
+      { id: 4, name: "desktop", revokedAt: null },
+    ]);
+    expect((await run(ApiKeys.use((store) => store.authenticate("hk_new_laptop")))).id).toBe(2);
+    for (const gone of ["hk_old_laptop", "hk_old_phone", "hk_old_tablet"]) {
+      const refused = await run(ApiKeys.use((store) => store.authenticate(gone)).pipe(Effect.flip));
+      expect(refused._tag).toBe("Unauthorized");
+    }
+    // A purged key's id is not handed out again, not even the highest one.
+    expect((await run(ApiKeys.use((store) => store.create("phone")))).key.id).toBe(6);
+
+    const jobs = await run(JobRepository.use((store) => store.list));
+    expect(
+      jobs.map(({ id, state, fileName, createdBy, createdByKeyId, hasCookies }) => ({
+        id,
+        state,
+        fileName,
+        createdBy,
+        createdByKeyId,
+        hasCookies,
+      })),
+    ).toEqual(
+      rows.map(([id, fileName, state, , , cookies, createdBy, createdByKeyId]) => ({
+        id,
+        state,
+        fileName,
+        createdBy,
+        createdByKeyId,
+        hasCookies: cookies !== null,
+      })),
+    );
+    const paused = Option.getOrThrow(await run(JobRepository.use((store) => store.find("paused"))));
+    expect(paused).toMatchObject({
+      doneBytes: 4,
+      sizeBytes: 10,
+      tags: ["t"],
+      cookies: new Uint8Array([1, 2, 3]),
+    });
+    const failed = Option.getOrThrow(await run(JobRepository.use((store) => store.find("failed"))));
+    expect(failed.error).toBe("The server answered 404");
+    expect(await run(Settings.use((settings) => settings.get))).toEqual({
+      downloadSpeedLimit: null,
+    });
+
+    const sqlite = new Database(databasePath);
+    const columns = sqlite.query<{ name: string }, []>("PRAGMA table_info(api_keys)").all();
+    const taken = () =>
+      sqlite.run("INSERT INTO api_keys (name, hash, created_at) VALUES ('desktop', 'x', 'now')");
+    expect(columns.map((column) => column.name)).not.toContain("revoked_at");
+    expect(taken).toThrow("UNIQUE");
+    sqlite.close();
   });
 
   test("refuse a database newer than the build", () => {

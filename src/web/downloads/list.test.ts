@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
+import { Option } from "effect";
+
 import type { JobState } from "../../domain/Job.ts";
 import { EVERY_STATE, job } from "../testing.ts";
 import {
@@ -170,23 +172,23 @@ describe("parseTags", () => {
 
 describe("sourceLabel", () => {
   const laptop = { id: 1, name: "laptop", createdAt: "", lastUsedAt: null, revokedAt: null };
+  const fromLaptop = job({ id: "a", createdBy: "laptop", createdByKeyId: 1 });
   test("names the key, the dashboard, or nothing for old jobs", () => {
-    expect(sourceLabel(job({ id: "a", createdBy: "laptop", createdByKeyId: 1 }), [laptop])).toBe(
-      "from laptop",
-    );
+    expect(sourceLabel(fromLaptop, Option.some([laptop]))).toBe("from laptop");
     expect(
-      sourceLabel(job({ id: "a", createdBy: "laptop", createdByKeyId: 1 }), [
-        { ...laptop, revokedAt: "2026-12-21T00:00:00.000Z" },
-      ]),
+      sourceLabel(fromLaptop, Option.some([{ ...laptop, revokedAt: "2026-12-21T00:00:00.000Z" }])),
     ).toBe("from laptop (revoked)");
+    expect(sourceLabel(job({ id: "a" }), Option.some([]))).toBe("from dashboard");
+    expect(sourceLabel(job({ id: "a", createdBy: null }), Option.some([]))).toBeNull();
+  });
+
+  test("marks a key that is not in the loaded list as deleted, only once it has loaded", () => {
+    expect(sourceLabel(fromLaptop, Option.some([]))).toBe("from laptop (deleted)");
     // A new key with the old name is another key.
-    expect(
-      sourceLabel(job({ id: "a", createdBy: "laptop", createdByKeyId: 1 }), [
-        { ...laptop, revokedAt: "2026-12-21T00:00:00.000Z" },
-        { ...laptop, id: 3 },
-      ]),
-    ).toBe("from laptop (revoked)");
-    expect(sourceLabel(job({ id: "a" }), [])).toBe("from dashboard");
-    expect(sourceLabel(job({ id: "a", createdBy: null }), [])).toBeNull();
+    expect(sourceLabel(fromLaptop, Option.some([{ ...laptop, id: 3 }]))).toBe(
+      "from laptop (deleted)",
+    );
+    expect(sourceLabel(fromLaptop, Option.none())).toBe("from laptop");
+    expect(sourceLabel(job({ id: "a" }), Option.none())).toBe("from dashboard");
   });
 });

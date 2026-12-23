@@ -8,11 +8,16 @@ export const NAME_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$";
  * use the jobs API and `GET /api/me`; managing keys needs the admin sign-in.
  */
 export const ApiKeyInfo = Schema.Struct({
-  /** Stable across a reused name; jobs record it as `createdByKeyId`. */
+  /** Never reused, also after a delete; jobs record it as `createdByKeyId`. */
   id: Schema.Finite,
   name: Schema.String,
   /** ISO 8601. */
   createdAt: Schema.String,
+  /**
+   * Always `null`: a key is deleted, not kept as revoked. Still sent so the
+   * dashboard of this release keeps working; it goes when the dashboard moves to
+   * Delete. A job whose `createdByKeyId` is not in the key list names a deleted key.
+   */
   revokedAt: Schema.NullOr(Schema.String),
   /** ISO 8601, updated at most once a minute; `null` if never used. */
   lastUsedAt: Schema.NullOr(Schema.String),
@@ -52,7 +57,7 @@ export class ApiKeyExists extends Schema.TaggedError<ApiKeyExists>()("ApiKeyExis
   keyName: Schema.String,
 }) {}
 
-/** No active key has this name. */
+/** No key has this name. */
 export class ApiKeyNotFound extends Schema.TaggedError<ApiKeyNotFound>()("ApiKeyNotFound", {
   keyName: Schema.String,
 }) {}

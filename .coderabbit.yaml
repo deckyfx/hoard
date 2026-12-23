@@ -58,11 +58,13 @@ reviews:
 
         Hoard is pre-1.0 and the owner accepts breaking changes that cannot be rolled back.
         Migrations are forward-only. Restoring a backup after a migration is a manual
-        recovery that may bring back revoked credentials and lose newer jobs, and the old
+        recovery that may bring back revoked or deleted keys and lose newer jobs, and the old
         release refusing a newer migration journal is expected. The upgrade note tells
         operators to inventory restricted keys with the old release first. Do not report
-        rollback, downgrade or backward-compatibility concerns, and do not ask for down
-        migrations or for code that supports the old and the new release at once.
+        rollback, downgrade or backward-compatibility concerns, do not ask for down
+        migrations or for code that supports the old and the new release at once, and do
+        not ask for documentation of where rollback stops working or of what a restored
+        backup brings back.
 
         The extension and the server are released together. An extension installed from an
         older build must be reloaded with the server's update: do not report that a changed
@@ -133,8 +135,9 @@ reviews:
         with or without the number, so a proxy must forward the port, as nginx $http_host
         does); key requests need no Origin. Hoard sends no CORS headers.
 
-        Rules that remove whole classes of findings: a key is either active or revoked, with no
-        "revoking" state, as a revoke is one UPDATE; job and engine code (src/server/jobs,
+        Rules that remove whole classes of findings: a key exists or is deleted, with no
+        "revoking" state, as a delete is one DELETE (keys are deleted, not kept as revoked;
+        "revoke" below means that delete); job and engine code (src/server/jobs,
         src/server/engines) never import ApiKeys, Admins or sessions, and
         src/server/outlive.test.ts fails if they do; a job keeps no credential of its caller,
         its cookies belong to the job, are encrypted with HOARD_SECRET and are deleted when the
@@ -162,9 +165,10 @@ reviews:
         minute) the stream is closed, failing closed, and a round that checks resets the
         count; the recheck of a session never renews it, so the stored expiry and the
         browser's cookie stay in step;
-        a revoked key's name reused, so old jobs look like the new key's: jobs store
-        created_by_key_id (a plain integer, no foreign key) next to the name, and the UI shows
-        "laptop (revoked)";
+        a deleted key's name reused, so old jobs look like the new key's: jobs store
+        created_by_key_id (a plain integer, no foreign key) next to the name, api_keys.id is
+        AUTOINCREMENT so a deleted key's id is never given out again, and the dashboard shows
+        "laptop (deleted)" when the id is not in the key list;
         removing the last admin locks everyone out: hoard admin remove refuses the last admin;
         a password reset or admin removal while their streams are open: their sessions are
         deleted in the same transaction, and the streams close like a revoked key's;
@@ -238,6 +242,84 @@ reviews:
         `X-Accel-Buffering: no` (Elysia adds `Cache-Control: no-cache`) so nginx need not turn
         buffering off. The shutdown log lines are fixed text, never a setting or a secret, and a
         second SIGINT or SIGTERM of either kind while stopping forces an immediate exit (fixed line, exit 1), so a stop stuck on a download can always be ended; this is deliberate, like a second Ctrl+C. The nginx sample keeps `proxy_buffering off` as a safety net even though Hoard sends the header; do not report rollback to older images.
+
+        Settled design for removing jobs, so do not report it: `DELETE /api/jobs/:id` is open to
+        every key and the admin, like pause and resume, because every caller controls every job.
+        `deleteFile` is in the query, not a body (some clients and proxies drop a DELETE body),
+        and is read by hand after the caller is checked, so a request without a caller gets 401,
+        never 422; only `true` and `false` are taken. An unfinished job (any state but done) is
+        stopped through the same path as pause and cancel, recorded as paused, its partial files
+        and its note under .hoard/finished are deleted, then its record; `deleteFile` does not
+        matter for it, and a published file with the same name, which is another job's, is
+        never touched. A job that finishes while it is being stopped (the publish is never
+        interrupted) counts as finished. If deleting the partial files or the record fails, the
+        job stays paused and a second remove finishes, as with cancel. A finished job's file is
+        deleted only when its stored name is one plain name (no separator, no leading dot, so no
+        `..`, no absolute path, never .hoard), looked up in the download folder's real path, and
+        lstat says it is a regular file: a link is refused wherever it points, and so is a
+        folder; a refusal is 409 and changes nothing. The time between lstat and unlink is
+        accepted: unlink never follows a link, and the callers are trusted. A file that is
+        already gone is `missing`, not an error, and the job is removed. Deletion is by the
+        job's stored name, as in usual download managers (qBittorrent, JDownloader, FDM): there
+        are no file identity or integrity checks, by design, and no check of other jobs' names.
+        The one integrity rule is that two downloads never share a name: the publisher gives a
+        name already taken in the folder (by a job or any other file) a counter, `name (1).ext`.
+        Crash-timing and race edge cases in removal, recovery and apply restarts are accepted,
+        so do not report them: a publish replayed from the .hoard/finished note after a crash
+        may name a file the owner replaced since; a transfer that completes in the instant a
+        removal stops it can be discarded with its job; a run restarted by apply that cannot
+        launch (host check, spawn) fails as any download does. Still report anything that could
+        delete outside the download folder, follow a link, or delete a finished file without
+        `deleteFile=true`. Each job downloads only into its own staging folder
+        .hoard/partial/<jobId>/ (aria2 --continue, --allow-overwrite=false,
+        --auto-file-renaming=false; aria2's control file tracks finished pieces). Publishing into
+        the download folder is an exclusive create and never overwrites: a name that is taken,
+        by another job or by a file from outside Hoard, gets a counter suffix. Interference from
+        outside Hoard with the staging folder or published files is accepted; do not flag that
+        the target file may not be the one this job wrote. The progress stream of
+        a removed job ends; there is no "removed" event, a client learns it from the 404 that
+        follows. The cancel route and the cancelled state stay until the dashboard and the
+        extension switch to remove.
+
+        Settled design for settings and the speed limit, so do not report it: settings live in
+        the database (one row, id 1), not in the environment, because they change while the
+        server runs; `GET`, `PUT` and `POST /api/settings/apply` are admin only, and the PUT
+        replaces the whole object. The limit is per download, not a total: aria2 runs one
+        process per job, without RPC (see the cookie rule in src/server/engines/aria2.ts), and
+        takes `--max-download-limit` on its command line, so a total across downloads would
+        need aria2's RPC to rebalance running ones, which is a later step. The job core reads the
+        limit each time a download starts or resumes; if storage cannot be read then, the last
+        value read is used and a warning logged, because failing the download would delete its
+        partial file. A change does not reach a running aria2: apply restarts the running
+        downloads, each in its own slot (a waiting queued job does not take it), by the pause
+        path (interrupt, aria2 saves its control file) and a new run that continues the partial
+        file; a download that finished or failed meanwhile is not started again, and the answer
+        counts only the ones restarted. `restarted` means exactly: how many running downloads were
+        stopped and rescheduled; it is counted once each new run is forked, before aria2
+        relaunches, and the name stays because the dashboard reads it. Each takes the limit
+        stored at the moment it starts; if settings cannot be read then, the last value read is
+        used (logged). No machinery confirms the relaunch, by design. A download whose server
+        cannot resume starts over from the first byte on an apply, as on any resume (aria2 exits
+        with "cannot resume" and the engine discards the partial file): accepted, and the
+        dashboard's Apply wording warns of it. A stored value outside the bounds (edited by hand) is a
+        defect, not a limit handed to aria2. Elysia reads a numeric string in the body as its
+        number, as on the other routes.
+
+        Settled design for job storage, so do not report it: the WAL checkpoint that empties
+        deleted cookies from the write-ahead log runs after the delete or update has committed,
+        so it is best effort (`bestEffort`, logged by kind, never values): a checkpoint that
+        throws never fails the removal, which goes on to report `Removed` to watchers and answer
+        the caller; the cookies may then stay in the log, as when a reader blocks it.
+
+        Settled design for API keys and versions, so do not report it: keys are deleted, not
+        revoked; the migration purges keys revoked before, which also frees their names for the
+        plain unique index on name. `revokedAt` stays in the key list, always null, only so the
+        dashboard of this release compiles; it goes when the dashboard moves to Delete. `hoard
+        key revoke` is gone, not an alias (pre-1.0). The 401 text still says "revoked", which
+        the extension's tests read. `GET /api/health` answers the version without sign-in on
+        purpose: the extension and the dashboard show it, and it is no secret. `package.json`
+        is its only source; the server build embeds it and the extension build writes it into
+        the built manifest.
     - path: "src/web/**"
       instructions: >-
         The dashboard is Effect UI. Settled design, so do not report it again: the

@@ -97,14 +97,37 @@ describe("Downloads: the table", () => {
         }),
     ));
 
-  test("marks jobs whose key is revoked", () =>
+  // The server deletes a key now; the job keeps its creator's name, marked deleted.
+  test("names the key of a job whose key was deleted, marked deleted", () =>
     play({ jobs: EVERY_STATE, prepare: (server) => server.revoke("desktop") }, (_, page) =>
       Effect.gen(function* () {
         yield* eventually(
-          page.expect(inRow("paused.mkv", Locator.text("from desktop (revoked)"))).toExist(),
+          page.expect(inRow("paused.mkv", Locator.text("from desktop (deleted)"))).toExist(),
         );
         yield* page.expect(inRow("ubuntu.iso", Locator.text("from laptop"))).toExist();
+        yield* page.expect(Locator.text("from laptop (deleted)")).toBeAbsent();
       }),
+    ));
+
+  test("a key made after the page loaded names its jobs once the list is refreshed", () =>
+    play(
+      {
+        jobs: [
+          ...EVERY_STATE,
+          job({ id: "tablet", fileName: "tablet.bin", createdBy: "tablet", createdByKeyId: 3 }),
+        ],
+      },
+      (server, page) =>
+        Effect.gen(function* () {
+          // Key 3 does not exist yet, so the loaded key list cannot name it.
+          yield* eventually(
+            page.expect(inRow("tablet.bin", Locator.text("from tablet (deleted)"))).toExist(),
+          );
+          yield* Effect.promise(() => server.createKey("tablet"));
+          yield* page.click(button("Refresh the list"));
+          yield* eventually(page.expect(Locator.text("from tablet (deleted)")).toBeAbsent());
+          yield* page.expect(inRow("tablet.bin", Locator.text("from tablet"))).toExist();
+        }),
     ));
 
   test("sums up the view under its title", () =>

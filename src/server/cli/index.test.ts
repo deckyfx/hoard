@@ -82,7 +82,7 @@ describe("hoard key", () => {
     for (const args of [
       ["key", "create", "chrome"],
       ["key", "list"],
-      ["key", "revoke", "chrome"],
+      ["key", "delete", "chrome"],
       ["admin", "set", "owner"],
       ["admin", "list"],
     ]) {
@@ -92,14 +92,28 @@ describe("hoard key", () => {
     }
   });
 
-  test("revoke ends a key and reports a missing one", async () => {
+  test("delete removes a key from the list and reports a missing one", async () => {
     await key("create", "chrome");
-    expect(await key("revoke", "chrome")).toMatchObject({ code: 0 });
-    expect((await key("list")).out).not.toMatch(/ -$/m);
+    await key("create", "phone");
+    const deleted = await key("delete", "chrome");
+    expect(deleted).toMatchObject({ code: 0 });
+    expect(deleted.out).toContain('Deleted key "chrome"');
+    const listed = (await key("list")).out;
+    expect(listed).not.toContain("chrome");
+    expect(listed).toContain("phone");
+    expect(listed).not.toContain("REVOKED");
 
-    const again = await key("revoke", "chrome");
+    const again = await key("delete", "chrome");
     expect(again.code).toBe(1);
-    expect(again.err).toContain("No active key");
+    expect(again.err).toContain('No key is named "chrome"');
+  });
+
+  test("revoke is gone: delete replaces it", async () => {
+    await key("create", "chrome");
+    const result = await key("revoke", "chrome");
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("Unknown command: revoke");
+    expect((await key("list")).out).toContain("chrome");
   });
 
   test("create refuses a name in use", async () => {
@@ -117,8 +131,8 @@ describe("hoard key", () => {
     [["create", "chrome", "--scope", "admin"]],
     [["create", "bad name"]],
     [["create", "chrome", "extra"]],
-    [["revoke"]],
-    [["revoke", "chrome", "--scope", "admin"]],
+    [["delete"]],
+    [["delete", "chrome", "--scope", "admin"]],
     [["list", "all"]],
     [["list", "--verbose"]],
   ])("rejects %j with usage and exit code 1", async (args) => {

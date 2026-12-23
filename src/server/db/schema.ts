@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { customType, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { check, customType, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 // Types only: drizzle-kit loads this file on its own.
 import type { JobState } from "../../domain/Job.ts";
@@ -37,24 +37,29 @@ export const jobs = sqliteTable("jobs", {
   createdByKeyId: integer("created_by_key_id"),
 });
 
-/** API keys. A revoked key stays listed and frees its name. */
-export const apiKeys = sqliteTable(
-  "api_keys",
+/**
+ * API keys. A deleted key's row is gone. `AUTOINCREMENT` keeps its id from being
+ * given to a later key, so jobs that name it by `created_by_key_id` stay apart.
+ */
+export const apiKeys = sqliteTable("api_keys", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull().unique(),
+  /** SHA-256 of the secret, hex. The secret itself is never stored. */
+  hash: text("hash").notNull().unique(),
+  createdAt: text("created_at").notNull(),
+  /** Written after a successful check, at most once a minute. */
+  lastUsedAt: text("last_used_at"),
+});
+
+/** The server's settings: one row, `id` 1, made with the defaults when first set. */
+export const settings = sqliteTable(
+  "settings",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
-    name: text("name").notNull(),
-    /** SHA-256 of the secret, hex. The secret itself is never stored. */
-    hash: text("hash").notNull().unique(),
-    createdAt: text("created_at").notNull(),
-    revokedAt: text("revoked_at"),
-    /** Written after a successful check, at most once a minute. */
-    lastUsedAt: text("last_used_at"),
+    id: integer("id").primaryKey(),
+    /** Bytes per second each download may use; `null` for no limit. */
+    downloadSpeedLimit: integer("download_speed_limit"),
   },
-  (table) => [
-    uniqueIndex("api_keys_active_name")
-      .on(table.name)
-      .where(sql`${table.revokedAt} is null`),
-  ],
+  (table) => [check("settings_single_row", sql`${table.id} = 1`)],
 );
 
 /** Accounts that sign in to the dashboard. Set from the command line only. */

@@ -41,26 +41,86 @@ after a forgotten password. `admin list` and `admin remove <username>` manage
 admins; the last one cannot be removed.
 
 Keys can also be made without the dashboard, for scripts:
-`key create <name>` prints the secret once, `key list` and `key revoke <name>`.
-Every key may use the jobs API; only a signed-in admin manages keys. Revoking a
+`key create <name>` prints the secret once, `key list` and `key delete <name>`
+(`key revoke` is gone: a key is deleted, not kept as revoked).
+Every key may use the jobs API; only a signed-in admin manages keys. Deleting a
 key, signing out or resetting a password never touches a job: its downloads
-carry on, and only its open progress streams close.
+carry on, keep the key's name as who added them, and only the key's open progress
+streams close, at once when the dashboard deletes it, within 5 s from the command line.
 
 ### Quick reference
 
 - `hoard help` lists the commands: `serve` (the default), `key`, `admin` and `healthcheck`.
-- Health: `GET /api/health` answers `{"status":"ok","name":"hoard"}` without a key.
+- Health: `GET /api/health` answers `{"status":"ok","name":"hoard","version":"0.1.0"}` without
+  a key. The version comes from `package.json`, the one place it is set; the extension build
+  writes the same number into its manifest.
   `hoard healthcheck` asks `127.0.0.1` on `SERVER_PORT` (default 3000), prints nothing and exits 0
   when it answers, else exits 1 with one line saying why. It needs no secret and makes no files;
   the Docker image runs it as its `HEALTHCHECK`.
 - Add a download with an API key; only `url` is required (`fileName`, `tags`, `referer`,
   `userAgent` and `cookies` are optional):
   `curl -X POST http://127.0.0.1:3000/api/jobs -H "Authorization: Bearer hk_..." -H "Content-Type: application/json" -d '{"url":"https://example.org/file.iso"}'`
+- Remove a job, in any state: `DELETE /api/jobs/<id>`, with any key or as the admin. An
+  unfinished job is stopped and its partial files are deleted. A finished job's file is kept
+  unless you add `?deleteFile=true`. See "Removing jobs" below.
+- Download speed limit: set it in the dashboard's Settings page; until that page exists, with
+  the admin's session through `GET`/`PUT /api/settings` (see "Speed limit" below).
 - Hosts on a private address need `ALLOWED_HOSTS`, and the Docker specifics are in
   `deploy/README.md`.
 
+### Removing jobs
+
+`DELETE /api/jobs/<id>[?deleteFile=true]` answers `{"removed":true,"file":...}`, where `file`
+says what happened: `partial-deleted` (an unfinished job: stopped, partial files deleted),
+`kept` (a finished job, file left alone), `deleted`, or `missing` (deleting was asked but the
+file was already gone, which is not an error: the job is removed anyway). A job that finishes
+while it is being stopped counts as finished. Hoard deletes a finished file only when its name
+is one plain file name inside the download folder, looked up in that folder's real path, and
+it is a regular file: a link (wherever it points), a folder, or a name with `..` or a path is
+refused with 409 and the job is left as it was. No such job is 404. The `cancel` route still
+works for now.
+
+File handling works as in other download managers. Two downloads never share a file name: when
+the name is taken in the download folder, by another download or by any other file, the new
+one is saved as `name (1).ext`, then `name (2).ext`, and so on. `deleteFile` deletes the file
+under the job's stored name and does not check that it is unchanged; if you renamed or replaced
+it by hand, that is the file deleted, and if it is gone, nothing is. A crash at an unlucky
+moment, or a file Hoard cannot delete (the log says why), leaves a finished file to delete by
+hand: the job is removed first, so it never points at a name a later download could take. A download that completes in the instant
+it is removed may lose its file even without `deleteFile`. A download restarted by "apply"
+that cannot start again at once (say its host does not resolve for a moment) fails rather
+than waiting.
+
+### Speed limit
+
+The limit applies to each download on its own, in bytes per second, from 1 KiB/s to 10 GiB/s,
+or off. It is not a total across downloads: aria2 runs one process per download and takes the
+limit on its command line, so a per-download limit is exact, while a total would need aria2's
+RPC to rebalance running downloads. A change reaches a download when it starts or resumes;
+`POST /api/settings/apply` restarts the running ones at once, and they continue from their
+partial files. Its answer, `{"restarted":n}`, is the number of running downloads that were
+stopped and rescheduled; it comes back before aria2 has relaunched them. Each one takes the
+limit stored at the moment it starts again; if the settings cannot be read then, the last value
+read is used and a warning is logged. A download whose server cannot resume (no range
+requests) starts over from the first byte, as it would after a pause. All three routes are for the signed-in admin only (an API key gets 401), and a
+change carries the dashboard's `Origin`:
+
+```sh
+curl -b "hoard_session=..." -H "Origin: http://127.0.0.1:3000" -H "Content-Type: application/json" \
+  -X PUT http://127.0.0.1:3000/api/settings -d '{"downloadSpeedLimit":262144}'
+```
+
+A low limit makes the restart check easy: start a large download, stop and start Hoard, and
+watch it continue from where it was.
+
 Behind a proxy, forward the browser's own host with its port (nginx
 `$http_host`, not `$host`); see `deploy/README.md`.
+
+### Upgrading to key deletion
+
+Keys revoked with an earlier release are deleted when the database migrates, and `revoked_at`
+goes; jobs they added keep the key's name and id. A deleted key's id is never given to a new
+key, so a job still tells apart a later key with the same name.
 
 ### Upgrading from a version with key scopes
 
@@ -81,9 +141,11 @@ itself on the first start.
 extension, which sends a download from a login-protected fixture site to the
 compiled `dist/hoard`, which runs aria2. It checks cookie and referer
 hand-over, pause, resume, a restart mid-download, a byte-for-byte match,
-cancel, a refused 30 MB body without a key, key revocation closing a live
-stream while that key's download still completes intact, and that no cookie or
-key leaks into the server log.
+cancel, a refused 30 MB body without a key, key deletion closing a live
+stream while that key's download still completes intact, removing jobs with and
+without their files, a speed limit set through the settings API that reaches
+aria2 and slows the download (and turning it off and applying it), and that no
+cookie or key leaks into the server log.
 
 ```sh
 bun run e2e --build   # builds dist/hoard and dist/extension first

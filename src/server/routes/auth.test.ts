@@ -24,6 +24,7 @@ import {
   TEST_ADMIN,
   TEST_KEY,
   TEST_ORIGIN,
+  TEST_OTHER_KEY,
   testRuntime,
 } from "../testing.ts";
 
@@ -360,7 +361,7 @@ describe("the Authorization header", () => {
 });
 
 describe("keys", () => {
-  test("only the admin session may list, make and revoke keys", async () => {
+  test("only the admin session may list, make and delete keys", async () => {
     const app = createApp(testRuntime());
     const cookie = await signIn(app);
     const admin = { cookie, origin: TEST_ORIGIN };
@@ -419,10 +420,21 @@ describe("keys", () => {
     expect(JSON.stringify(listed)).not.toContain("hk_");
 
     expect((await call(app, "/api/keys/phone", { method: "DELETE", cookie })).status).toBe(403);
-    const revoked = await call(app, "/api/keys/phone", { method: "DELETE", ...admin });
-    expect(await revoked.json()).toMatchObject({ name: "phone", revokedAt: expect.any(String) });
+    const deleted = await call(app, "/api/keys/phone", { method: "DELETE", ...admin });
+    expect(deleted.status).toBe(200);
+    expect(await deleted.json()).toMatchObject({ id: key.id, name: "phone", revokedAt: null });
     expect((await call(app, "/api/me", { key: secret })).status).toBe(401);
     expect((await call(app, "/api/keys/phone", { method: "DELETE", ...admin })).status).toBe(404);
+    // Gone from the list, not kept as revoked; its name is free again.
+    const after = await (await call(app, "/api/keys", { cookie })).json();
+    expect(after.map((each: { name: string }) => each.name)).toEqual(["laptop", "desktop"]);
+    const remade = await call(app, "/api/keys", {
+      method: "POST",
+      body: { name: "phone" },
+      ...admin,
+    });
+    expect(remade.status).toBe(200);
+    expect((await remade.json()).key.id).toBeGreaterThan(key.id);
   });
 });
 
@@ -523,6 +535,8 @@ describe("progress streams of a session", () => {
           pause: () => Effect.die("unused"),
           resume: () => Effect.die("unused"),
           cancel: () => Effect.die("unused"),
+          remove: () => Effect.die("unused"),
+          restartRunning: Effect.die("unused"),
           watch: () => Stream.succeed(job).pipe(Stream.concat(Stream.never)),
         }),
       ),
@@ -577,12 +591,20 @@ describe("progress streams of a session", () => {
     await Promise.all([theirs.cancel(), keys.cancel()]);
   });
 
-  test("revoking a key from the dashboard closes its streams at once", async () => {
+  test("deleting a key from the dashboard closes its streams at once, and no other key's", async () => {
     const app = fixture();
     const cookie = await signIn(app);
     const reader = await watch(app, { key: TEST_KEY });
-    await call(app, "/api/keys/laptop", { method: "DELETE", cookie, origin: TEST_ORIGIN });
+    const other = await watch(app, { key: TEST_OTHER_KEY });
+    const deleted = await call(app, "/api/keys/laptop", {
+      method: "DELETE",
+      cookie,
+      origin: TEST_ORIGIN,
+    });
+    expect(deleted.status).toBe(200);
     expect(await endsSoon(reader)).toBe(true);
+    expect(await stillOpen(other)).toBe(true);
+    await other.cancel();
   });
 
   test("counts streams per session", async () => {
@@ -669,12 +691,12 @@ describe("progress streams of a session", () => {
       await Bun.sleep(60);
       expect(await stillOpen(reader)).toBe(true);
 
-      // A revoke from another process after the failures still ends it.
+      // A delete from another process after the failures still ends it.
       mode = "die";
       const before = broken;
       while (broken < before + 1) await Bun.sleep(5);
       mode = "ok";
-      await runtime.runPromise(ApiKeys.use((keys) => keys.revoke("laptop")));
+      await runtime.runPromise(ApiKeys.use((keys) => keys.remove("laptop")));
       expect(await endsSoon(reader)).toBe(true);
     } finally {
       error.mockRestore();
@@ -812,6 +834,8 @@ describe("progress streams and a second connection to the database", () => {
           pause: () => Effect.die("unused"),
           resume: () => Effect.die("unused"),
           cancel: () => Effect.die("unused"),
+          remove: () => Effect.die("unused"),
+          restartRunning: Effect.die("unused"),
           watch: () => Stream.succeed(streamJob).pipe(Stream.concat(Stream.never)),
         }),
       ),
@@ -850,11 +874,11 @@ describe("progress streams and a second connection to the database", () => {
     return Promise.race([closed, Bun.sleep(2000).then(() => false)]);
   };
 
-  test("a key revoked on the other connection ends its stream within the recheck", async () => {
+  test("a key deleted on the other connection ends its stream within the recheck", async () => {
     const { app, secret, cli } = await shared();
     expect(
       await closesSoon(app, { key: secret }, () =>
-        cli(ApiKeys.use((keys) => keys.revoke("cli-made"))),
+        cli(ApiKeys.use((keys) => keys.remove("cli-made"))),
       ),
     ).toBe(true);
   });

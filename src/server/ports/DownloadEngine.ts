@@ -14,6 +14,8 @@ export interface EngineRequest {
   readonly userAgent: string | null;
   /** A cookie must never reach a host outside its own domain. */
   readonly cookies: ReadonlyArray<Cookie>;
+  /** Bytes per second this download may use; `null` for no limit. Read only by `download`. */
+  readonly speedLimit: number | null;
 }
 
 /** A snapshot of a running download. */

@@ -7,18 +7,18 @@ export class ApiKeys extends Context.Service<
   ApiKeys,
   {
     /**
-     * Resolves a secret to its key, unless unknown or revoked. A success
+     * Resolves a secret to its key, unless unknown or deleted. A success
      * records the use, at most once a minute.
      */
     authenticate(secret: string): Effect.Effect<ApiKeyInfo, Unauthorized>;
     create(name: string): Effect.Effect<CreatedApiKey, ApiKeyExists>;
-    /** Oldest first, revoked keys included. */
+    /** Oldest first. A deleted key is not listed. */
     readonly list: Effect.Effect<ReadonlyArray<ApiKeyInfo>>;
     /**
-     * Revokes the active key with this name, in one write: a key is active or
-     * revoked, never in between. Jobs are not touched. `None` when no active
-     * key has this name.
+     * Deletes the key with this name, in one write: it works until then and never
+     * after. Jobs are not touched: they keep its name and id as a label. Returns
+     * the deleted key, `None` when no key has this name.
      */
-    revoke(name: string): Effect.Effect<Option.Option<ApiKeyInfo>>;
+    remove(name: string): Effect.Effect<Option.Option<ApiKeyInfo>>;
   }
 >()("hoard/ApiKeys") {}

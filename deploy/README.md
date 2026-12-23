@@ -167,14 +167,44 @@ make the first). Without the dashboard:
 docker compose exec hoard hoard key create laptop
 ```
 
-The secret is printed once. `hoard key list` and `hoard key revoke <name>`
-manage keys. Every key may use the jobs API; only an admin manages keys.
-Revoking a key leaves its downloads running.
+The secret is printed once. `hoard key list` and `hoard key delete <name>`
+manage keys (`revoke` is gone). Every key may use the jobs API; only an admin
+manages keys. Deleting a key leaves its downloads running, and they keep its name
+as who added them; its open progress streams close. Keys revoked with an earlier
+release are deleted when the database migrates on the first start.
+
+## Removing downloads and their files
+
+Removing a job (`DELETE /api/jobs/<id>`, any key or the admin) stops an unfinished
+one and deletes its partial files under `<download folder>/.hoard`. A finished
+job's file stays unless `?deleteFile=true` is added. Hoard deletes only a regular
+file directly inside the download folder (looked up through the folder's real
+path, so a mounted or linked folder works); a link, a folder or a name that leads
+elsewhere is refused and the job is kept. A file that is already gone is reported
+as `missing` and the job is removed anyway.
+
+As in other download managers, a download whose name is already taken in the
+folder is saved as `name (1).ext` (then `(2)`, and so on), so two jobs never
+share a file, and "delete the file" deletes the job's stored name, without
+checking the file's contents.
+
+## Speed limit
+
+Set the download speed limit in the dashboard's Settings page (until it exists:
+`PUT /api/settings` with the admin's session, see the main README). It is per
+download, not a total, and stored in the database, not in `.env`. Downloads take a
+change when they start or resume; "apply" (`POST /api/settings/apply`) restarts
+the running ones, which continue from their partial files. Its `restarted` count
+is how many running downloads were stopped and rescheduled, counted before aria2
+relaunches them; each takes the limit stored when it starts again (the last
+value read, with a warning in the log, if the database cannot be read then; Hoard
+reads it once at startup, so there always is one). A
+download from a server that cannot resume starts over from the first byte.
 
 ## Quick reference
 
-- Health: `GET http://<host>:3000/api/health` answers `{"status":"ok","name":"hoard"}` with no
-  key. The image checks it itself with `hoard healthcheck` (no curl or wget in the image):
+- Health: `GET http://<host>:3000/api/health` answers
+  `{"status":"ok","name":"hoard","version":"0.1.0"}` with no key. The image checks it itself with `hoard healthcheck` (no curl or wget in the image):
   every 30 s, 3 s to answer, and `docker compose ps` shows `healthy` or `unhealthy`. The command
   prints nothing and exits 0 when the server answers, and exits 1 with one line saying why when it
   does not. It always asks `127.0.0.1` and the port in `SERVER_PORT`, so keep `SERVER_HOST` at the

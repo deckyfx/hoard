@@ -1,9 +1,12 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { existsSync, lstatSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Effect, Layer, Stream } from "effect";
+
+import type { JobState } from "../../domain/Job.ts";
+import { logText } from "../testing.ts";
 
 import { hostGuardLayer, type Lookup } from "./hostGuard.ts";
 import { jobCoreLayer } from "./service.ts";
@@ -13,6 +16,7 @@ import {
   eventually,
   fakeEngine,
   memoryRepository,
+  memorySettings,
   request,
   startJobs,
 } from "./testKit.testing.ts";
@@ -25,12 +29,23 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
+/** Everything logged to the console until the test ends, as text. */
+const captureLogs = () => {
+  const calls: unknown[][] = [];
+  for (const method of ["log", "info", "warn", "error"] as const) {
+    const spy = spyOn(console, method).mockImplementation((...args) => void calls.push(args));
+    cleanups.push(() => spy.mockRestore());
+  }
+  return () => logText(calls);
+};
+
 /** A job core over the fake engine; call `start` again to restart it. */
 const setup = (options: { concurrency?: number; secret?: string } = {}) => {
   const downloadDir = mkdtempSync(join(tmpdir(), "hoard-core-"));
   cleanups.push(() => rmSync(downloadDir, { recursive: true, force: true }));
   const repository = memoryRepository();
   const engine = fakeEngine();
+  const settings = memorySettings();
   const names: Record<string, string[]> = {
     "files.example": [PUBLIC],
     "internal.example": ["10.0.0.5"],
@@ -55,6 +70,7 @@ const setup = (options: { concurrency?: number; secret?: string } = {}) => {
         Layer.provide(engine.layer),
         Layer.provide(hostGuardLayer(["allowed.lan"], lookup)),
         Layer.provide(repository.layer),
+        Layer.provide(settings.layer),
       ),
     );
     cleanups.push(jobs.dispose);
@@ -63,7 +79,7 @@ const setup = (options: { concurrency?: number; secret?: string } = {}) => {
   const create = (jobs: ReturnType<typeof start>, path: string, extra = {}) =>
     jobs.run((service) => service.create(request(`http://files.example/${path}`, extra), CREATOR));
 
-  return { repository, engine, names, start, create };
+  return { downloadDir, repository, engine, settings, names, start, create };
 };
 
 describe("creating a job", () => {
@@ -370,6 +386,344 @@ describe("pause, resume, cancel", () => {
     await Bun.sleep(50);
     expect(repository.records.get(job.id)?.state).toBe("cancelled");
     expect(engine.running.size).toBe(0);
+  });
+});
+
+describe("removing a job", () => {
+  const STATES: ReadonlyArray<JobState> = [
+    "queued",
+    "resolving",
+    "downloading",
+    "post-processing",
+    "paused",
+    "done",
+    "failed",
+    "cancelled",
+  ];
+
+  /**
+   * A job named `x.bin` in `state`, with cookies, and a file `x.bin` in the download
+   * folder: the job's own published file when done, else another file that happens to
+   * have its name, which removing an unfinished job must not touch.
+   */
+  const prepare = async (state: JobState) => {
+    const test = setup({ concurrency: 1 });
+    const jobs = test.start();
+    const blocker = state === "queued" ? await test.create(jobs, "blocker") : null;
+    if (blocker) await eventually(() => test.engine.running.has(blocker.id));
+    const job = await test.create(jobs, "x", {
+      fileName: "x.bin",
+      cookies: [cookie("files.example", "a", "b")],
+    });
+    const id = job.id;
+    if (state !== "queued") await eventually(() => test.engine.running.has(id));
+    if (state === "resolving" || state === "post-processing") {
+      // States only a resolving engine sets, while the download runs.
+      await jobs.run(() => Effect.void);
+      const record = test.repository.records.get(id);
+      if (record) test.repository.records.set(id, { ...record, state });
+    }
+    if (state === "paused") await jobs.run((service) => service.pause(id));
+    if (state === "cancelled") await jobs.run((service) => service.cancel(id));
+    if (state === "done" || state === "failed") {
+      if (state === "done") test.engine.complete(id);
+      else test.engine.fail(id, "The host went away");
+      await jobs.until(id, (next) => next.state === state);
+    }
+    expect(test.repository.records.get(id)?.state).toBe(state);
+    writeFileSync(join(test.downloadDir, "x.bin"), "bytes");
+    return { ...test, jobs, id, blocker };
+  };
+
+  test.each(
+    STATES.flatMap((state) => [false, true].map((deleteFile) => [state, deleteFile] as const)),
+  )(
+    "removes a %s job (deleteFile %p) with its files, and only a finished file when asked",
+    async (state, deleteFile) => {
+      const { jobs, id, repository, engine, downloadDir } = await prepare(state);
+      const removed = await jobs.run((service) => service.remove(id, { deleteFile }));
+
+      const file = state !== "done" ? "partial-deleted" : deleteFile ? "deleted" : "kept";
+      expect(removed).toEqual({ removed: true, file });
+      expect(repository.records.has(id)).toBe(false);
+      expect(engine.running.has(id)).toBe(false);
+      expect(engine.discarded).toContain(id);
+      expect(existsSync(join(downloadDir, "x.bin"))).toBe(file !== "deleted");
+      const gone = await jobs.run((service) =>
+        Effect.all([Effect.flip(service.get(id)), Effect.flip(service.remove(id, { deleteFile }))]),
+      );
+      expect(gone.map((error) => error._tag)).toEqual(["JobNotFound", "JobNotFound"]);
+    },
+  );
+
+  test("a running job gives its slot to the next one, and its watch ends", async () => {
+    const { engine, start, create } = setup({ concurrency: 1 });
+    const jobs = start();
+    const job = await create(jobs, "a");
+    const next = await create(jobs, "b");
+    await eventually(() => engine.running.has(job.id));
+    const events = jobs.run((service) => Stream.runCollect(service.watch(job.id)));
+    await Bun.sleep(20);
+
+    await jobs.run((service) => service.remove(job.id, { deleteFile: false }));
+    // Recorded as stopped before its files went, then the watch ended.
+    expect((await events).map((event) => event.state)).toEqual(["downloading", "paused"]);
+    await eventually(() => engine.running.has(next.id));
+  });
+
+  test("a finished file that is gone already is missing, and the job is removed", async () => {
+    const { jobs, id, repository, downloadDir } = await prepare("done");
+    rmSync(join(downloadDir, "x.bin"));
+    expect(await jobs.run((service) => service.remove(id, { deleteFile: true }))).toEqual({
+      removed: true,
+      file: "missing",
+    });
+    expect(repository.records.has(id)).toBe(false);
+  });
+
+  test("a finished job storage refuses to delete keeps its file, so it never names a free one", async () => {
+    const { jobs, id, repository, downloadDir } = await prepare("done");
+    repository.faults.removes = 1;
+    await expect(jobs.run((service) => service.remove(id, { deleteFile: true }))).rejects.toThrow();
+    // The job is still there, and so is its file: no later download can take the name.
+    expect(repository.records.get(id)?.state).toBe("done");
+    expect(existsSync(join(downloadDir, "x.bin"))).toBe(true);
+
+    expect(await jobs.run((service) => service.remove(id, { deleteFile: true }))).toEqual({
+      removed: true,
+      file: "deleted",
+    });
+    expect(existsSync(join(downloadDir, "x.bin"))).toBe(false);
+  });
+
+  test("a finished file Hoard may not delete leaves the job as it was", async () => {
+    const { jobs, id, repository, downloadDir } = await prepare("done");
+    const outside = mkdtempSync(join(tmpdir(), "hoard-outside-"));
+    cleanups.push(() => rmSync(outside, { recursive: true, force: true }));
+    writeFileSync(join(outside, "secret.txt"), "secret");
+    rmSync(join(downloadDir, "x.bin"));
+    symlinkSync(join(outside, "secret.txt"), join(downloadDir, "x.bin"));
+
+    const error = await jobs.run((service) =>
+      service.remove(id, { deleteFile: true }).pipe(Effect.flip),
+    );
+    expect(error._tag).toBe("FileRefused");
+    expect(repository.records.get(id)?.state).toBe("done");
+    expect(existsSync(join(outside, "secret.txt"))).toBe(true);
+    expect(lstatSync(join(downloadDir, "x.bin")).isSymbolicLink()).toBe(true);
+
+    // Without deleting the file it goes, and the link stays.
+    expect(await jobs.run((service) => service.remove(id, { deleteFile: false }))).toEqual({
+      removed: true,
+      file: "kept",
+    });
+  });
+
+  test.each([false, true])(
+    "a remove while the file is published waits, then treats the job as finished (deleteFile %p)",
+    async (deleteFile) => {
+      const { repository, engine, start, create, downloadDir } = setup();
+      let release = () => {};
+      engine.control.publishGate = new Promise<void>((resolve) => (release = resolve));
+      const jobs = start();
+      const job = await create(jobs, "x", { fileName: "x.bin" });
+      await eventually(() => engine.running.has(job.id));
+      engine.complete(job.id);
+      await eventually(() => engine.control.publishing);
+      // What the publish puts in place.
+      writeFileSync(join(downloadDir, "x.bin"), "bytes");
+
+      const reads = repository.calls.find;
+      const removal = jobs.run((service) => service.remove(job.id, { deleteFile }));
+      // It has read the job and waits for the publish, which nothing interrupts.
+      await eventually(() => repository.calls.find > reads);
+      await Bun.sleep(20);
+      expect(repository.records.has(job.id)).toBe(true);
+      release();
+
+      expect(await removal).toEqual({ removed: true, file: deleteFile ? "deleted" : "kept" });
+      expect(repository.records.has(job.id)).toBe(false);
+      expect(existsSync(join(downloadDir, "x.bin"))).toBe(!deleteFile);
+      expect(engine.running.size).toBe(0);
+    },
+  );
+
+  test("a remove racing the scheduler leaves nothing running", async () => {
+    const { repository, engine, start, create } = setup({ concurrency: 1 });
+    const jobs = start();
+    const first = await create(jobs, "a");
+    const second = await create(jobs, "b");
+    await eventually(() => engine.running.has(first.id));
+
+    // The slot frees and the second job is about to start, while it is removed.
+    engine.complete(first.id);
+    await jobs.run((service) => service.remove(second.id, { deleteFile: true }));
+    await Bun.sleep(50);
+    expect(engine.running.has(second.id)).toBe(false);
+    expect(repository.records.has(second.id)).toBe(false);
+    expect(engine.discarded).toContain(second.id);
+  });
+
+  test("a remove that cannot delete the files leaves the job paused, to be removed again", async () => {
+    const { repository, engine, start, create } = setup();
+    const jobs = start();
+    const job = await create(jobs, "a");
+    await eventually(() => engine.running.has(job.id));
+
+    engine.control.discardFails = true;
+    await expect(
+      jobs.run((service) => service.remove(job.id, { deleteFile: false })),
+    ).rejects.toThrow();
+    expect(repository.records.get(job.id)).toMatchObject({ state: "paused", speedBps: 0 });
+    expect(engine.running.has(job.id)).toBe(false);
+
+    engine.control.discardFails = false;
+    expect(await jobs.run((service) => service.remove(job.id, { deleteFile: false }))).toEqual({
+      removed: true,
+      file: "partial-deleted",
+    });
+  });
+
+  test("a record storage refuses to delete stays paused, and a second remove finishes", async () => {
+    const { repository, engine, start, create } = setup();
+    const jobs = start();
+    const job = await create(jobs, "a");
+    await eventually(() => engine.running.has(job.id));
+
+    repository.faults.removes = 1;
+    await expect(
+      jobs.run((service) => service.remove(job.id, { deleteFile: false })),
+    ).rejects.toThrow();
+    expect(repository.records.get(job.id)?.state).toBe("paused");
+    await jobs.run((service) => service.remove(job.id, { deleteFile: false }));
+    expect(repository.records.has(job.id)).toBe(false);
+  });
+});
+
+describe("speed limit", () => {
+  test("each download takes the limit set when it starts or resumes", async () => {
+    const { engine, settings, start, create } = setup();
+    const jobs = start();
+    settings.control.current = { downloadSpeedLimit: 4096 };
+    const job = await create(jobs, "a");
+    await eventually(() => engine.running.has(job.id));
+    expect(engine.started.at(-1)?.speedLimit).toBe(4096);
+
+    await jobs.run((service) => service.pause(job.id));
+    settings.control.current = { downloadSpeedLimit: 8192 };
+    await jobs.run((service) => service.resume(job.id));
+    await eventually(() => engine.started.length === 2);
+    expect(engine.started.at(-1)?.speedLimit).toBe(8192);
+
+    settings.control.current = { downloadSpeedLimit: null };
+    const other = await create(jobs, "b");
+    await eventually(() => engine.running.has(other.id));
+    expect(engine.started.at(-1)?.speedLimit).toBeNull();
+  });
+
+  test("a limit that cannot be read keeps the last one read, and the download runs", async () => {
+    const { engine, settings, start, create } = setup();
+    const jobs = start();
+    settings.control.current = { downloadSpeedLimit: 4096 };
+    const job = await create(jobs, "a");
+    await eventually(() => engine.running.has(job.id));
+
+    // The store throws, as the SQLite one does on a read or decode error: a defect.
+    const logs = captureLogs();
+    settings.control.fails = true;
+    await jobs.run((service) => service.pause(job.id));
+    await jobs.run((service) => service.resume(job.id));
+    await eventually(() => engine.started.length === 2);
+    expect(engine.started.at(-1)?.speedLimit).toBe(4096);
+    expect((await jobs.run((service) => service.get(job.id))).state).toBe("downloading");
+    // Logged by kind only: the error's message is not.
+    expect(logs()).toContain("The speed limit could not be read (Error)");
+    expect(logs()).not.toContain("Storage is unavailable");
+  });
+
+  test("a limit that cannot be read before any read worked keeps the one read at startup", async () => {
+    const { engine, settings, start, create } = setup();
+    settings.control.current = { downloadSpeedLimit: 4096 };
+    const jobs = start();
+    await jobs.run((service) => service.list);
+    // The first read after startup fails: the download still starts limited.
+    settings.control.fails = true;
+    const job = await create(jobs, "a");
+    await eventually(() => engine.running.has(job.id));
+    expect(engine.started.at(-1)?.speedLimit).toBe(4096);
+  });
+
+  test("restarting running downloads restarts only those, in their own slots", async () => {
+    const { repository, engine, settings, start, create } = setup({ concurrency: 2 });
+    const jobs = start();
+    const a = await create(jobs, "a");
+    const b = await create(jobs, "b");
+    const c = await create(jobs, "c");
+    await eventually(() => engine.running.has(a.id) && engine.running.has(b.id));
+    // b waits again, older than the running c: a restart that queued c would lose its slot to b.
+    await jobs.run((service) => service.pause(b.id));
+    await eventually(() => engine.running.has(c.id));
+    await jobs.run((service) => service.resume(b.id));
+    const paused = await create(jobs, "d");
+    await jobs.run((service) => service.pause(paused.id));
+    expect(engine.started.map((job) => job.jobId)).toEqual([a.id, b.id, c.id]);
+
+    settings.control.current = { downloadSpeedLimit: 2048 };
+    expect(await jobs.run((service) => service.restartRunning)).toBe(2);
+    await eventually(() => engine.running.has(a.id) && engine.running.has(c.id));
+    const again = engine.started.slice(3);
+    expect(again.map((job) => job.jobId).sort()).toEqual([a.id, c.id].sort());
+    expect(again.map((job) => job.speedLimit)).toEqual([2048, 2048]);
+    // Their partial files are kept: a restart is a pause and a resume.
+    expect(engine.discarded).toEqual([]);
+    await Bun.sleep(30);
+    expect(repository.records.get(b.id)?.state).toBe("queued");
+    expect(repository.records.get(paused.id)?.state).toBe("paused");
+    expect([...engine.running.keys()].sort()).toEqual([a.id, c.id].sort());
+  });
+
+  test("a restart that fails after the stop queues the job again, and it runs", async () => {
+    const { repository, engine, start, create } = setup();
+    const jobs = start();
+    const job = await create(jobs, "a");
+    await eventually(() => engine.running.has(job.id));
+    const events = jobs.run((service) =>
+      Stream.runCollect(service.watch(job.id).pipe(Stream.take(3))),
+    );
+    await Bun.sleep(20);
+
+    const logs = captureLogs();
+    // Reading the job again, after the stop, dies.
+    repository.faults.finds = 1;
+    expect(await jobs.run((service) => service.restartRunning)).toBe(0);
+    expect((await events).map((event) => event.state)).toEqual([
+      "downloading",
+      "queued",
+      "downloading",
+    ]);
+    await eventually(() => engine.running.has(job.id));
+    expect(engine.started.length).toBe(2);
+    expect(engine.discarded).toEqual([]);
+    expect(logs()).toContain("could not be restarted (Error)");
+    expect(logs()).not.toContain("Storage is unavailable");
+  });
+
+  test("a download that finishes while it is restarted is not started again", async () => {
+    const { engine, start, create } = setup();
+    let release = () => {};
+    engine.control.publishGate = new Promise<void>((resolve) => (release = resolve));
+    const jobs = start();
+    const job = await create(jobs, "a");
+    await eventually(() => engine.running.has(job.id));
+    engine.complete(job.id);
+    await eventually(() => engine.control.publishing);
+
+    const restarted = jobs.run((service) => service.restartRunning);
+    await Bun.sleep(20);
+    release();
+    expect(await restarted).toBe(0);
+    expect((await jobs.run((service) => service.get(job.id))).state).toBe("done");
+    expect(engine.started.length).toBe(1);
   });
 });
 

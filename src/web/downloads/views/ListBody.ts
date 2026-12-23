@@ -65,7 +65,8 @@ export const listContent = (
   facts: ListFacts,
   model: Model,
   route: DownloadsRoute,
-  keys: ReadonlyArray<ApiKeyInfo>,
+  /** The API keys; none until they have loaded. */
+  keys: Option.Option<ReadonlyArray<ApiKeyInfo>>,
   busy: (id: string) => boolean,
 ) =>
   Option.match(facts.jobs, {

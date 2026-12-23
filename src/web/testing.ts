@@ -129,6 +129,16 @@ const seededJobs = (seed: ReadonlyArray<Job>) =>
       pause: (id) => move(id, (state) => unfinished(state) && state !== "paused", "paused"),
       resume: (id) => move(id, (state) => state === "paused", "queued"),
       cancel: (id) => move(id, unfinished, "cancelled"),
+      // Files are not modelled: a finished job's file is always kept.
+      remove: (id) =>
+        get(id).pipe(
+          Effect.map((found) => {
+            jobs.delete(id);
+            const file = found.state === "done" ? "kept" : "partial-deleted";
+            return { removed: true, file } as const;
+          }),
+        ),
+      restartRunning: Effect.succeed(0),
       watch: (id) => Stream.fromEffect(get(id)),
     };
   });
@@ -261,6 +271,16 @@ export const testServer = ({
     if (response.status !== 200) throw new Error(`Revoke refused: ${response.status}`);
   };
 
+  /** Creates a key, as the command line or another tab would; ids go on from the last one made. */
+  const createKey = async (name: string): Promise<void> => {
+    const response = await send(`${TEST_ORIGIN}/api/keys`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    if (response.status !== 200) throw new Error(`Key creation refused: ${response.status}`);
+  };
+
   /** Ends the session on the server only, as an expiry would; the page still holds its cookie. */
   const expireSession = async (): Promise<void> => {
     const cookie = state.cookie;
@@ -275,6 +295,7 @@ export const testServer = ({
     layer,
     signIn,
     revoke,
+    createKey,
     expireSession,
     setupKey,
     requests: state.requests,

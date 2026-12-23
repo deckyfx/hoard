@@ -127,3 +127,33 @@ export class InvalidJobState extends Schema.TaggedError<InvalidJobState>()("Inva
 export class UrlRefused extends Schema.TaggedError<UrlRefused>()("UrlRefused", {
   reason: Schema.String,
 }) {}
+
+/**
+ * What removing a job did to its files.
+ * - `deleted`: the finished file was deleted, as asked
+ * - `missing`: deleting was asked, but the file was already gone; not an error
+ * - `kept`: a finished job, removed without deleting its file
+ * - `partial-deleted`: an unfinished job, stopped, with its partial files deleted
+ */
+export const RemovedFile = Schema.Literals(["deleted", "missing", "kept", "partial-deleted"]);
+
+/** Decoded form of {@link RemovedFile}. */
+export type RemovedFile = typeof RemovedFile.Type;
+
+/** The answer of `DELETE /api/jobs/:id`. */
+export const RemovedJob = Schema.Struct({
+  removed: Schema.Literal(true),
+  file: RemovedFile,
+});
+
+/** Decoded form of {@link RemovedJob}. */
+export type RemovedJob = typeof RemovedJob.Type;
+
+/**
+ * The finished file is not one Hoard may delete: its name leads outside the
+ * download folder, or it is not a regular file (a link, a folder). The job is
+ * left as it was. `reason` is safe to show.
+ */
+export class FileRefused extends Schema.TaggedError<FileRefused>()("FileRefused", {
+  reason: Schema.String,
+}) {}

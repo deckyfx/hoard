@@ -43,8 +43,10 @@ const closedPort = (): number => {
 };
 
 describe("checkHealth", () => {
-  test("accepts 200 with status ok", async () => {
-    const server = answering(() => Response.json({ status: "ok", name: "hoard" }));
+  test("accepts 200 with status ok, whatever else the answer says", async () => {
+    const server = answering(() =>
+      Response.json({ status: "ok", name: "hoard", version: "9.9.9" }),
+    );
     expect(await checkHealth(server.port ?? 0)).toBeNull();
     await server.stop(true);
   });

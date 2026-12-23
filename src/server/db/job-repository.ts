@@ -4,6 +4,7 @@ import { Effect, Option } from "effect";
 
 import { JobNotFound } from "../../domain/Job.ts";
 import type { JobPatch, JobRecord, JobRepository } from "../ports/JobRepository.ts";
+import { bestEffort } from "./best-effort.ts";
 import { jobs } from "./schema.ts";
 
 /** A stored row without its ordering column. */
@@ -44,14 +45,21 @@ export const makeJobRepository = (db: BunSQLiteDatabase): JobRepository["Service
   /**
    * Empties the write-ahead log, which still holds cookies just deleted. A
    * process reading the database blocks that; SQLite reports it without throwing.
+   * It runs after the change is committed, so it is best effort: a checkpoint
+   * that throws is logged by kind and never fails the change, which callers
+   * must go on to report, as a removal tells its watchers.
    */
-  const emptyLog = Effect.suspend(() => {
-    const [result] = db.all<{ busy: number }>(sql`PRAGMA wal_checkpoint(TRUNCATE)`);
-    return result?.busy
-      ? Effect.logWarning(
-          "Deleted cookies may remain in the write-ahead log: another process is reading the database",
-        )
-      : Effect.void;
+  const emptyLog = Effect.gen(function* () {
+    let busy = false;
+    yield* bestEffort("empty the write-ahead log, which may still hold deleted cookies", () => {
+      const [result] = db.all<{ busy: number }>(sql`PRAGMA wal_checkpoint(TRUNCATE)`);
+      busy = Boolean(result?.busy);
+    });
+    if (busy) {
+      yield* Effect.logWarning(
+        "Deleted cookies may remain in the write-ahead log: another process is reading the database",
+      );
+    }
   });
 
   return {
@@ -77,6 +85,18 @@ export const makeJobRepository = (db: BunSQLiteDatabase): JobRepository["Service
         const updated = Effect.succeed(toRecord(row));
         // The update is committed by now, so a busy log only warns.
         return changes.cookies === null ? Effect.andThen(emptyLog, updated) : updated;
+      }),
+
+    remove: (id) =>
+      Effect.suspend(() => {
+        const [row] = db
+          .delete(jobs)
+          .where(eq(jobs.id, id))
+          .returning({ cookies: jobs.cookies })
+          .all();
+        if (!row) return Effect.succeed(false);
+        // Committed by now; the row's cookies may still be in the log.
+        return row.cookies === null ? Effect.succeed(true) : Effect.as(emptyLog, true);
       }),
   };
 };

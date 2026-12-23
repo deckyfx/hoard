@@ -13,7 +13,7 @@ import {
   UrlRefused,
 } from "../../domain/Job.ts";
 import { Jobs } from "../ports/Jobs.ts";
-import { type Access, callerId, type Who } from "./access.ts";
+import { type Access, callerId, InvalidQuery, type Who } from "./access.ts";
 
 /** What a new job records about who added it: a label, never a reference. */
 const creatorOf = (who: Who): JobCreator =>
@@ -53,6 +53,18 @@ const createBody = t.Object({
   ),
 });
 
+/**
+ * Reads `?deleteFile=`: `true` also deletes a finished job's file; `false` or
+ * leaving it out keeps it. In the query, not a body: a DELETE body is dropped by
+ * some clients and proxies. Read by hand after the caller is checked, as an
+ * Elysia query schema would answer 422 to a request without a caller.
+ */
+const deleteFileOf = (value: string | undefined): Effect.Effect<boolean, InvalidQuery> => {
+  if (value === undefined || value === "false") return Effect.succeed(false);
+  if (value === "true") return Effect.succeed(true);
+  return Effect.fail(new InvalidQuery({ reason: "deleteFile must be true or false" }));
+};
+
 /** Completes when the client goes away. */
 const disconnected = (signal: AbortSignal): Effect.Effect<void> =>
   Effect.callback<void>((resume) => {
@@ -83,6 +95,11 @@ const jobEvents = (changes: Stream.Stream<Job, JobNotFound>) => {
 /**
  * The jobs API under `/api`. Every key and every signed-in admin may use all
  * of it, on every job, whoever added it.
+ *
+ * `DELETE /api/jobs/:id[?deleteFile=true]` removes a job in any state and answers
+ * `{ removed: true, file }`, `file` being what happened to its files (see
+ * `RemovedFile`); 404 for no such job, 409 `FileRefused` when the file may not be
+ * deleted, in which case nothing changed, 422 `InvalidQuery` for another value.
  */
 export const jobRoutes = (access: Access) =>
   access
@@ -128,6 +145,16 @@ export const jobRoutes = (access: Access) =>
     .post("/jobs/:id/cancel", async ({ request, set, params, status }) => {
       const result = await access.authorize({ request, set }, "caller", () =>
         Jobs.use((jobs) => jobs.cancel(params.id)),
+      );
+      return result.ok ? result.value : status(result.code, result.body);
+    })
+    .delete("/jobs/:id", async ({ request, set, params, query, status }) => {
+      const result = await access.authorize({ request, set }, "caller", () =>
+        deleteFileOf(query["deleteFile"]).pipe(
+          Effect.flatMap((deleteFile) =>
+            Jobs.use((jobs) => jobs.remove(params.id, { deleteFile })),
+          ),
+        ),
       );
       return result.ok ? result.value : status(result.code, result.body);
     })

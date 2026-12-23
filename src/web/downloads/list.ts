@@ -3,7 +3,7 @@
  * summary and the actions each state allows. Pure, so the sidebar, the table
  * and the tests share one set of rules. The order is in `sort.ts`.
  */
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 
 import type { ApiKeyInfo } from "../../domain/ApiKey.ts";
 import { DASHBOARD, isFinished, type Job, type JobState } from "../../domain/Job.ts";
@@ -145,17 +145,24 @@ export const allows = (action: JobAction, state: JobState): boolean => {
 };
 
 /**
- * Who added a job, for its row: `from laptop`, `from laptop (revoked)` or
+ * Who added a job, for its row: `from laptop`, `from laptop (deleted)` or
  * `from dashboard`; `null` for jobs from before this was recorded. A key is
- * matched by id, since a revoked key's name may be in use again.
+ * matched by id, since a deleted key's name may be in use again. A key that is
+ * not in the list was deleted; until the list has loaded (`keys` is none),
+ * nothing is marked, so no row flashes `(deleted)` while it loads.
  */
-export const sourceLabel = (job: Job, keys: ReadonlyArray<ApiKeyInfo>): string | null => {
+export const sourceLabel = (
+  job: Job,
+  keys: Option.Option<ReadonlyArray<ApiKeyInfo>>,
+): string | null => {
   if (job.createdBy === null) return null;
   if (job.createdByKeyId === null) {
     return job.createdBy === DASHBOARD ? "from dashboard" : `from ${job.createdBy}`;
   }
-  const key = keys.find((candidate) => candidate.id === job.createdByKeyId);
-  return key?.revokedAt ? `from ${job.createdBy} (revoked)` : `from ${job.createdBy}`;
+  if (Option.isNone(keys)) return `from ${job.createdBy}`;
+  const key = keys.value.find((candidate) => candidate.id === job.createdByKeyId);
+  if (key === undefined) return `from ${job.createdBy} (deleted)`;
+  return key.revokedAt ? `from ${job.createdBy} (revoked)` : `from ${job.createdBy}`;
 };
 
 /**

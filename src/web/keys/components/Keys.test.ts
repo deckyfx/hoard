@@ -49,17 +49,15 @@ const play = <E>(
 };
 
 describe("Keys: the list", () => {
-  test("shows each key, and marks a revoked one", () =>
+  // The server deletes a revoked key now, so it leaves the list.
+  test("shows each key, and no longer lists a deleted one", () =>
     play({ prepare: (server) => server.revoke("desktop") }, (_, page) =>
       Effect.gen(function* () {
         yield* page.expect(Locator.inside(keyRow("laptop"), Locator.text("Active"))).toExist();
         yield* page.expect(Locator.inside(keyRow("laptop"), Locator.text("Never"))).toExist();
         yield* page.expect(more("laptop")).toExist();
-        yield* page
-          .expect(Locator.inside(keyRow("desktop"), Locator.text("Revoked")))
-          .toHaveCount(2);
-        yield* page.expect(more("desktop")).toBeAbsent();
-        yield* page.expect(Locator.text("2 keys · 1 active")).toExist();
+        yield* page.expect(keyRow("desktop")).toBeAbsent();
+        yield* page.expect(Locator.text("1 key · 1 active")).toExist();
       }),
     ));
 });
@@ -150,10 +148,8 @@ describe("Keys: revoking", () => {
 
         yield* clickRevoke(page, "laptop");
         yield* page.click(button("Revoke key"));
-        yield* eventually(
-          page.expect(Locator.inside(keyRow("laptop"), Locator.text("Revoked"))).toHaveCount(2),
-        );
-        yield* page.expect(more("laptop")).toBeAbsent();
+        // The server deletes the key, so its row goes.
+        yield* eventually(page.expect(keyRow("laptop")).toBeAbsent());
         expect(server.requests).toContain("DELETE /api/keys/laptop");
       }),
     ));

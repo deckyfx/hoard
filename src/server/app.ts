@@ -7,6 +7,8 @@ import type { SetupKey } from "./auth/setup-key.ts";
 import { type ApiRuntime, makeAccess, type RouteOptions } from "./routes/access.ts";
 import { accountRoutes, sessionRoutes } from "./routes/auth.ts";
 import { jobRoutes } from "./routes/jobs.ts";
+import { settingsRoutes } from "./routes/settings.ts";
+import { VERSION } from "./version.ts";
 
 /** Settings of the app; tests shorten the timings. */
 export interface AppOptions extends RouteOptions {
@@ -25,10 +27,11 @@ export const createApp = (
   const access = makeAccess(runtime, options);
   return (
     new Elysia()
-      .get("/api/health", (): Health => ({ status: "ok", name: "hoard" }))
+      .get("/api/health", (): Health => ({ status: "ok", name: "hoard", version: VERSION }))
       .use(sessionRoutes(access, loginLimiter, setupKey, setupChecks))
       .use(accountRoutes(access))
       .use(jobRoutes(access))
+      .use(settingsRoutes(access))
       // Unknown API paths must not fall through to the web page.
       .get("/api/*", ({ status }) => status(404, { error: "Not found" }))
       .get("/", page)
