@@ -62,9 +62,9 @@ export class SettingsStore extends Context.Service<
 }
 
 /**
- * The popup's pause switch. While paused, the service worker hides Download
- * with Hoard from the right-click menu, so another download extension gets the
- * page to itself.
+ * The popup's pause switch for automatic capture: catching streams and taking
+ * over Chrome's downloads, which later features add and must check. It never
+ * stops a download the user sends by hand, such as Download with Hoard.
  */
 export class CaptureSwitch extends Context.Service<
   CaptureSwitch,

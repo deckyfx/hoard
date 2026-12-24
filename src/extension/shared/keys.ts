@@ -4,8 +4,8 @@
 export const SETTINGS_KEY = "settings";
 
 /**
- * `chrome.storage.local` key of the pause switch: `true` while Hoard stays out
- * of the way of other download extensions.
+ * `chrome.storage.local` key of the pause switch: `true` while Hoard catches
+ * nothing on its own, so another download manager is not interfered with.
  */
 export const PAUSED_KEY = "paused";
 

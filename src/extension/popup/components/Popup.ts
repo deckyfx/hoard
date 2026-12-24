@@ -32,13 +32,7 @@ type H = Html.H<typeof PopupMessage.Type>;
 export const hostOf = (server: string): string => URL.parse(server)?.host ?? server;
 
 /** What the popup says under its header, for each state, and what to do next. */
-const details = (
-  h: H,
-  connection: Connection,
-  extensionVersion: string,
-  hintId: string,
-  paused: boolean,
-) => {
+const details = (h: H, connection: Connection, extensionVersion: string, hintId: string) => {
   const server = serverOf(connection);
   const address =
     server === null || server === ""
@@ -76,11 +70,7 @@ const details = (
         .class("space-y-2")
         .children(
           address,
-          line(
-            paused
-              ? "Paused. Turn Hoard back on to send downloads to the server."
-              : "Right-click a link, image or video and choose Download with Hoard.",
-          ),
+          line("Right-click a link, image or video and choose Download with Hoard."),
           note === null ? null : Notice(h, "warning").children(note),
         );
     },
@@ -158,26 +148,26 @@ export const PopupNoDeps = Html.component({
           .children(
             connection === null
               ? h.p.class(HINT).children("Asking the server…")
-              : details(h, connection, h.props.extensionVersion, hintId, paused === true),
+              : details(h, connection, h.props.extensionVersion, hintId),
           ),
         h.section
           .class(`${CARD} flex items-start gap-3 p-4`)
-          .attr("aria-label", "Pause")
+          .attr("aria-label", "Automatic capture")
           .children(
             h.div.class("min-w-0 flex-1").children(
               h.label
                 .class("text-sm font-medium")
                 .attr("for", switchId)
-                .children("Download with Hoard"),
+                .children("Catch downloads automatically"),
               h.p
                 .class(`mt-0.5 ${HINT}`)
                 .attr("id", switchHint)
                 .children(
                   paused === null
-                    ? "Chrome could not read this switch, so Download with Hoard is stopped. Reopen this popup to try again."
+                    ? "Chrome could not read this switch. Reopen this popup to try again."
                     : paused === true
-                      ? "Paused: hidden from the right-click menu, so other download extensions have the page to themselves."
-                      : "On: in the right-click menu. Turn off to stay out of the way of other download extensions.",
+                      ? "Paused: Hoard catches nothing on its own, so another download manager can. Right-click Download with Hoard still works."
+                      : "Turn off to leave downloads to another download manager. Right-click Download with Hoard always works. Nothing is caught automatically yet.",
                 ),
             ),
             toggleSwitch(h, {

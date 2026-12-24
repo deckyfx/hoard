@@ -10,7 +10,7 @@ const role = HtmlLocator.role;
 const status = role("status");
 const dashboard = role("button", { name: "Open Dashboard" });
 const settings = role("button", { name: "Settings" });
-const active = role("switch", { name: "Download with Hoard" });
+const active = role("switch", { name: "Catch downloads automatically" });
 
 /** Runs a test over a fake browser and the real server app in memory. */
 const play = <E>(
@@ -125,24 +125,27 @@ describe("Popup", () => {
       }),
     ));
 
-  test("pauses Hoard with its switch, and turns it back on", () =>
+  test("pauses automatic capture with its switch, and turns it back on", () =>
     play({}, ({ state }) =>
       Effect.gen(function* () {
         const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
         yield* popup.expect(status).toHaveText(`Connected · v${VERSION}`);
         yield* popup.expect(active).toBeChecked();
         yield* popup
-          .expect(Locator.text("On: in the right-click menu.", { exact: false }))
+          .expect(Locator.text("Turn off to leave downloads to another", { exact: false }))
           .toExist();
 
         yield* popup.click(active);
         yield* popup.expect(active).toBeChecked(false);
         expect(state.paused).toBe(true);
         yield* popup
-          .expect(Locator.text("Paused: hidden from the right-click menu", { exact: false }))
+          .expect(Locator.text("Paused: Hoard catches nothing on its own", { exact: false }))
           .toExist();
+        // Sending by hand is not paused: the popup still says how.
         yield* popup
-          .expect(Locator.text("Paused. Turn Hoard back on to send downloads to the server."))
+          .expect(
+            Locator.text("Right-click a link, image or video and choose Download with Hoard."),
+          )
           .toExist();
 
         yield* popup.click(active);
@@ -177,7 +180,7 @@ describe("Popup", () => {
         yield* popup
           .expect(Locator.text("Chrome could not read this switch", { exact: false }))
           .toExist();
-        // Not "on": the service worker drops right clicks while it cannot read the switch.
+        // Neither on nor off is known, so it shows neither as a choice.
         yield* popup.expect(active).toBeChecked(false);
         yield* popup.expect(active).toBeDisabled();
         expect(state.paused).toBe(false);

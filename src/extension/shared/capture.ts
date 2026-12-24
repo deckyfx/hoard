@@ -5,8 +5,8 @@ import { Command, Query } from "effect/ui";
 import { CaptureSwitch } from "./Browser.ts";
 
 /**
- * Whether Hoard is paused; `null` when Chrome cannot read the switch. The
- * service worker then drops right clicks, so the popup must not say "on".
+ * Whether automatic capture is paused; `null` when Chrome cannot read the
+ * switch, which the popup then says instead of guessing.
  */
 export class GetPaused extends Query.Service<GetPaused>()("extension/GetPaused", {
   args: {},
@@ -23,8 +23,8 @@ export class GetPaused extends Query.Service<GetPaused>()("extension/GetPaused",
 }
 
 /**
- * Pauses Hoard or turns it back on. The switch is read again afterwards, so a
- * write Chrome refused shows as the state that is really stored.
+ * Pauses automatic capture or turns it back on. The switch is read again
+ * afterwards, so a write Chrome refused shows as the state that is really stored.
  */
 export class SetPaused extends Command.Service<SetPaused>()("extension/SetPaused", {
   args: { paused: Schema.Boolean },
