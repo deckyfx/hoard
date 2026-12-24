@@ -1,4 +1,5 @@
-import { resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 /** Reads a positive whole number, or fails naming the variable. */
 const positiveInteger = (name: string, fallback: number, max: number): number => {
@@ -45,17 +46,28 @@ class EnvConfig {
     return resolve(Bun.env["DATABASE_PATH"] || "data/hoard.db");
   }
 
-  /** The aria2c program. */
-  get ARIA2C_PATH(): string {
-    return Bun.env["ARIA2C_PATH"] || "aria2c";
+  /** Where the Docker image keeps Hoard's own copies of its programs. */
+  get TOOLS_IMAGE_DIR(): string {
+    return resolve(Bun.env["TOOLS_IMAGE_DIR"] || "/opt/hoard/tools");
   }
 
   /**
-   * Whether `ARIA2C_PATH` is set. Unset, aria2c is Hoard's own: the image's,
-   * found on the `PATH`; the Tools page says which.
+   * The aria2c program, and who chose it: `ARIA2C_PATH` when set; else the
+   * image's copy by its fixed path; else `aria2c` on the `PATH`, which is not
+   * called the image's, as anything could be first on the `PATH`.
    */
-  get ARIA2C_PATH_SET(): boolean {
-    return Boolean(Bun.env["ARIA2C_PATH"]);
+  get ARIA2C(): { readonly path: string; readonly source: "env" | "image" | "path" } {
+    const chosen = Bun.env["ARIA2C_PATH"];
+    if (chosen) return { path: chosen, source: "env" };
+    const image = join(this.TOOLS_IMAGE_DIR, "aria2", "aria2c");
+    return existsSync(image)
+      ? { path: image, source: "image" }
+      : { path: "aria2c", source: "path" };
+  }
+
+  /** The aria2c program to run; see {@link ARIA2C}. */
+  get ARIA2C_PATH(): string {
+    return this.ARIA2C.path;
   }
 
   /** Hosts downloads may use although they resolve to private addresses. */

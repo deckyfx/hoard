@@ -17,11 +17,12 @@ export const ToolStatus = Schema.Literals(["ok", "missing", "broken"]);
 export type ToolStatus = typeof ToolStatus.Type;
 
 /**
- * Where the program comes from: `image`, Hoard's own copy (in the Docker image,
- * found on the `PATH`), or `env`, a path the operator set with the tool's
- * variable ({@link TOOL_ENV_VARS}).
+ * Where the program comes from: `image`, Hoard's own copy, at its fixed path in
+ * the Docker image; `env`, a path the operator set with the tool's variable
+ * ({@link TOOL_ENV_VARS}); or `path`, the first of that name on the `PATH`, as
+ * when Hoard runs outside the image with no variable set.
  */
-export const ToolSource = Schema.Literals(["image", "env"]);
+export const ToolSource = Schema.Literals(["image", "env", "path"]);
 
 /** Decoded form of {@link ToolSource}. */
 export type ToolSource = typeof ToolSource.Type;

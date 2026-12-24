@@ -104,6 +104,17 @@ describe("a version command", () => {
     expect(performance.now() - started).toBeLessThan(5_000);
   });
 
+  test("gives up on time when the program exits and leaves its output held open", async () => {
+    // A wrapper that answers, then leaves a background child holding its output.
+    const wrapper = script("holder", 'echo "aria2 version 1.37.0"; sleep 30 & exit 0');
+    const started = performance.now();
+    expect(await probeVersion(ARIA2, wrapper, 300)).toEqual({
+      status: "broken",
+      reason: `${wrapper} did not answer within 0.3 seconds.`,
+    });
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
   const aria2c = findAria2c();
   test.skipIf(aria2c === null)("of the real aria2c is ok", async () => {
     const probe = await probeVersion(ARIA2, aria2c ?? "");

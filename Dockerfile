@@ -18,10 +18,12 @@ FROM debian:trixie-slim
 RUN apt-get update \
   && apt-get install -y --no-install-recommends aria2 ca-certificates \
   && rm -rf /var/lib/apt/lists/* \
-  && install -d -o 1000 -g 1000 /data /downloads
+  && install -d -o 1000 -g 1000 /data /downloads \
+  && install -d /opt/hoard/tools/aria2 \
+  && ln -s /usr/bin/aria2c /opt/hoard/tools/aria2/aria2c
 COPY --from=build /app/dist/hoard /usr/local/bin/hoard
-# aria2c is found on the PATH. ARIA2C_PATH stays unset: setting it means "use my own aria2c",
-# and the Tools page says so.
+# Hoard's own programs are reached by fixed paths under /opt/hoard/tools, never by a PATH lookup.
+# ARIA2C_PATH stays unset: setting it means "use my own aria2c", and the Tools page says so.
 ENV SERVER_HOST=0.0.0.0 \
     SERVER_PORT=3000 \
     DOWNLOAD_DIR=/downloads \

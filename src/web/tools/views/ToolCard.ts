@@ -9,7 +9,11 @@ import { CARD, HINT } from "../../../ui/tokens.ts";
 
 /** Where the program comes from, in words. */
 export const sourceText = (tool: ToolInfo): string =>
-  tool.source === "env" ? `Set by ${TOOL_ENV_VARS[tool.id]}` : "From the Hoard image";
+  tool.source === "env"
+    ? `Set by ${TOOL_ENV_VARS[tool.id]}`
+    : tool.source === "path"
+      ? "Found on the PATH"
+      : "From the Hoard image";
 
 /** How a program that does not run is named before its reason. */
 const TROUBLE: Readonly<Record<"missing" | "broken", string>> = {

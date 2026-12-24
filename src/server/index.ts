@@ -65,10 +65,7 @@ const main = async (args: ReadonlyArray<string>): Promise<void> => {
       }),
       // Versions are read once, here, for the Tools page.
       toolsLayer({
-        aria2: {
-          path: envConfig.ARIA2C_PATH,
-          source: envConfig.ARIA2C_PATH_SET ? "env" : "image",
-        },
+        aria2: envConfig.ARIA2C,
       }),
     ).pipe(Layer.provideMerge(storage)),
   );

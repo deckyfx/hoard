@@ -56,6 +56,20 @@ describe("Tools: the page", () => {
       }),
     ));
 
+  test("says a program found on the PATH is not the image's, nor updated with it", () =>
+    scene(
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ToolsPageNoDeps, {});
+        s.loaded("tools", [{ ...OK, source: "path" }])
+          .expect(inCard(Locator.text("Found on the PATH")))
+          .toExist()
+          .expect(inCard(Locator.text("From the Hoard image")))
+          .toBeAbsent()
+          .expect(inCard(Locator.text("Updated with the Hoard image.")))
+          .toBeAbsent();
+      }),
+    ));
+
   test("shows a working program's role, version and source, and how it is updated", () =>
     scene(
       Effect.gen(function* () {

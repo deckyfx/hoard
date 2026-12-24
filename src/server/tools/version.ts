@@ -36,9 +36,8 @@ const childEnvironment = (): Record<string, string> =>
     }),
   );
 
-/** Reads at most {@link MAX_OUTPUT_BYTES} of a stream, then stops reading it. */
-const readCapped = async (stream: ReadableStream<Uint8Array>): Promise<string> => {
-  const reader = stream.getReader();
+/** Reads at most {@link MAX_OUTPUT_BYTES} from a reader, then stops reading. */
+const readCapped = async (reader: ReadableStreamDefaultReader<Uint8Array>): Promise<string> => {
   const decoder = new TextDecoder();
   let text = "";
   let read = 0;
@@ -104,19 +103,26 @@ export const probeVersion = async (
     return notStarted(program, code);
   }
 
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    child.kill("SIGKILL");
-  }, timeoutMs);
+  const reader = child.stdout.getReader();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // The deadline covers the exit and the output together: a program can exit
+  // and leave a child of its own holding the output open, which would keep a
+  // read waiting for its end, and the server from starting.
+  const deadline = new Promise<"timeout">((done) => {
+    timer = setTimeout(() => done("timeout"), timeoutMs);
+  });
   try {
-    const [output, exitCode] = await Promise.all([readCapped(child.stdout), child.exited]);
-    if (timedOut) {
+    const answer = await Promise.race([Promise.all([readCapped(reader), child.exited]), deadline]);
+    if (answer === "timeout") {
+      // Neither is awaited: whatever holds the output must not hold the start.
+      child.kill("SIGKILL");
+      reader.cancel().catch(() => undefined);
       return {
         status: "broken",
         reason: `${program} did not answer within ${timeoutMs / 1000} seconds.`,
       };
     }
+    const [output, exitCode] = answer;
     if (child.signalCode !== null) {
       return { status: "broken", reason: `${program} was stopped by ${child.signalCode}.` };
     }
