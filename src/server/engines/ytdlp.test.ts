@@ -34,6 +34,7 @@ import {
   startJobs,
 } from "../jobs/testKit.testing.ts";
 import type { EngineRequest } from "../ports/DownloadEngine.ts";
+import type { ToolPaths } from "../ports/ToolPaths.ts";
 import { findTool, MEDIA_TOOLS } from "./fixture.testing.ts";
 import {
   configFile,
@@ -44,6 +45,8 @@ import {
   subtitleArguments,
   ytdlpArguments,
   type YtdlpOptions,
+  currentOptions,
+  ytdlpFromToolPaths,
 } from "./ytdlp.ts";
 
 setDefaultTimeout(90_000);
@@ -193,6 +196,35 @@ describe("yt-dlp's options", () => {
     expect(
       ytdlpArguments({ ...OPTIONS, jsRuntime: null }, engineRequest(), "/s", false),
     ).not.toContain("--js-runtimes");
+    // Deno, when chosen on the Tools page.
+    expect(
+      ytdlpArguments(
+        { ...OPTIONS, jsRuntime: { engine: "deno", path: "/data/tools/deno/v2.9.10/deno" } },
+        engineRequest(),
+        "/s",
+        false,
+      ),
+    ).toContain("deno:/data/tools/deno/v2.9.10/deno");
+  });
+
+  test("come from ToolPaths at every spawn, so an update needs no restart", async () => {
+    let quickjs = "/opt/hoard/tools/quickjs/qjs";
+    const paths: ToolPaths["Service"] = {
+      path: (id) =>
+        Effect.sync(() => (id === "ytdlp" ? "/data/tools/yt-dlp/1/yt-dlp" : `/x/${id}`)),
+      jsRuntime: Effect.sync(() => ({ engine: "quickjs" as const, path: quickjs })),
+    };
+    const source = ytdlpFromToolPaths(paths, "/data/cache/yt-dlp");
+    expect(await Effect.runPromise(source)).toEqual({
+      ytdlpPath: "/data/tools/yt-dlp/1/yt-dlp",
+      ffmpegPath: "/x/ffmpeg",
+      jsRuntime: { engine: "quickjs", path: "/opt/hoard/tools/quickjs/qjs" },
+      cacheDir: "/data/cache/yt-dlp",
+    });
+    quickjs = "/data/tools/quickjs/v0.20.0/qjs";
+    expect((await Effect.runPromise(currentOptions(source))).jsRuntime?.path).toBe(quickjs);
+    // Fixed options stay as given.
+    expect(await Effect.runPromise(currentOptions(OPTIONS))).toBe(OPTIONS);
   });
 });
 
