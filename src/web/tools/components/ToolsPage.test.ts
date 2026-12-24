@@ -94,6 +94,62 @@ describe("Tools: the page", () => {
       }),
     ));
 
+  test("lists the four programs, each with its own card; a missing one says why", () => {
+    const ytdlpMissing: ToolInfo = {
+      ...TEST_TOOLS[1]!,
+      version: null,
+      status: "missing",
+      reason: "Nothing found at /opt/hoard/tools/yt-dlp/yt-dlp.",
+      release: null,
+    };
+    const cardOf = (name: string) => role("region", { name });
+    const within = (name: string, locator: Locator.Locator) =>
+      Locator.inside(cardOf(name), locator);
+    return scene(
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ToolsPageNoDeps, {});
+        s.loaded("tools", [TEST_TOOLS[0]!, ytdlpMissing, TEST_TOOLS[2]!, TEST_TOOLS[3]!])
+          .expect(role("heading", { level: 2 }))
+          .toHaveCount(4)
+          .expect(within("ffmpeg", Locator.text("Merging video and audio, subtitles")))
+          .toExist()
+          .expect(within("ffmpeg", Locator.attr("data-version")))
+          .toHaveText("N-130592-g2f9b44c128-20261223")
+          .expect(within("ffmpeg", Locator.attr("data-release")))
+          .toHaveText("autobuild-2026-12-23-12-40, published 2026-12-23")
+          .expect(within("QuickJS-NG", Locator.text("Runs YouTube's challenge code for yt-dlp")))
+          .toExist()
+          .expect(within("QuickJS-NG", Locator.attr("data-release")))
+          .toHaveText("v0.19.0, published 2026-12-23")
+          .expect(within("QuickJS-NG", Locator.text("From the Hoard image")))
+          .toExist()
+          .expect(within("QuickJS-NG", Locator.text("Working")))
+          .toExist()
+          .expect(within("yt-dlp", Locator.text("YouTube and other sites")))
+          .toExist()
+          .expect(within("yt-dlp", Locator.text("Missing")))
+          .toExist()
+          .expect(
+            within(
+              "yt-dlp",
+              Locator.text("Not found. Nothing found at /opt/hoard/tools/yt-dlp/yt-dlp."),
+            ),
+          )
+          .toExist()
+          .expect(within("yt-dlp", Locator.attr("data-release")))
+          .toBeAbsent()
+          // aria2 has no release of its own (apt) and follows the image; the others say nothing
+          // about updates yet.
+          .expect(within("aria2", Locator.attr("data-release")))
+          .toBeAbsent()
+          .expect(Locator.text("Updated with the Hoard image."))
+          .toHaveCount(1)
+          .expect(within("aria2", Locator.text("Updated with the Hoard image.")))
+          .toExist();
+      }),
+    );
+  });
+
   test("a missing program says why, and names the variable that set its path", () =>
     scene(
       Effect.gen(function* () {
@@ -110,6 +166,20 @@ describe("Tools: the page", () => {
           .expect(inCard(Locator.text("Working")))
           .toBeAbsent()
           // Set by its variable, it is the operator's copy: the image does not update it.
+          .expect(inCard(Locator.text("Updated with the Hoard image.")))
+          .toBeAbsent();
+      }),
+    ));
+
+  test("aria2 found on the PATH says so, and not that it updates with the image", () =>
+    scene(
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ToolsPageNoDeps, {});
+        s.loaded("tools", [{ ...OK, source: "path" }])
+          .expect(inCard(Locator.text("Found on the PATH")))
+          .toExist()
+          .expect(inCard(Locator.text("From the Hoard image")))
+          .toBeAbsent()
           .expect(inCard(Locator.text("Updated with the Hoard image.")))
           .toBeAbsent();
       }),

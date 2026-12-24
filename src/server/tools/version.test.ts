@@ -1,13 +1,23 @@
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { Effect } from "effect";
 
 import { Tools } from "../ports/Tools.ts";
+import { checkCompanions } from "./companions.ts";
+import { type ToolLocations, toolLocation } from "./paths.ts";
 import { toolsLayer } from "./service.ts";
-import { ARIA2 } from "./specs.ts";
+import { ARIA2, FFMPEG, QUICKJS, YTDLP } from "./specs.ts";
 import { probeVersion } from "./version.ts";
 
 const root = mkdtempSync(join(tmpdir(), "hoard-tools-"));
@@ -21,15 +31,29 @@ const script = (name: string, body: string): string => {
   return path;
 };
 
-/** `ARIA2C_PATH`, else `.tools/` in this folder or one above, else the system's. */
-const findAria2c = (): string | null => {
-  if (Bun.env["ARIA2C_PATH"]?.startsWith("/")) return Bun.env["ARIA2C_PATH"];
+/**
+ * A real program for the tests that need one: its variable when absolute,
+ * else `.tools/<inTools>` in this folder or one above (`src/scripts/fetch-tools.sh`
+ * puts them there), else the `PATH`'s; `null` when there is none, and the test skips.
+ */
+const findReal = (variable: string, inTools: string, onPath: string): string | null => {
+  if (Bun.env[variable]?.startsWith("/")) return Bun.env[variable];
   for (let folder = import.meta.dir; folder !== dirname(folder); folder = dirname(folder)) {
-    const path = join(folder, ".tools/aria2/aria2c");
+    const path = join(folder, ".tools", inTools);
     if (existsSync(path)) return path;
   }
-  return Bun.which("aria2c");
+  return Bun.which(onPath);
 };
+
+/** Real output of `ffmpeg -version`, from a BtbN/FFmpeg-Builds shared autobuild, first lines only. */
+const FFMPEG_OUTPUT =
+  "ffmpeg version N-130592-g2f9b44c128-20261223 Copyright (c) 2000-2026 the FFmpeg developers\n" +
+  "built with gcc 16.2.0 (crosstool-NG 1.29.0.36_fbb6372)\n" +
+  "configuration: --prefix=/ffbuild/prefix --pkg-config-flags=--static\n";
+
+/** Real output of `ffprobe -version` from the same build: the same version, another name. */
+const FFPROBE_OUTPUT =
+  "ffprobe version N-130592-g2f9b44c128-20261223 Copyright (c) 2007-2026 the FFmpeg developers\n";
 
 describe("aria2's version line", () => {
   test("is read from the first line", () => {
@@ -47,6 +71,75 @@ describe("aria2's version line", () => {
       "aria2 version 1.37.0 extra",
     ]) {
       expect([output, ARIA2.parseVersion(output)]).toEqual([output, null]);
+    }
+  });
+});
+
+describe("yt-dlp's version line", () => {
+  test("is the whole first line: a date, with the build time on nightly builds", () => {
+    // Real `yt-dlp --version` of the nightly build, then stable ones.
+    expect(YTDLP.parseVersion("2026.12.22.232701\n")).toBe("2026.12.22.232701");
+    expect(YTDLP.parseVersion("2024.08.06\n")).toBe("2024.08.06");
+    expect(YTDLP.parseVersion("2024.07.25.1\r\n")).toBe("2024.07.25.1");
+  });
+
+  test("is nothing else", () => {
+    for (const output of [
+      "",
+      "yt-dlp 2026.12.22.232701",
+      "2026.12.22.232701 extra",
+      "26.12.22",
+      "2026.1.2",
+      "Usage: yt-dlp [OPTIONS] URL [URL...]",
+      "\n2026.12.22.232701",
+    ]) {
+      expect([output, YTDLP.parseVersion(output)]).toEqual([output, null]);
+    }
+  });
+});
+
+describe("ffmpeg's version line", () => {
+  test("is the token after `ffmpeg version` on the first line", () => {
+    expect(FFMPEG.parseVersion(FFMPEG_OUTPUT)).toBe("N-130592-g2f9b44c128-20261223");
+    expect(
+      FFMPEG.parseVersion(
+        "ffmpeg version 7.1.1-1+b1 Copyright (c) 2000-2025 the FFmpeg developers",
+      ),
+    ).toBe("7.1.1-1+b1");
+    expect(FFMPEG.parseVersion("ffmpeg version 7.1")).toBe("7.1");
+  });
+
+  test("is not read from ffprobe, another line or something like it", () => {
+    for (const output of [
+      "",
+      FFPROBE_OUTPUT,
+      `built with gcc 16.2.0\n${FFMPEG_OUTPUT}`,
+      "ffmpeg version",
+      "ffmpeg version ",
+      "ffmpegversion N-1",
+      "avconv version 12",
+    ]) {
+      expect([output, FFMPEG.parseVersion(output)]).toEqual([output, null]);
+    }
+  });
+});
+
+describe("QuickJS-NG's version line", () => {
+  test("is the whole first line", () => {
+    // Real `qjs --version` of QuickJS-NG 0.19.0.
+    expect(QUICKJS.parseVersion("0.19.0\n")).toBe("0.19.0");
+  });
+
+  test("is nothing else, such as the help of a qjs without --version", () => {
+    for (const output of [
+      "",
+      "v0.19.0",
+      "0.19",
+      "0.19.0-dev",
+      "QuickJS-ng version 0.10.1\nusage: qjs [options] [file [args]]",
+      "QuickJS version 2025-04-26",
+    ]) {
+      expect([output, QUICKJS.parseVersion(output)]).toEqual([output, null]);
     }
   });
 });
@@ -157,61 +250,190 @@ describe("a version command", () => {
     expect(alive()).toBe(false);
   });
 
-  const aria2c = findAria2c();
-  test.skipIf(aria2c === null)("of the real aria2c is ok", async () => {
-    const probe = await probeVersion(ARIA2, aria2c ?? "");
-    expect(probe.status).toBe("ok");
-    expect(probe.status === "ok" ? probe.version : "").toMatch(/^\d+\.\d+\.\d+$/);
+  const real = [
+    {
+      spec: ARIA2,
+      path: findReal("ARIA2C_PATH", "aria2/aria2c", "aria2c"),
+      shape: /^\d+\.\d+\.\d+$/,
+    },
+    {
+      spec: YTDLP,
+      path: findReal("YTDLP_PATH", "yt-dlp/yt-dlp", "yt-dlp"),
+      shape: /^\d{4}\.\d{2}\.\d{2}/,
+    },
+    {
+      spec: FFMPEG,
+      // FFMPEG_PATH may name the folder: the program in it, as the server finds it.
+      path: ((found) => (found === null ? null : toolLocation(FFMPEG, found, "").path))(
+        findReal("FFMPEG_PATH", "ffmpeg/bin/ffmpeg", "ffmpeg"),
+      ),
+      shape: /^\S+$/,
+    },
+    { spec: QUICKJS, path: findReal("QJS_PATH", "quickjs/qjs", "qjs"), shape: /^\d+\.\d+\.\d+$/ },
+  ];
+  for (const { spec, path, shape } of real) {
+    test.skipIf(path === null)(`of the real ${spec.program} is ok`, async () => {
+      const probe = await probeVersion(spec, path ?? "");
+      expect(probe.status).toBe("ok");
+      expect(probe.status === "ok" ? probe.version : "").toMatch(shape);
+      expect(checkCompanions(spec, path ?? "")).toBeNull();
+    });
+  }
+});
+
+describe("ffprobe beside ffmpeg", () => {
+  test("is needed: missing, not executable, then there", async () => {
+    const folder = join(root, "ffmpeg-only");
+    mkdirSync(folder);
+    const ffmpeg = script("ffmpeg-only/ffmpeg", `printf '${FFMPEG_OUTPUT}'`);
+    expect(await probeVersion(FFMPEG, ffmpeg)).toEqual({
+      status: "ok",
+      version: "N-130592-g2f9b44c128-20261223",
+    });
+    expect(checkCompanions(FFMPEG, ffmpeg)).toEqual({
+      status: "missing",
+      reason: `ffprobe was not found beside ffmpeg: nothing at ${join(folder, "ffprobe")}.`,
+    });
+
+    writeFileSync(join(folder, "ffprobe"), "");
+    expect(checkCompanions(FFMPEG, ffmpeg)).toEqual({
+      status: "broken",
+      reason: `${join(folder, "ffprobe")} could not be started: permission denied.`,
+    });
+
+    script("ffmpeg-only/ffprobe", `printf '${FFPROBE_OUTPUT}'`);
+    expect(checkCompanions(FFMPEG, ffmpeg)).toBeNull();
   });
+
+  test("is not asked of the others, nor of an ffmpeg that is not there", () => {
+    expect(checkCompanions(QUICKJS, join(root, "nothing-here"))).toBeNull();
+    expect(checkCompanions(FFMPEG, "hoard-no-such-program")).toBeNull();
+  });
+
+  test("missing makes the Tools page list ffmpeg as missing, with the reason", async () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    mkdirSync(join(root, "lone-ffmpeg"));
+    const ffmpeg = script("lone-ffmpeg/ffmpeg", `printf '${FFMPEG_OUTPUT}'`);
+    const ok = script("lone-ok", "echo 0.19.0");
+    const listed = await Effect.runPromise(
+      Tools.use((tools) => tools.list).pipe(
+        Effect.provide(
+          toolsLayer(everyAt({ aria2: ok, ytdlp: ok, ffmpeg, quickjs: ok }, "image"), [
+            FFMPEG,
+            QUICKJS,
+          ]),
+        ),
+      ),
+    );
+    expect(listed.map((tool) => [tool.id, tool.status, tool.version, tool.reason])).toEqual([
+      [
+        "ffmpeg",
+        "missing",
+        null,
+        `ffprobe was not found beside ffmpeg: nothing at ${join(root, "lone-ffmpeg", "ffprobe")}.`,
+      ],
+      ["quickjs", "ok", "0.19.0", null],
+    ]);
+    warn.mockRestore();
+  });
+});
+
+/** Every program at `path` with `source`, without a release, for {@link toolsLayer}. */
+const everyAt = (
+  paths: Readonly<Record<keyof ToolLocations, string>>,
+  source: "image" | "env",
+): ToolLocations => ({
+  aria2: { path: paths.aria2, source, release: null },
+  ytdlp: { path: paths.ytdlp, source, release: null },
+  ffmpeg: { path: paths.ffmpeg, source, release: null },
+  quickjs: { path: paths.quickjs, source, release: null },
 });
 
 describe("toolsLayer", () => {
   test("runs each version command once, as it is built, and answers from that", async () => {
     const calls = join(root, "calls");
-    const path = script("counted", `echo run >> "${calls}"; echo "aria2 version 1.37.0"`);
+    const counted = (name: string, line: string) =>
+      script(name, `echo ${name} >> "${calls}"; echo "${line}"`);
+    mkdirSync(join(root, "counted-ffmpeg"));
+    script("counted-ffmpeg/ffprobe", "exit 0");
+    const locations = everyAt(
+      {
+        aria2: counted("counted-aria2", "aria2 version 1.37.0"),
+        ytdlp: counted("counted-ytdlp", "2026.12.22.232701"),
+        ffmpeg: counted("counted-ffmpeg/ffmpeg", "ffmpeg version N-1-gabc Copyright"),
+        quickjs: counted("counted-qjs", "0.19.0"),
+      },
+      "env",
+    );
     const listed = await Effect.runPromise(
       Effect.gen(function* () {
         const tools = yield* Tools;
         return [yield* tools.list, yield* tools.list];
-      }).pipe(Effect.provide(toolsLayer({ aria2: { path, source: "env" } }))),
+      }).pipe(Effect.provide(toolsLayer(locations))),
     );
-    expect(listed[0]).toEqual([
-      {
-        id: "aria2",
-        name: "aria2",
-        role: "Direct links",
-        version: "1.37.0",
-        status: "ok",
-        reason: null,
-        source: "env",
-        updatable: false,
-      },
+    expect(listed[0]?.map((tool) => [tool.id, tool.name, tool.version, tool.status])).toEqual([
+      ["aria2", "aria2", "1.37.0", "ok"],
+      ["ytdlp", "yt-dlp", "2026.12.22.232701", "ok"],
+      ["ffmpeg", "ffmpeg", "N-1-gabc", "ok"],
+      ["quickjs", "QuickJS-NG", "0.19.0", "ok"],
     ]);
+    expect(listed[0]?.[0]).toEqual({
+      id: "aria2",
+      name: "aria2",
+      role: "Direct links",
+      version: "1.37.0",
+      status: "ok",
+      reason: null,
+      source: "env",
+      release: null,
+      updatable: false,
+    });
     expect(listed[1]).toEqual(listed[0]);
-    expect(readFileSync(calls, "utf8")).toBe("run\n");
+    expect(readFileSync(calls, "utf8").trim().split("\n").sort()).toEqual([
+      "counted-aria2",
+      "counted-ffmpeg/ffmpeg",
+      "counted-qjs",
+      "counted-ytdlp",
+    ]);
   });
 
-  test("lists a missing program with its reason, and logs it, without failing", async () => {
+  test("lists missing programs with their reasons and releases, and logs them, without failing", async () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {});
-    const path = join(root, "gone", "aria2c");
-    const listed = await Effect.runPromise(
-      Tools.use((tools) => tools.list).pipe(
-        Effect.provide(toolsLayer({ aria2: { path, source: "image" } })),
+    const gone = join(root, "gone");
+    const release = { tag: "v0.19.0", publishedAt: "2026-12-23T22:59:14Z" };
+    const locations: ToolLocations = {
+      ...everyAt(
+        {
+          aria2: join(gone, "aria2c"),
+          ytdlp: join(gone, "yt-dlp"),
+          ffmpeg: join(gone, "ffmpeg"),
+          quickjs: join(gone, "qjs"),
+        },
+        "image",
       ),
+      quickjs: { path: join(gone, "qjs"), source: "image", release },
+    };
+    const listed = await Effect.runPromise(
+      Tools.use((tools) => tools.list).pipe(Effect.provide(toolsLayer(locations))),
     );
-    expect(listed).toEqual([
-      {
-        id: "aria2",
-        name: "aria2",
-        role: "Direct links",
-        version: null,
-        status: "missing",
-        reason: `Nothing found at ${path}.`,
-        source: "image",
-        updatable: false,
-      },
-    ]);
-    expect(warn).toHaveBeenCalledWith(`aria2 is missing: Nothing found at ${path}.`);
+    expect(listed.map((tool) => tool.status)).toEqual(["missing", "missing", "missing", "missing"]);
+    expect(listed[3]).toEqual({
+      id: "quickjs",
+      name: "QuickJS-NG",
+      role: "Runs YouTube's challenge code for yt-dlp",
+      version: null,
+      status: "missing",
+      reason: `Nothing found at ${join(gone, "qjs")}.`,
+      source: "image",
+      release,
+      updatable: false,
+    });
+    expect(warn).toHaveBeenCalledWith(
+      `aria2 is missing: Nothing found at ${join(gone, "aria2c")}.`,
+    );
+    expect(warn).toHaveBeenCalledWith(
+      `yt-dlp is missing: Nothing found at ${join(gone, "yt-dlp")}.`,
+    );
     warn.mockRestore();
   });
 });

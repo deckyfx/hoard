@@ -110,7 +110,7 @@ export const findAria2 = (): string => {
   if (existsSync(local)) return local;
   return (
     Bun.which("aria2c") ??
-    fail("no aria2c found. Run src/scripts/fetch-aria2.sh, or set ARIA2C_PATH.")
+    fail("no aria2c found. Run src/scripts/fetch-tools.sh, or set ARIA2C_PATH.")
   );
 };
 

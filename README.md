@@ -8,7 +8,7 @@ Hoard has no TLS of its own. Beyond this machine, put it behind an HTTPS proxy.
 ```sh
 bun install
 cp .env.example .env   # optional: local paths; HOARD_SECRET may stay empty
-src/scripts/fetch-aria2.sh
+src/scripts/fetch-tools.sh   # aria2, yt-dlp, ffmpeg and qjs into .tools/, checksum-verified
 bun run dev      # http://127.0.0.1:3000; the setup key is in its log and in data/setup-key
 bun check
 bun lint

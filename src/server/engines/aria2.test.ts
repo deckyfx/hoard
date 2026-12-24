@@ -47,7 +47,7 @@ const findAria2c = (): string => {
   }
   const installed = Bun.which("aria2c");
   if (installed) return installed;
-  throw new Error("aria2c not found: run src/scripts/fetch-aria2.sh");
+  throw new Error("aria2c not found: run src/scripts/fetch-tools.sh");
 };
 
 const ARIA2C = findAria2c();

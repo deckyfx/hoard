@@ -13,6 +13,7 @@ import { checkHealth, entryOf, handleStopSignals, USAGE } from "./cli/standalone
 import { storageLayer } from "./db/index.ts";
 import { jobsLayer } from "./jobs/index.ts";
 import { Admins } from "./ports/Admins.ts";
+import { toolLocations } from "./tools/paths.ts";
 import { toolsLayer } from "./tools/service.ts";
 
 /**
@@ -54,19 +55,19 @@ const main = async (args: ReadonlyArray<string>): Promise<void> => {
     envConfig.HOARD_SECRET === undefined ? SECRET_FILE : "HOARD_SECRET",
     envConfig.DATABASE_PATH,
   );
+  // The variable's path, else the image's, else (aria2 only) the PATH's; the Tools page says which.
+  const tools = toolLocations(envConfig.TOOL_PINS, envConfig.TOOLS_IMAGE_DIR);
   const runtime = ManagedRuntime.make(
     Layer.merge(
       jobsLayer({
         downloadDir: envConfig.DOWNLOAD_DIR,
         secret,
-        aria2cPath: envConfig.ARIA2C_PATH,
+        aria2cPath: tools.aria2.path,
         allowedHosts: envConfig.ALLOWED_HOSTS,
         concurrency: envConfig.MAX_CONCURRENT,
       }),
       // Versions are read once, here, for the Tools page.
-      toolsLayer({
-        aria2: envConfig.ARIA2C,
-      }),
+      toolsLayer(tools),
     ).pipe(Layer.provideMerge(storage)),
   );
   // Build the layers now, so a bad setting stops the start and queued jobs resume.

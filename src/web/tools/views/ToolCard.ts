@@ -2,18 +2,22 @@
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
-import { TOOL_ENV_VARS, type ToolInfo } from "../../../domain/Tools.ts";
+import { TOOL_ENV_VARS, type ToolInfo, type ToolRelease } from "../../../domain/Tools.ts";
 import { icon } from "../../../ui/icons.ts";
 import { Notice } from "../../../ui/Notice.ts";
 import { CARD, HINT } from "../../../ui/tokens.ts";
 
 /** Where the program comes from, in words. */
-export const sourceText = (tool: ToolInfo): string =>
-  tool.source === "env"
-    ? `Set by ${TOOL_ENV_VARS[tool.id]}`
-    : tool.source === "path"
-      ? "Found on the PATH"
-      : "From the Hoard image";
+export const sourceText = (tool: ToolInfo): string => {
+  switch (tool.source) {
+    case "env":
+      return `Set by ${TOOL_ENV_VARS[tool.id]}`;
+    case "path":
+      return "Found on the PATH";
+    case "image":
+      return "From the Hoard image";
+  }
+};
 
 /** How a program that does not run is named before its reason. */
 const TROUBLE: Readonly<Record<"missing" | "broken", string>> = {
@@ -27,6 +31,19 @@ const fact = <M>(h: Html.H<M>, term: string, value: View.Input<M, never>) =>
     h.dt.class("text-xs font-medium text-slate-500 dark:text-slate-400").children(term),
     h.dd.class("mt-0.5 text-sm").children(value),
   );
+
+/**
+ * The release the image's copy came from: its tag and the day it was published.
+ * The day is the UTC date it was published, so it reads the same in every timezone.
+ */
+const releaseView = <M>(h: Html.H<M>, release: ToolRelease) =>
+  h.span
+    .attr("data-release", "")
+    .children(
+      h.span.class("font-mono").children(release.tag),
+      ", published ",
+      h.time.attr("datetime", release.publishedAt).children(release.publishedAt.slice(0, 10)),
+    );
 
 /** The card of one program. */
 export const toolCard = <M>(h: Html.H<M>, tool: ToolInfo) => {
@@ -52,6 +69,7 @@ export const toolCard = <M>(h: Html.H<M>, tool: ToolInfo) => {
             .children(tool.version ?? "Unknown"),
         ),
         fact(h, "Source", sourceText(tool)),
+        tool.release === null ? null : fact(h, "Release", releaseView(h, tool.release)),
         fact(
           h,
           "Status",
@@ -73,8 +91,9 @@ export const toolCard = <M>(h: Html.H<M>, tool: ToolInfo) => {
             " ",
             tool.reason ?? "",
           ),
-      // Only the image's own copy follows the image; a copy set by its variable is the operator's.
-      !tool.updatable && tool.source === "image"
+      // aria2 has no update of its own: the image's copy follows the image. A copy set by its
+      // variable or found on the PATH is not the image's. The others say nothing about updates yet.
+      tool.id === "aria2" && tool.source === "image"
         ? h.p.class(`mt-4 ${HINT}`).children("Updated with the Hoard image.")
         : null,
     );

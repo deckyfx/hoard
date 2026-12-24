@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 
 import { Effect } from "effect";
 
-import type { ToolInfo, ToolSource } from "../../domain/Tools.ts";
+import type { ToolInfo, ToolRelease, ToolSource } from "../../domain/Tools.ts";
 import { childEnvironment } from "../engines/aria2.ts";
 import type { ToolSpec } from "./specs.ts";
 
@@ -21,6 +21,8 @@ export interface ToolLocation {
   /** A path, or a bare name looked up on the `PATH`. */
   readonly path: string;
   readonly source: ToolSource;
+  /** The release Hoard's own copy came from, from its `tool.json`; `null` when unknown. */
+  readonly release: ToolRelease | null;
 }
 
 /** What a version command found: a version, or why there is none. */
@@ -160,6 +162,7 @@ export const toolInfo = (spec: ToolSpec, location: ToolLocation, probe: Probe): 
   status: probe.status,
   reason: probe.status === "ok" ? null : probe.reason,
   source: location.source,
+  release: location.release,
   updatable: spec.updatable,
 });
 
