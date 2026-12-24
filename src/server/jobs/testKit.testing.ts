@@ -184,7 +184,8 @@ export const fakeLookup = (
       return (answer ?? byAddress)(request);
     });
   const layer = Layer.succeed(PageLookup, {
-    resolve: ask,
+    // A job's lookup is never refused as busy; an `answer` that is one is a test's mistake.
+    resolve: (request) => ask(request).pipe(Effect.catchTag("LookupBusy", Effect.die)),
     // A file is probed, and an address yt-dlp does not know is a file too.
     inspect: (request) =>
       ask(request).pipe(

@@ -320,6 +320,18 @@ beforeAll(() => {
           { headers: { "content-type": TYPES["m3u8"] ?? "" } },
         );
       }
+      // A file yt-dlp's own request never gets an answer about; a ranged one does.
+      if (url.pathname === "/slow.bin") {
+        return incoming.headers.get("range") === "bytes=0-0"
+          ? new Response("x", {
+              status: 206,
+              headers: {
+                "content-range": "bytes 0-0/123456",
+                "content-type": "application/x-thing",
+              },
+            })
+          : new Promise<Response>(() => {});
+      }
       // Never answers, so the lookup's time runs out.
       if (url.pathname === "/stall.html") return new Promise<Response>(() => {});
       // Files for the probe: one that honours a range, one that does not, a named one, redirects.
@@ -499,13 +511,13 @@ describe.skipIf(!REAL)("lookups with the real yt-dlp", () => {
   });
 
   test("a page that never answers is stopped after its time, with nothing left running", async () => {
-    const { resolve, close } = await lookupWith({
+    const { inspect, close } = await lookupWith({
       timeoutSeconds: 2,
       concurrent: 2,
       outputBytes: 1 << 20,
     });
     const started = Date.now();
-    const found = await resolve(address("/stall.html"));
+    const found = await inspect(address("/stall.html"));
     await close();
     expect(Date.now() - started).toBeLessThan(10_000);
     expect(found).toMatchObject({
@@ -515,19 +527,37 @@ describe.skipIf(!REAL)("lookups with the real yt-dlp", () => {
     expect(lookupFolders()).toEqual([]);
   });
 
-  test("only so many run at once; the next is refused as busy", async () => {
-    const { resolve, close } = await lookupWith({
+  test("out of time for a job, an address that is a file is still downloaded", async () => {
+    const { resolve, inspect, close } = await lookupWith({
+      timeoutSeconds: 2,
+      concurrent: 2,
+      outputBytes: 1 << 20,
+    });
+    const forJob = await resolve(address("/slow.bin"));
+    // A person is told instead: the file is still theirs to add.
+    const forPerson = await inspect(address("/slow.bin"));
+    await close();
+    expect(forJob).toMatchObject({
+      success: { engine: "aria2", suggestedName: "slow.bin", file: { sizeBytes: 123_456 } },
+    });
+    expect(forPerson).toMatchObject({ failure: { _tag: "LookupFailed", kind: "failed" } });
+    expect(lookupProcesses()).toEqual([]);
+  });
+
+  test("only so many previews run at once; a job's lookup is not one of them", async () => {
+    const { resolve, inspect, close } = await lookupWith({
       timeoutSeconds: 3,
       concurrent: 1,
       outputBytes: 1 << 20,
     });
-    const first = resolve(address("/stall.html"));
+    const first = inspect(address("/stall.html"));
     await Bun.sleep(300);
-    const second = await resolve(address("/concert.html"));
+    expect(await resolve(address("/concert.html"))).toMatchObject({ success: { engine: "ytdlp" } });
+    const second = await inspect(address("/concert.html"));
     expect(second).toMatchObject({ failure: { _tag: "LookupBusy", limit: 1 } });
     await first;
     // Its slot is free again.
-    expect(await resolve(address("/concert.html"))).toMatchObject({ success: { engine: "ytdlp" } });
+    expect(await inspect(address("/concert.html"))).toMatchObject({ success: { engine: "ytdlp" } });
     await close();
   });
 

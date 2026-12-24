@@ -321,6 +321,9 @@ export const fileAnswer = (url: string, probed: Probed, fallbackName = ""): Reso
   };
 };
 
+/** A content type that is a web page, not a file. */
+const WEB_PAGE = /^(text\/html|application\/xhtml\+xml)$/;
+
 /** yt-dlp's reason when no extractor knows the address. */
 const UNSUPPORTED = /Unsupported URL/i;
 
@@ -469,7 +472,8 @@ export interface LookupBounds {
 
 /**
  * {@link PageLookup} over yt-dlp, behind the guard proxy. At most
- * {@link LOOKUP_LIMITS} run at once; each is stopped after its time.
+ * {@link LOOKUP_LIMITS} previews run at once, besides the jobs' own lookups;
+ * each is stopped after its time.
  */
 export const makePageLookup = (
   options: YtdlpSource,
@@ -504,6 +508,9 @@ export const makePageLookup = (
     () => Effect.sync(() => void (running -= 1)),
   );
 
+  /** Lookups that ran out of time, which a job may still download as a file. */
+  const timedOut = new WeakSet<LookupFailed>();
+
   const run = (input: LookupInput) =>
     Effect.acquireUseRelease(
       // The programs as they are now, as for a download.
@@ -528,12 +535,14 @@ export const makePageLookup = (
       Effect.timeoutOrElse({
         duration: `${bounds.timeoutSeconds} seconds`,
         orElse: () =>
-          Effect.fail(
-            new LookupFailed({
+          Effect.suspend(() => {
+            const failure = new LookupFailed({
               kind: "failed",
               reason: `The page took longer than ${bounds.timeoutSeconds} seconds to look up`,
-            }),
-          ),
+            });
+            timedOut.add(failure);
+            return Effect.fail(failure);
+          }),
       }),
     );
 
@@ -552,7 +561,7 @@ export const makePageLookup = (
         cookies: request.cookies,
       };
       const answer = Effect.gen(function* () {
-        const outcome = yield* Effect.scoped(slot.pipe(Effect.andThen(run(input))));
+        const outcome = yield* run(input);
         if (outcome.kind === "failure") return yield* outcome.failure;
         const info = yield* Effect.try({
           try: (): unknown => JSON.parse(outcome.output),
@@ -577,12 +586,35 @@ export const makePageLookup = (
     );
   };
 
+  /**
+   * What a job downloads when the lookup ran out of time: the file, when a
+   * probe shows one. A web page, or an address that says nothing, stays a
+   * failure, so a slow video page is never saved as its HTML.
+   */
+  const fileDespite = (failure: LookupFailed, input: LookupInput) =>
+    !timedOut.has(failure)
+      ? Effect.fail(failure)
+      : probe(input).pipe(
+          Effect.flatMap((probed) => {
+            const type = probed.file.contentType?.toLowerCase() ?? null;
+            return type === null || WEB_PAGE.test(type)
+              ? Effect.fail(failure)
+              : Effect.succeed(fileAnswer(input.url, probed));
+          }),
+        );
+
   return {
-    resolve: (request) => lookUp(request).pipe(Effect.flatMap(({ answer }) => answer)),
+    // For a job, which already holds a download slot: not one of the preview's lookups.
+    resolve: (request) =>
+      lookUp(request).pipe(
+        Effect.flatMap(({ input, answer }) =>
+          answer.pipe(Effect.catchTag("LookupFailed", (failure) => fileDespite(failure, input))),
+        ),
+      ),
     inspect: (request) =>
       lookUp(request).pipe(
         Effect.flatMap(({ input, answer }) =>
-          answer.pipe(
+          Effect.scoped(slot.pipe(Effect.andThen(answer))).pipe(
             Effect.flatMap((found) => probedFile(found, input)),
             // Not a page yt-dlp knows, or no yt-dlp: a file, as an `auto` job takes it.
             Effect.catchTag("LookupFailed", (failure) =>

@@ -61,8 +61,6 @@ export interface JobCoreOptions {
   readonly concurrency: number;
   /** First wait before a host that did not resolve is tried again. */
   readonly resolveRetryMillis?: number;
-  /** Wait before an `auto` job asks again for a lookup slot that was busy. */
-  readonly lookupRetryMillis?: number;
   /** Wait before scheduling is tried again after a storage error. */
   readonly storageRetryMillis?: number;
 }
@@ -305,11 +303,6 @@ export const jobCoreLayer = (
             cookies,
           })
           .pipe(
-            // The dashboard's and the extension's lookups hold the slots now and then: wait a turn.
-            Effect.retry({
-              schedule: Schedule.spaced(options.lookupRetryMillis ?? 1000),
-              while: (error) => error._tag === "LookupBusy",
-            }),
             Effect.map(({ engine: found }) => found),
             Effect.catchTags({
               LookupFailed: (failure) =>
@@ -317,7 +310,6 @@ export const jobCoreLayer = (
                   ? Effect.succeed<Engine>("aria2")
                   : Effect.fail(new EngineError({ reason: failure.reason })),
               UrlRefused: ({ reason }) => Effect.fail(new EngineError({ reason })),
-              LookupBusy: () => Effect.fail(new EngineError({ reason: "Hoard is busy" })),
             }),
             Effect.flatMap((found) =>
               save(record.id, {

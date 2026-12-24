@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Effect, Layer, Stream } from "effect";
 
 import { DEFAULT_MEDIA, type JobState } from "../../domain/Job.ts";
-import { LookupBusy, type Resolved } from "../../domain/Resolve.ts";
+import type { Resolved } from "../../domain/Resolve.ts";
 import { logText } from "../testing.ts";
 
 import { hostGuardLayer, type Lookup } from "./hostGuard.ts";
@@ -76,7 +76,6 @@ const setup = (
         concurrency: options.concurrency ?? 3,
         resolveRetryMillis: 5,
         storageRetryMillis: 5,
-        lookupRetryMillis: 5,
       }).pipe(
         Layer.provide(engine.layer),
         Layer.provide(pages.layer),
@@ -485,20 +484,6 @@ describe("auto jobs", () => {
       _tag: "UrlRefused",
       reason: "Video and sound choices are only for streaming sites",
     });
-  });
-
-  test("wait their turn while the lookups are busy", async () => {
-    let busy = 3;
-    const { engine, pages, start, create } = setup({
-      lookup: () =>
-        busy-- > 0
-          ? Effect.fail(new LookupBusy({ limit: 2 }))
-          : Effect.succeed({ ...TEST_PAGE, engine: "aria2" as const }),
-    });
-    const jobs = start();
-    const job = await create(jobs, "file.iso", { engine: "auto" });
-    await eventually(() => engine.running.has(job.id));
-    expect(pages.asked).toHaveLength(4);
   });
 
   test("can be paused while being looked up, and are looked up again on resume", async () => {
