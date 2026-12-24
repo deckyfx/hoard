@@ -196,23 +196,30 @@ const moveExclusive = (source: string, target: string): boolean => {
  * Moves the finished file into the download folder under a free name and
  * removes the staging folder. Synchronous, so it cannot be interrupted halfway.
  * Calling it again, even after a crash, reports the same file.
+ *
+ * @param staging - The job's staging folder.
+ * @param directory - The download folder.
+ * @param from - The folder inside `staging` that holds the one finished file:
+ *   `staging` itself for aria2, its `out` folder for yt-dlp, whose work files
+ *   stay beside it.
  */
 export const publishStaged = (
   staging: string,
   directory: string,
+  from: string = staging,
 ): { readonly fileName: string; readonly sizeBytes: number } => {
-  const entries = stagedEntries(staging);
+  const entries = stagedEntries(from);
   const [entry, ...others] = entries;
   const earlier = recordedFile(staging);
   if (
     earlier &&
-    (entry === undefined || sameFile(join(staging, entry), join(directory, earlier.fileName)))
+    (entry === undefined || sameFile(join(from, entry), join(directory, earlier.fileName)))
   ) {
     dropStaging(staging);
     return earlier;
   }
   if (entry === undefined || others.length > 0) throw new Error("The download left no single file");
-  const source = join(staging, entry);
+  const source = join(from, entry);
   const stats = lstatSync(source);
   if (!stats.isFile()) throw new Error("The download is not a regular file");
 

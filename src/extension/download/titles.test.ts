@@ -7,6 +7,8 @@ import { CONFIRM_TITLE, progressTitle } from "./titles.ts";
 const job = (state: JobState): Job => ({
   id: "j1",
   url: "https://a.example/f.zip",
+  engine: "aria2",
+  media: null,
   fileName: "f.zip",
   state,
   tags: [],

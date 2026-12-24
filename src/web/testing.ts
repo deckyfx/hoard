@@ -44,6 +44,8 @@ export const DESKTOP_KEY_ID = 2;
 /** A job with plain defaults; `id` and what the test cares about are given. */
 export const job = (fields: Partial<Job> & Pick<Job, "id">): Job => ({
   url: `https://files.example.com/${fields.id}.iso`,
+  engine: "aria2",
+  media: null,
   fileName: null,
   state: "queued",
   tags: [],
@@ -125,6 +127,8 @@ const seededJobs = (seed: ReadonlyArray<Job>, missing: ReadonlySet<string>) =>
           const created: Job = job({
             id: crypto.randomUUID(),
             url: input.url,
+            engine: input.engine ?? "aria2",
+            media: input.media ?? null,
             fileName: input.fileName ?? null,
             tags: [...input.tags],
             createdAt: new Date().toISOString(),

@@ -2,7 +2,7 @@ import { connect, createServer, type Socket } from "node:net";
 
 import type { HostGuard } from "../jobs/hostGuard.ts";
 
-/** Longest request head accepted from aria2. */
+/** Longest request head accepted from a downloader. */
 const MAX_HEAD_BYTES = 8192;
 
 /** Time allowed to open one connection. */
@@ -65,11 +65,53 @@ const reply = (client: Socket, status: string): void => {
   client.end(`HTTP/1.1 ${status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
 };
 
+/** Headers that belong to the hop to the proxy, or that the forwarded request sets itself. */
+const HOP_HEADERS = /^(proxy-authorization|proxy-connection|connection|keep-alive|host)\s*:/i;
+
+/** Where a request asks to go, and for a plain-HTTP one, the head to send there. */
+interface Target {
+  readonly hostname: string;
+  readonly port: number;
+  /** `null` for a `CONNECT` tunnel, whose bytes pass untouched. */
+  readonly head: string | null;
+}
+
 /**
- * Starts the proxy on an ephemeral loopback port. aria2 sends every request,
- * redirects included, through `CONNECT`, so each host is checked here and the
- * connection goes to the address that was checked (no DNS rebinding). The proxy
- * copies bytes and never reads or stores what passes through.
+ * Reads where a request goes: `CONNECT host:port` (aria2, and yt-dlp for
+ * https), or a plain-HTTP request in absolute form, `GET http://host/path`
+ * (yt-dlp for http). The latter is rewritten for the origin server: its path
+ * only, its own `Host`, no proxy credentials, and `Connection: close` so the
+ * connection serves this one request and the next one is checked anew.
+ */
+const readTarget = (requestLine: string, headers: ReadonlyArray<string>): Target | null => {
+  const tunnel = /^CONNECT (\S+):(\d{1,5}) HTTP\/1\.[01]$/.exec(requestLine);
+  if (tunnel) {
+    const [, authority = "", port = ""] = tunnel;
+    const hostname = URL.parse(`http://${authority}`)?.hostname;
+    return hostname ? { hostname, port: Number(port), head: null } : null;
+  }
+  const plain = /^([A-Z]+) (http:\/\/\S+) HTTP\/1\.[01]$/.exec(requestLine);
+  const [, method = "", address = ""] = plain ?? [];
+  const url = URL.parse(address);
+  if (!plain || !url || url.protocol !== "http:" || url.username || url.password) return null;
+  const head = [
+    `${method} ${url.pathname}${url.search} HTTP/1.1`,
+    `Host: ${url.host}`,
+    ...headers.filter((header) => header !== "" && !HOP_HEADERS.test(header)),
+    "Connection: close",
+    "",
+    "",
+  ].join("\r\n");
+  return { hostname: url.hostname, port: Number(url.port || 80), head };
+};
+
+/**
+ * Starts the proxy on an ephemeral loopback port. Every request, redirects
+ * included, comes here: aria2's through `CONNECT`, yt-dlp's through `CONNECT`
+ * for https and as plain-HTTP requests for http. So each host is checked here
+ * and the connection goes to the address that was checked (no DNS rebinding).
+ * The proxy copies bytes and never stores what passes through; of a plain-HTTP
+ * request it reads only the head, to send it on.
  */
 export const startGuardProxy = async (guard: HostGuard["Service"]): Promise<GuardProxy> => {
   const sessions = new Map<string, Session>();
@@ -87,10 +129,11 @@ export const startGuardProxy = async (guard: HostGuard["Service"]): Promise<Guar
     const session = sessions.get(password);
     if (!session) return reply(client, "407 Proxy Authentication Required");
 
-    const target = /^CONNECT (\S+):(\d{1,5}) HTTP\/1\.[01]$/.exec(requestLine);
-    const [, authority, port] = target ?? [];
-    const hostname = authority && URL.parse(`http://${authority}`)?.hostname;
-    if (!hostname || !port) return reply(client, "400 Bad Request");
+    const target = readTarget(requestLine, headers);
+    if (target === null || target.port < 1 || target.port > 65_535) {
+      return reply(client, "400 Bad Request");
+    }
+    const { hostname, port } = target;
 
     const verdict = await guard.check(hostname);
     if (verdict.status !== "allowed") {
@@ -109,7 +152,7 @@ export const startGuardProxy = async (guard: HostGuard["Service"]): Promise<Guar
     let upstream: Socket | null = null;
     for (const address of verdict.addresses) {
       if (over()) break;
-      upstream = await dial(address, Number(port), session.sockets);
+      upstream = await dial(address, port, session.sockets);
       if (upstream) break;
     }
     if (over()) {
@@ -130,7 +173,12 @@ export const startGuardProxy = async (guard: HostGuard["Service"]): Promise<Guar
       session.sockets.delete(client);
       session.sockets.delete(server);
     });
-    client.write("HTTP/1.1 200 Connection established\r\n\r\n");
+    if (target.head === null) {
+      client.write("HTTP/1.1 200 Connection established\r\n\r\n");
+    } else {
+      // The origin closes after its answer; the client then sees the end of it.
+      server.write(target.head, "latin1");
+    }
     if (rest.length > 0) server.write(rest);
     // `pipe` applies backpressure in both directions.
     client.pipe(server);

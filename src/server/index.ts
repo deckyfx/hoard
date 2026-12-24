@@ -1,4 +1,4 @@
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 
 import { Effect, Layer, ManagedRuntime } from "effect";
 
@@ -63,6 +63,13 @@ const main = async (args: ReadonlyArray<string>): Promise<void> => {
         downloadDir: envConfig.DOWNLOAD_DIR,
         secret,
         aria2cPath: tools.aria2.path,
+        ytdlp: {
+          ytdlpPath: tools.ytdlp.path,
+          ffmpegPath: tools.ffmpeg.path,
+          quickjsPath: tools.quickjs.path,
+          // Shared by all jobs, beside the database, so it outlives image updates.
+          cacheDir: join(dataDir, "cache", "yt-dlp"),
+        },
         allowedHosts: envConfig.ALLOWED_HOSTS,
         concurrency: envConfig.MAX_CONCURRENT,
       }),

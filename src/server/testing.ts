@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { Effect, Layer, ManagedRuntime, Stream } from "effect";
 
-import { InvalidJobState, type Job, JobNotFound, type JobState } from "../domain/Job.ts";
+import {
+  DEFAULT_MEDIA,
+  InvalidJobState,
+  type Job,
+  JobNotFound,
+  type JobState,
+} from "../domain/Job.ts";
 import type { ToolList } from "../domain/Tools.ts";
 import { hashSecret } from "./auth/secret.ts";
 import { type Storage, storageContext } from "./db/index.ts";
@@ -149,6 +155,8 @@ const fakeJobs = Layer.sync(Jobs, () => {
         const job: Job = {
           id: crypto.randomUUID(),
           url: input.url,
+          engine: input.engine ?? "aria2",
+          media: input.engine === "ytdlp" ? (input.media ?? DEFAULT_MEDIA) : null,
           fileName: input.fileName ?? null,
           state: "queued",
           tags: input.tags,

@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { Effect, Layer, Stream } from "effect";
 
-import type { JobState } from "../../domain/Job.ts";
+import { DEFAULT_MEDIA, type JobState } from "../../domain/Job.ts";
 import { logText } from "../testing.ts";
 
 import { hostGuardLayer, type Lookup } from "./hostGuard.ts";
@@ -99,9 +99,11 @@ describe("creating a job", () => {
       "createdBy",
       "createdByKeyId",
       "doneBytes",
+      "engine",
       "error",
       "fileName",
       "id",
+      "media",
       "sizeBytes",
       "speedBps",
       "state",
@@ -284,6 +286,71 @@ describe("running jobs", () => {
     expect(failed.error).toBe("The server has no such file");
     expect(engine.discarded).toEqual([job.id]);
     expect(repository.records.get(job.id)?.cookies).toBeNull();
+  });
+});
+
+describe("yt-dlp jobs", () => {
+  test("start by being looked up, and follow the engine's phase to done", async () => {
+    const { repository, engine, start, create } = setup();
+    const jobs = start();
+    const job = await create(jobs, "watch?v=abc", { engine: "ytdlp" });
+    expect(job).toMatchObject({ engine: "ytdlp", media: { kind: "video", maxHeight: null } });
+    await eventually(() => engine.running.has(job.id));
+    expect(repository.records.get(job.id)?.state).toBe("resolving");
+    expect(engine.started[0]).toMatchObject({ engine: "ytdlp", media: DEFAULT_MEDIA });
+
+    const phases = [
+      { phase: "downloading", doneBytes: 10 },
+      { phase: "post-processing", doneBytes: 100 },
+    ] as const;
+    for (const { phase, doneBytes } of phases) {
+      engine.progress(job.id, {
+        phase,
+        fileName: "Clip.mp4",
+        sizeBytes: 100,
+        doneBytes,
+        speedBps: 0,
+      });
+      await eventually(() => repository.records.get(job.id)?.state === phase);
+    }
+    engine.complete(job.id);
+    await jobs.until(job.id, (next) => next.state === "done");
+  });
+
+  test("keep their choices, and an aria2 job has none", async () => {
+    const { engine, start, create } = setup();
+    const jobs = start();
+    const audio = { kind: "audio", maxHeight: null } as const;
+    const song = await create(jobs, "watch?v=song", { engine: "ytdlp", media: audio });
+    const file = await create(jobs, "file.iso");
+    await eventually(() => engine.started.length === 2);
+    expect(song.media).toEqual(audio);
+    expect(file).toMatchObject({ engine: "aria2", media: null });
+    expect(engine.started.find((one) => one.jobId === file.id)).toMatchObject({
+      engine: "aria2",
+      media: null,
+    });
+  });
+
+  test("still running after a restart are queued again and continue", async () => {
+    const { repository, engine, start, create } = setup();
+    const first = start();
+    const job = await create(first, "watch?v=abc", { engine: "ytdlp" });
+    await eventually(() => engine.running.has(job.id));
+    engine.progress(job.id, {
+      phase: "post-processing",
+      fileName: null,
+      sizeBytes: 5,
+      doneBytes: 5,
+      speedBps: 0,
+    });
+    await eventually(() => repository.records.get(job.id)?.state === "post-processing");
+    await first.dispose();
+    engine.started.length = 0;
+
+    start();
+    await eventually(() => engine.running.has(job.id));
+    expect(repository.records.get(job.id)?.state).toBe("resolving");
   });
 });
 

@@ -21,7 +21,9 @@ import {
   type CreateJob,
   FileRefused,
   InvalidJobState,
+  DEFAULT_MEDIA,
   isFinished,
+  isRunning,
   type Job,
   JobNotFound,
   type JobState,
@@ -87,6 +89,8 @@ const saved = (job: Job): Change => ({ _tag: "Saved", job });
 const toJob = (record: JobRecord | ListedJob): Job => ({
   id: record.id,
   url: record.url,
+  engine: record.engine,
+  media: record.media,
   fileName: record.fileName,
   state: record.state,
   tags: record.tags,
@@ -104,9 +108,6 @@ const toJob = (record: JobRecord | ListedJob): Job => ({
  * as a URL or cookie, so only the error's class name is used.
  */
 const defectKind = (defect: unknown): string => (defect instanceof Error ? defect.name : "defect");
-
-/** States in which a job was running when the server stopped. */
-const INTERRUPTED: ReadonlyArray<JobState> = ["downloading", "resolving", "post-processing"];
 
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
@@ -139,6 +140,9 @@ const validate = (input: CreateJob): Effect.Effect<URL, UrlRefused> => {
   // The job's URL is stored and shown to clients as it is.
   if (url.username || url.password)
     return refuse("The URL must not contain a user name or password");
+  if (input.media !== undefined && input.engine !== "ytdlp") {
+    return refuse("Video and sound choices are only for streaming sites");
+  }
   return Effect.succeed(url);
 };
 
@@ -207,6 +211,8 @@ export const jobCoreLayer = (
       ): EngineRequest => ({
         jobId: record.id,
         url: record.url,
+        engine: record.engine,
+        media: record.media,
         directory: downloadDir,
         fileName: record.fileName,
         referer: record.referer,
@@ -253,7 +259,14 @@ export const jobCoreLayer = (
         );
 
       /** What an engine's snapshot changes in a job. */
-      const progressPatch = ({ fileName, sizeBytes, doneBytes, speedBps }: EngineProgress) => ({
+      const progressPatch = ({
+        phase,
+        fileName,
+        sizeBytes,
+        doneBytes,
+        speedBps,
+      }: EngineProgress) => ({
+        ...(phase === undefined ? {} : { state: phase }),
         doneBytes,
         speedBps,
         ...(fileName === null ? {} : { fileName }),
@@ -407,7 +420,7 @@ export const jobCoreLayer = (
           for (const id of unrecorded.keys()) yield* flush(id);
           for (const id of stranded) {
             const record = yield* repository.find(id);
-            if (Option.isSome(record) && record.value.state === "downloading" && !active.has(id)) {
+            if (Option.isSome(record) && isRunning(record.value.state) && !active.has(id)) {
               yield* save(id, { state: "queued", speedBps: 0 });
             }
             stranded.delete(id);
@@ -416,7 +429,9 @@ export const jobCoreLayer = (
           for (const record of yield* repository.list) {
             if (active.size >= options.concurrency) return;
             if (record.state !== "queued" || active.has(record.id)) continue;
-            yield* startRun(yield* save(record.id, { state: "downloading", error: null }));
+            // A page has to be looked up before its transfer starts; a file's starts at once.
+            const state = record.engine === "ytdlp" ? "resolving" : "downloading";
+            yield* startRun(yield* save(record.id, { state, error: null }));
           }
         }),
       );
@@ -448,7 +463,7 @@ export const jobCoreLayer = (
             Effect.gen(function* () {
               yield* flush(id);
               const record = yield* repository.find(id);
-              if (Option.isNone(record) || record.value.state !== "downloading") return false;
+              if (Option.isNone(record) || !isRunning(record.value.state)) return false;
               yield* startRun(record.value);
               return true;
             }).pipe(
@@ -516,7 +531,7 @@ export const jobCoreLayer = (
           yield* discard(record).pipe(
             Effect.catchCause(() => Effect.logError(`Job ${record.id}: could not tidy up`)),
           );
-        } else if (INTERRUPTED.includes(record.state)) {
+        } else if (isRunning(record.state)) {
           // Stopped after the last byte: finish it before anything can change it.
           // One job's unreadable files, or a refused write, must not keep the
           // server from starting: the outcome is held and written later.
@@ -560,6 +575,8 @@ export const jobCoreLayer = (
             const record: JobRecord = {
               id,
               url: url.href,
+              engine: input.engine ?? "aria2",
+              media: input.engine === "ytdlp" ? (input.media ?? DEFAULT_MEDIA) : null,
               fileName: input.fileName ? sanitizeFileName(input.fileName) : null,
               state: "queued",
               tags: [...new Set(input.tags.map((tag) => tag.trim()).filter(Boolean))],

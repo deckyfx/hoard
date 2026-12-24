@@ -34,6 +34,19 @@ const createBody = t.Object({
       maxItems: 32,
     }),
   ),
+  /** `aria2` when left out; `ytdlp` for a page of a streaming site. */
+  engine: t.Optional(t.Union([t.Literal("aria2"), t.Literal("ytdlp")])),
+  /** Only with `ytdlp`: what to take. Turned into yt-dlp's options by the server. */
+  media: t.Optional(
+    t.Object(
+      {
+        kind: t.Union([t.Literal("video"), t.Literal("audio")]),
+        // The heights of MAX_HEIGHTS; the service's type stops them from drifting apart.
+        maxHeight: t.Union([t.Null(), t.Literal(1080), t.Literal(720), t.Literal(480)]),
+      },
+      { additionalProperties: false },
+    ),
+  ),
   referer: t.Optional(line),
   userAgent: t.Optional(line),
   cookies: t.Optional(

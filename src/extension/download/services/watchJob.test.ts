@@ -10,6 +10,8 @@ import { type Watched, watchJob } from "./watchJob.ts";
 const job = (state: JobState, doneBytes = 0): Job => ({
   id: "j1",
   url: "https://a.example/f.zip",
+  engine: "aria2",
+  media: null,
   fileName: "f.zip",
   state,
   tags: [],

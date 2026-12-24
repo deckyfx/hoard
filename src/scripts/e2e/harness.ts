@@ -1,6 +1,6 @@
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { Subprocess } from "bun";
 
 /** The repository root, found from this file so the script runs from any folder. */
@@ -112,6 +112,30 @@ export const findAria2 = (): string => {
     Bun.which("aria2c") ??
     fail("no aria2c found. Run src/scripts/fetch-tools.sh, or set ARIA2C_PATH.")
   );
+};
+
+/** yt-dlp, ffmpeg and QuickJS-NG for the streaming-site step, as `fetch-tools.sh` puts them in `.tools/`. */
+export interface MediaTools {
+  readonly ytdlp: string;
+  readonly ffmpeg: string;
+  readonly qjs: string;
+}
+
+/**
+ * {@link MediaTools} from `.tools/` in the repository or a folder above it (a
+ * worktree's tools may be the main checkout's); `null` when one is missing,
+ * and that step is skipped.
+ */
+export const findMediaTools = (): MediaTools | null => {
+  for (let folder = REPO_ROOT; folder !== dirname(folder); folder = dirname(folder)) {
+    const tools = {
+      ytdlp: join(folder, ".tools/yt-dlp/yt-dlp"),
+      ffmpeg: join(folder, ".tools/ffmpeg/bin/ffmpeg"),
+      qjs: join(folder, ".tools/quickjs/qjs"),
+    };
+    if (Object.values(tools).every((path) => existsSync(path))) return tools;
+  }
+  return null;
 };
 
 /** Asks the system for a port that is free right now. */

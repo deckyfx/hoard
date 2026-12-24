@@ -51,6 +51,8 @@ const run = <A, E>(program: Effect.Effect<A, E, Storage>): Promise<A> =>
 const record = (id: string, fields: Partial<JobRecord> = {}): JobRecord => ({
   id,
   url: `https://example.com/${id}`,
+  engine: "aria2",
+  media: null,
   fileName: null,
   state: "queued",
   tags: ["a", "b"],
@@ -85,6 +87,17 @@ describe("JobRepository", () => {
     const found = await run(JobRepository.use((jobs) => jobs.find("one")));
     expect(Option.getOrThrow(found)).toEqual(stored);
     expect(Option.isNone(await run(JobRepository.use((jobs) => jobs.find("two"))))).toBe(true);
+  });
+
+  test("keeps a yt-dlp job's engine and choices, in finding and listing", async () => {
+    const media = { kind: "video", maxHeight: 720 } as const;
+    const stored = record("stream", { engine: "ytdlp", media });
+    await run(JobRepository.use((jobs) => jobs.insert(stored)));
+
+    const found = await run(JobRepository.use((jobs) => jobs.find("stream")));
+    expect(Option.getOrThrow(found)).toMatchObject({ engine: "ytdlp", media });
+    const listed = await run(JobRepository.use((jobs) => jobs.list));
+    expect(listed.find((job) => job.id === "stream")).toMatchObject({ engine: "ytdlp", media });
   });
 
   test("lists oldest first, in insertion order when times are equal", async () => {

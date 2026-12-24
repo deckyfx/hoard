@@ -3,6 +3,8 @@ import { describe, expect, test } from "bun:test";
 import { Effect } from "effect";
 import { Locator } from "effect/ui/testing";
 
+import { Jobs } from "../../../server/ports/Jobs.ts";
+
 import { EVERY_STATE, eventually } from "../../testing.ts";
 import {
   addDialog,
@@ -19,6 +21,9 @@ import {
   search,
   tags,
 } from "../testing.ts";
+
+/** The top bar's Add URL; a phone layout has a floating one too. */
+const addUrl = Locator.inside(Locator.className("top-bar"), button("Add URL"));
 
 describe("Downloads: adding a link", () => {
   test("Add URL opens the dialog; it adds, closes, and lights up the new row", () =>
@@ -42,6 +47,60 @@ describe("Downloads: adding a link", () => {
         // Opened again, it starts blank.
         yield* page.click(button("Add URL"));
         yield* page.expect(address).toHaveValue("");
+      }),
+    ));
+
+  test("a streaming site takes the sound only, or the video up to a height", () =>
+    play({}, (server, page) =>
+      Effect.gen(function* () {
+        const created = () =>
+          server.runtime.runPromise(Jobs.use((jobs) => jobs.list)).then((list) => list[0]);
+        const radio = (name: string) => role("radio", { name });
+
+        yield* page.click(addUrl);
+        // A direct file has nothing to choose.
+        yield* page.expect(radio("Direct file")).toBeChecked();
+        yield* page.expect(radio("Video with sound")).toBeAbsent();
+        yield* page.click(radio("Streaming site, such as YouTube"));
+        yield* page.expect(radio("Video with sound")).toBeChecked();
+        yield* page.expect(radio("Best")).toBeChecked();
+        yield* page.click(radio("Sound only, for music"));
+        // Quality is for video only.
+        yield* page.expect(radio("Best")).toBeAbsent();
+        yield* page.type(address, "https://www.youtube.com/watch?v=abc");
+        yield* page.click(button("Add download"));
+        yield* eventually(page.expect(addDialog).toBeAbsent());
+        expect(yield* Effect.promise(created)).toMatchObject({
+          engine: "ytdlp",
+          media: { kind: "audio", maxHeight: null },
+        });
+
+        // The choice is kept for the next add.
+        yield* page.click(addUrl);
+        yield* page.expect(radio("Sound only, for music")).toBeChecked();
+        yield* page.click(radio("Video with sound"));
+        yield* page.click(radio("720p"));
+        yield* page.type(address, "https://www.youtube.com/watch?v=def");
+        yield* page.click(button("Add download"));
+        yield* eventually(page.expect(addDialog).toBeAbsent());
+        expect(yield* Effect.promise(created)).toMatchObject({
+          engine: "ytdlp",
+          media: { kind: "video", maxHeight: 720 },
+        });
+      }),
+    ));
+
+  test("a direct file is sent without choices", () =>
+    play({}, (server, page) =>
+      Effect.gen(function* () {
+        yield* page.click(addUrl);
+        yield* page.type(address, "https://example.com/files/big.iso");
+        yield* page.click(button("Add download"));
+        yield* eventually(page.expect(addDialog).toBeAbsent());
+        const [job] = yield* Effect.promise(() =>
+          server.runtime.runPromise(Jobs.use((jobs) => jobs.list)),
+        );
+        expect(job).toMatchObject({ engine: "aria2", media: null });
       }),
     ));
 

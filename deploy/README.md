@@ -218,6 +218,8 @@ version and whether it works, read once as Hoard starts.
   its release. They come from fixed official
   GitHub releases, pinned with their SHA-256 sums as `ARG` lines in the `Dockerfile`; the build
   fails if a download does not match. Updating them from the Tools page comes later.
+  yt-dlp keeps its cache (site player code, solved challenges) in `/data/cache/yt-dlp`, beside
+  the database, shared by all jobs. A missing or broken yt-dlp fails only the jobs that need it.
 
 To use your own copy instead, set `ARIA2C_PATH`, `YTDLP_PATH`, `FFMPEG_PATH` (the ffmpeg program,
 or the folder holding ffmpeg and ffprobe, directly or in `bin/`) or `QJS_PATH`; the Tools page

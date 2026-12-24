@@ -508,6 +508,8 @@ describe("progress streams of a session", () => {
   const job: Job = {
     id: "j1",
     url: "https://example.com/a",
+    engine: "aria2",
+    media: null,
     fileName: null,
     state: "downloading",
     tags: [],
@@ -850,6 +852,8 @@ describe("progress streams and a second connection to the database", () => {
   const streamJob: Job = {
     id: "j1",
     url: "https://example.com/a",
+    engine: "aria2",
+    media: null,
     fileName: null,
     state: "downloading",
     tags: [],
