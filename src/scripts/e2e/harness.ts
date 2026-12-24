@@ -138,6 +138,22 @@ export const findMediaTools = (): MediaTools | null => {
   return null;
 };
 
+/**
+ * Kills every yt-dlp whose command line names `folder`, the run's own fresh
+ * temporary folder, with its process group: yt-dlp leads its own group, so
+ * this also stops the ffmpeg or QuickJS it started. Nothing outside this run matches.
+ */
+export const stopYtdlp = (folder: string): void => {
+  const found = Bun.spawnSync(["pgrep", "-f", `yt-dlp.*${folder}`]).stdout.toString();
+  for (const pid of found.split("\n").filter((line) => /^\d+$/.test(line))) {
+    try {
+      process.kill(-Number(pid), "SIGKILL");
+    } catch {
+      // Its group is gone already.
+    }
+  }
+};
+
 /** Asks the system for a port that is free right now. */
 export const freePort = (): number => {
   const probe = Bun.serve({ port: 0, fetch: () => new Response() });

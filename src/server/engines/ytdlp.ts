@@ -38,6 +38,12 @@ export interface YtdlpOptions {
 /** How long yt-dlp gets to stop, keeping its partial files, before it is killed. */
 const STOP_TIMEOUT_MS = 10_000;
 
+/** yt-dlp's exit status when `--break-match-filters` refused the page: here, a live stream. */
+const EXIT_FILTERED = 101;
+
+/** Why a live stream is refused. */
+const LIVE_REFUSED = "Live streams can't be downloaded yet";
+
 /** Longest failure reason kept from yt-dlp's own output. */
 const MAX_REASON = 300;
 
@@ -127,11 +133,17 @@ export const ytdlpArguments = (
     "/dev/fd/4",
     ...(hasCookies ? ["--cookies", "/dev/fd/3"] : []),
     "--no-playlist",
+    // A live stream would be fetched by ffmpeg, not yt-dlp, with the cookies on
+    // its command line; it is refused before anything is fetched.
+    "--break-match-filters",
+    "!is_live",
     "--color",
     "never",
     "--newline",
     "--no-mtime",
-    // Every transfer by yt-dlp itself, so all of it goes through the proxy.
+    // yt-dlp's own downloader for every protocol it has one for (http, HLS,
+    // DASH), so those transfers go through the proxy and keep the cookies off
+    // any command line; live streams, which it would hand to ffmpeg, are refused above.
     "--downloader",
     "native",
     "--abort-on-unavailable-fragments",
@@ -367,10 +379,17 @@ const launch = (
   };
 
   const done = (async (): Promise<Outcome> => {
-    await Promise.all([eachLine(child.stdout, onLine), eachLine(child.stderr, onLine)]);
+    const reading = Promise.all([eachLine(child.stdout, onLine), eachLine(child.stderr, onLine)]);
     const status = await child.exited;
+    // What yt-dlp started (ffmpeg, QuickJS) must not outlive it: such a helper
+    // could still hold the staging folder, or the output open so this waits.
+    signalGroup(child, "SIGKILL");
+    await reading;
     const refusal = session.refusal();
     if (status === 0 && refusal === null) return { failure: null, signalled: false };
+    if (status === EXIT_FILTERED && refusal === null) {
+      return { failure: LIVE_REFUSED, signalled: false };
+    }
     return {
       failure:
         refusal ?? lastError ?? session.unreachable() ?? `yt-dlp failed with status ${status}`,
@@ -387,6 +406,8 @@ const launch = (
         await child.exited;
         clearTimeout(forced);
       }
+      // Helpers that outlived yt-dlp are stopped before the staging folder is let go.
+      signalGroup(child, "SIGKILL");
       // The output is only reporting; a failure here must not fail the stop.
       const ended = await done.catch(() => null);
       session.close();

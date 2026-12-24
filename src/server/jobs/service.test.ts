@@ -332,6 +332,34 @@ describe("yt-dlp jobs", () => {
     });
   });
 
+  test("restarted by Apply go back to being looked up, in the same slot", async () => {
+    const { repository, engine, start, create } = setup();
+    const jobs = start();
+    const job = await create(jobs, "watch?v=abc", { engine: "ytdlp" });
+    await eventually(() => engine.running.has(job.id));
+    engine.progress(job.id, {
+      phase: "post-processing",
+      fileName: null,
+      sizeBytes: 5,
+      doneBytes: 5,
+      speedBps: 0,
+    });
+    await eventually(() => repository.records.get(job.id)?.state === "post-processing");
+    const seen: Array<string> = [];
+    const watching = jobs.run((service) =>
+      service.watch(job.id).pipe(
+        Stream.tap((next) => Effect.sync(() => seen.push(next.state))),
+        Stream.takeUntil((next) => next.state === "resolving"),
+        Stream.runDrain,
+      ),
+    );
+
+    expect(await jobs.run((service) => service.restartRunning)).toBe(1);
+    await watching;
+    expect(seen.at(-1)).toBe("resolving");
+    await eventually(() => engine.started.filter((one) => one.jobId === job.id).length === 2);
+  });
+
   test("still running after a restart are queued again and continue", async () => {
     const { repository, engine, start, create } = setup();
     const first = start();

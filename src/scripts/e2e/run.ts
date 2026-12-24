@@ -55,6 +55,7 @@ import {
   requireBuilds,
   step,
   stopAria2,
+  stopYtdlp,
   type Builds,
   type MediaTools,
   waitForAria2Exit,
@@ -266,23 +267,7 @@ const scenario = async (workdir: string, tools: Tools) => {
   hideSecret(site.cookieValue);
   const siteUrl = await site.start();
 
-  // A real clip, served as a streaming site's video file is, for the yt-dlp step.
   let mediaSite: ReturnType<typeof Bun.serve> | undefined;
-  if (tools.media) {
-    const clip = join(workdir, "clip.mp4");
-    const made = Bun.spawnSync([
-      tools.media.ffmpeg,
-      ...["-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=3:size=320x240:rate=25"],
-      ...["-f", "lavfi", "-i", "sine=duration=3", "-c:v", "libx264", "-c:a", "aac", "-shortest"],
-      clip,
-    ]);
-    if (made.exitCode !== 0) fail("ffmpeg could not make the clip for the yt-dlp step");
-    mediaSite = Bun.serve({
-      port: 0,
-      hostname: "127.0.0.1",
-      fetch: () => new Response(Bun.file(clip), { headers: { "content-type": "video/mp4" } }),
-    });
-  }
 
   const port = freePort();
   const address = `http://127.0.0.1:${port}`;
@@ -322,6 +307,22 @@ const scenario = async (workdir: string, tools: Tools) => {
 
   let context: BrowserContext | undefined;
   try {
+    // A real clip, served as a streaming site's video file is, for the yt-dlp step.
+    if (tools.media) {
+      const clip = join(workdir, "clip.mp4");
+      const made = Bun.spawnSync([
+        tools.media.ffmpeg,
+        ...["-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=3:size=320x240:rate=25"],
+        ...["-f", "lavfi", "-i", "sine=duration=3", "-c:v", "libx264", "-c:a", "aac", "-shortest"],
+        clip,
+      ]);
+      if (made.exitCode !== 0) fail("ffmpeg could not make the clip for the yt-dlp step");
+      mediaSite = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        fetch: () => new Response(Bun.file(clip), { headers: { "content-type": "video/mp4" } }),
+      });
+    }
     // No HOARD_SECRET and no key made beforehand: a first start has nothing to prepare.
     await hoard.start();
     step("compiled server is up on an empty folder, with no HOARD_SECRET");
@@ -774,6 +775,8 @@ const scenario = async (workdir: string, tools: Tools) => {
   } finally {
     await context?.close().catch(() => undefined);
     hoard.kill();
+    // A yt-dlp of this run, and what it started, does not stop with a killed Hoard.
+    stopYtdlp(workdir);
     // The folder is removed next, so wait for the aria2 that the killed Hoard leaves behind.
     if (!(await waitForAria2Exit(workdir))) stopAria2(workdir);
     await site.close();

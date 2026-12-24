@@ -464,7 +464,12 @@ export const jobCoreLayer = (
               yield* flush(id);
               const record = yield* repository.find(id);
               if (Option.isNone(record) || !isRunning(record.value.state)) return false;
-              yield* startRun(record.value);
+              // Started again from the beginning: a page is looked up anew.
+              yield* startRun(
+                record.value.engine === "ytdlp"
+                  ? yield* save(id, { state: "resolving" })
+                  : record.value,
+              );
               return true;
             }).pipe(
               Effect.catchCause((cause) => {

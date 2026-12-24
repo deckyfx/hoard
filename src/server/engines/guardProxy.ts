@@ -5,6 +5,9 @@ import type { HostGuard } from "../jobs/hostGuard.ts";
 /** Longest request head accepted from a downloader. */
 const MAX_HEAD_BYTES = 8192;
 
+/** Longest head of an origin's answer to a forwarded plain-HTTP request. */
+const MAX_ANSWER_HEAD_BYTES = 64 * 1024;
+
 /** Time allowed to open one connection. */
 const CONNECT_TIMEOUT_MS = 15_000;
 
@@ -68,12 +71,17 @@ const reply = (client: Socket, status: string): void => {
 /** Headers that belong to the hop to the proxy, or that the forwarded request sets itself. */
 const HOP_HEADERS = /^(proxy-authorization|proxy-connection|connection|keep-alive|host)\s*:/i;
 
+/** Headers of an origin's answer that would keep the client's connection open for another request. */
+const ANSWER_HOP_HEADERS = /^(connection|keep-alive|proxy-connection)\s*:/i;
+
 /** Where a request asks to go, and for a plain-HTTP one, the head to send there. */
 interface Target {
   readonly hostname: string;
   readonly port: number;
   /** `null` for a `CONNECT` tunnel, whose bytes pass untouched. */
   readonly head: string | null;
+  /** The plain-HTTP request's body length, from its `Content-Length`; 0 without one. */
+  readonly bodyBytes: number;
 }
 
 /**
@@ -88,12 +96,21 @@ const readTarget = (requestLine: string, headers: ReadonlyArray<string>): Target
   if (tunnel) {
     const [, authority = "", port = ""] = tunnel;
     const hostname = URL.parse(`http://${authority}`)?.hostname;
-    return hostname ? { hostname, port: Number(port), head: null } : null;
+    return hostname ? { hostname, port: Number(port), head: null, bodyBytes: 0 } : null;
   }
   const plain = /^([A-Z]+) (http:\/\/\S+) HTTP\/1\.[01]$/.exec(requestLine);
   const [, method = "", address = ""] = plain ?? [];
   const url = URL.parse(address);
   if (!plain || !url || url.protocol !== "http:" || url.username || url.password) return null;
+  // Only a body of a stated length can be told apart from a second request after it.
+  if (headers.some((header) => /^transfer-encoding\s*:/i.test(header))) return null;
+  const lengths = headers.flatMap((header) => {
+    const value = /^content-length\s*:\s*(.*)$/i.exec(header)?.[1];
+    return value === undefined ? [] : [value.trim()];
+  });
+  if (lengths.length > 1 || (lengths[0] !== undefined && !/^\d{1,12}$/.test(lengths[0]))) {
+    return null;
+  }
   const head = [
     `${method} ${url.pathname}${url.search} HTTP/1.1`,
     `Host: ${url.host}`,
@@ -102,7 +119,67 @@ const readTarget = (requestLine: string, headers: ReadonlyArray<string>): Target
     "",
     "",
   ].join("\r\n");
-  return { hostname: url.hostname, port: Number(url.port || 80), head };
+  return {
+    hostname: url.hostname,
+    port: Number(url.port || 80),
+    head,
+    bodyBytes: Number(lengths[0] ?? 0),
+  };
+};
+
+/**
+ * Sends one plain-HTTP request to its checked origin and its answer back, and
+ * nothing more: every request must pass the host check, so a client cannot
+ * reuse the connection for another one. The answer's head tells the client
+ * the connection closes after it, whatever the origin says, and any byte past
+ * the request's body is dropped unsent.
+ */
+const forwardOne = (
+  client: Socket,
+  server: Socket,
+  head: string,
+  rest: Buffer,
+  bodyBytes: number,
+): void => {
+  let bodyLeft = bodyBytes;
+  // Bytes past the body are a next request: dropped unsent, never forwarded.
+  const sendBody = (chunk: Buffer) => {
+    const body = chunk.subarray(0, bodyLeft);
+    bodyLeft -= body.length;
+    if (body.length > 0) server.write(body);
+  };
+  server.write(head, "latin1");
+  sendBody(rest);
+  client.on("data", sendBody);
+  client.resume();
+
+  let answer = Buffer.alloc(0);
+  let headSent = false;
+  server.on("data", (chunk: Buffer) => {
+    if (headSent) {
+      // Backpressure: the origin waits while the client is slow to read.
+      if (!client.write(chunk)) {
+        server.pause();
+        client.once("drain", () => server.resume());
+      }
+      return;
+    }
+    answer = Buffer.concat([answer, chunk]);
+    const end = answer.indexOf("\r\n\r\n");
+    if (end < 0) {
+      if (answer.length > MAX_ANSWER_HEAD_BYTES) client.destroy();
+      return;
+    }
+    headSent = true;
+    const lines = answer
+      .toString("latin1", 0, end)
+      .split("\r\n")
+      .filter((line, index) => index === 0 || !ANSWER_HOP_HEADERS.test(line));
+    client.write([...lines, "Connection: close", "", ""].join("\r\n"), "latin1");
+    const body = answer.subarray(end + 4);
+    if (body.length > 0) client.write(body);
+  });
+  server.on("end", () => client.end());
 };
 
 /**
@@ -173,12 +250,11 @@ export const startGuardProxy = async (guard: HostGuard["Service"]): Promise<Guar
       session.sockets.delete(client);
       session.sockets.delete(server);
     });
-    if (target.head === null) {
-      client.write("HTTP/1.1 200 Connection established\r\n\r\n");
-    } else {
-      // The origin closes after its answer; the client then sees the end of it.
-      server.write(target.head, "latin1");
+    if (target.head !== null) {
+      forwardOne(client, server, target.head, rest, target.bodyBytes);
+      return;
     }
+    client.write("HTTP/1.1 200 Connection established\r\n\r\n");
     if (rest.length > 0) server.write(rest);
     // `pipe` applies backpressure in both directions.
     client.pipe(server);

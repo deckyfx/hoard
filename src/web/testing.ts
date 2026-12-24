@@ -10,6 +10,7 @@ import { TestHost } from "effect/ui/testing";
 
 import { ApiClient } from "../client/ApiClient.ts";
 import {
+  DEFAULT_MEDIA,
   InvalidJobState,
   type Job,
   JobNotFound,
@@ -128,7 +129,8 @@ const seededJobs = (seed: ReadonlyArray<Job>, missing: ReadonlySet<string>) =>
             id: crypto.randomUUID(),
             url: input.url,
             engine: input.engine ?? "aria2",
-            media: input.media ?? null,
+            // As the real service: yt-dlp's default choice, and no choice for aria2.
+            media: input.engine === "ytdlp" ? (input.media ?? DEFAULT_MEDIA) : null,
             fileName: input.fileName ?? null,
             tags: [...input.tags],
             createdAt: new Date().toISOString(),

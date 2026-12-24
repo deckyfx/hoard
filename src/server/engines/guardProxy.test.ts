@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { connect, createServer } from "node:net";
 
+import { eventually } from "../jobs/testKit.testing.ts";
 import { startGuardProxy } from "./guardProxy.ts";
 
 test("does not dial once the download it served has ended", async () => {
@@ -38,21 +39,36 @@ test("does not dial once the download it served has ended", async () => {
   target.close();
 });
 
-/** An origin that records the raw head it was sent and answers `hello`. */
-const recordingOrigin = async () => {
+/**
+ * An origin that records everything it was sent and answers `hello`, closing
+ * the connection, or keeping it open as a keep-alive server does.
+ */
+const recordingOrigin = async (keepAlive = false) => {
   const heads: Array<string> = [];
+  const received: Array<string> = [];
   const origin = createServer((socket) => {
     let text = "";
+    let answered = false;
     socket.on("data", (chunk) => {
       text += chunk.toString("latin1");
-      if (!text.includes("\r\n\r\n")) return;
+      received.push(chunk.toString("latin1"));
+      if (answered || !text.includes("\r\n\r\n")) return;
+      answered = true;
       heads.push(text.slice(0, text.indexOf("\r\n\r\n")));
-      socket.end("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello");
+      const answer = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n";
+      if (keepAlive)
+        socket.write(`${answer}Connection: keep-alive\r\nKeep-Alive: timeout=5\r\n\r\nhello`);
+      else socket.end(`${answer}Connection: close\r\n\r\nhello`);
     });
   });
   await new Promise<void>((resolve) => origin.listen(0, "127.0.0.1", resolve));
   const address = origin.address();
-  return { heads, origin, port: typeof address === "object" && address ? address.port : 0 };
+  return {
+    heads,
+    received: () => received.join(""),
+    origin,
+    port: typeof address === "object" && address ? address.port : 0,
+  };
 };
 
 /** Sends `head` through the proxy and reads everything it answers until it closes. */
@@ -143,4 +159,67 @@ test("answers 400 to requests it does not forward, and 407 without the session's
   expect(unauthorised).toStartWith("HTTP/1.1 407");
   session.close();
   await proxy.close();
+});
+
+test("forwards one request per connection: the client is told to close, a second request is never sent", async () => {
+  const { heads, received, origin, port } = await recordingOrigin(true);
+  const proxy = await startGuardProxy({
+    check: async () => ({ status: "allowed", addresses: ["127.0.0.1"] }),
+  });
+  const session = proxy.open(() => {});
+  const auth = basic(session.user, session.password);
+
+  // A second request on the same connection, for another host, right after the first.
+  const client = connect(Number(new URL(session.url).port), "127.0.0.1");
+  let answer = "";
+  client.on("data", (chunk) => (answer += chunk.toString("latin1")));
+  client.write(
+    `GET http://a.example:${port}/one HTTP/1.1\r\n${auth}\r\n\r\n` +
+      `GET http://b.example:${port}/two HTTP/1.1\r\n${auth}\r\nCookie: b=secret\r\n\r\n`,
+  );
+  await eventually(() => answer.endsWith("hello"));
+  // And once more after the answer, as a client that ignored "Connection: close" would.
+  client.write(`GET http://b.example:${port}/three HTTP/1.1\r\n${auth}\r\n\r\n`);
+  await Bun.sleep(100);
+  client.destroy();
+
+  expect(answer).toBe("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello");
+  expect(heads).toHaveLength(1);
+  expect(received()).not.toContain("/two");
+  expect(received()).not.toContain("/three");
+  expect(received()).not.toContain("secret");
+  session.close();
+  await proxy.close();
+  origin.close();
+});
+
+test("forwards a request's body of a stated length, and refuses a chunked one", async () => {
+  const { received, origin, port } = await recordingOrigin();
+  const proxy = await startGuardProxy({
+    check: async () => ({ status: "allowed", addresses: ["127.0.0.1"] }),
+  });
+  const session = proxy.open(() => {});
+  const auth = basic(session.user, session.password);
+
+  const posted = await through(
+    session.url,
+    `POST http://a.example:${port}/api HTTP/1.1\r\n${auth}\r\nContent-Length: 11\r\n\r\n{"a":"yes"}`,
+  );
+  expect(posted).toEndWith("hello");
+  expect(received()).toEndWith('\r\n\r\n{"a":"yes"}');
+
+  for (const header of [
+    "Transfer-Encoding: chunked",
+    "Content-Length: 1\r\nContent-Length: 2",
+    "Content-Length: -1",
+  ]) {
+    const refused = await through(
+      session.url,
+      `POST http://a.example:${port}/api HTTP/1.1\r\n${auth}\r\n${header}\r\n\r\n`,
+    );
+    expect([header, refused.split("\r\n")[0]]).toEqual([header, "HTTP/1.1 400 Bad Request"]);
+  }
+  session.close();
+  await proxy.close();
+  origin.close();
 });

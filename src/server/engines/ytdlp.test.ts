@@ -7,7 +7,16 @@ import {
   setDefaultTimeout,
   test,
 } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -141,6 +150,8 @@ describe("yt-dlp's options", () => {
     for (const option of ["--ignore-config", "--no-plugin-dirs", "--no-update", "--no-playlist"]) {
       expect(args).toContain(option);
     }
+    const filters = args.indexOf("--break-match-filters");
+    expect(args.slice(filters, filters + 2)).toEqual(["--break-match-filters", "!is_live"]);
     expect(args).not.toContain("--cookies");
     const runtimes = args.indexOf("--no-js-runtimes");
     expect(args.slice(runtimes, runtimes + 3)).toEqual([
@@ -259,7 +270,8 @@ const ffmpeg = (...args: ReadonlyArray<string>) => {
 
 /** yt-dlp processes started under the test folder. */
 const ytdlpProcesses = () =>
-  readdirSync("/proc").filter((pid) => {
+  // Linux only: macOS has no /proc, and the check is skipped there.
+  (existsSync("/proc") ? readdirSync("/proc") : []).filter((pid) => {
     if (!/^\d+$/.test(pid)) return false;
     try {
       return readFileSync(`/proc/${pid}/cmdline`, "utf8").includes(root);
@@ -335,6 +347,13 @@ beforeAll(() => {
           { headers: { "content-type": TYPES["m3u8"] ?? "" } },
         );
       }
+      if (url.pathname === "/live.m3u8") {
+        // No end to the playlist: a live stream.
+        return new Response(
+          "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:1,\nhls/stream_00.ts\n",
+          { headers: { "content-type": TYPES["m3u8"] ?? "" } },
+        );
+      }
       if (url.pathname === "/login.mp4" && incoming.headers.get("cookie") !== "sid=letmein") {
         return new Response("Forbidden", { status: 403 });
       }
@@ -359,7 +378,7 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const setup = (speedLimit: number | null = null) => {
+const setup = (speedLimit: number | null = null, ytdlpPath = YTDLP ?? "yt-dlp") => {
   const downloadDir = mkdtempSync(join(root, "downloads-"));
   const repository = memoryRepository();
   const settings = memorySettings({ downloadSpeedLimit: speedLimit });
@@ -370,7 +389,7 @@ const setup = (speedLimit: number | null = null) => {
         secret: "test-secret-test-secret-test-secret",
         aria2cPath: findTool("aria2/aria2c", "aria2c") ?? "aria2c",
         ytdlp: {
-          ytdlpPath: YTDLP ?? "yt-dlp",
+          ytdlpPath,
           ffmpegPath: FFMPEG ?? "ffmpeg",
           quickjsPath: QJS,
           cacheDir: join(root, "cache"),
@@ -515,6 +534,13 @@ describe.skipIf(!REAL)("yt-dlp downloads", () => {
     expect(seen.some((request) => request.host.startsWith("private.test"))).toBe(false);
   });
 
+  test("a live stream is refused before anything is fetched", async () => {
+    const { jobs } = setup();
+    const { job } = await download(jobs, address("/live.m3u8"));
+    expect(job).toMatchObject({ state: "failed", error: "Live streams can't be downloaded yet" });
+    expect(seen.some((request) => request.path.endsWith(".ts"))).toBe(false);
+  });
+
   test("a page that is not there fails with yt-dlp's reason", async () => {
     const { jobs } = setup();
     const { job } = await download(jobs, address("/missing.mp4"));
@@ -568,4 +594,16 @@ test("a job with choices must be a yt-dlp job", async () => {
     _tag: "UrlRefused",
     reason: "Video and sound choices are only for streaming sites",
   });
+});
+
+test("what yt-dlp started does not outlive it, nor hold its job open", async () => {
+  // A yt-dlp that leaves a helper behind, holding its output, and fails.
+  const fake = join(root, "leaves-a-helper");
+  writeFileSync(fake, '#!/bin/sh\nsleep 301.5 &\necho "ERROR: broke" >&2\nexit 1\n');
+  chmodSync(fake, 0o755);
+  const { jobs } = setup(null, fake);
+  const { job } = await download(jobs, address("/clip.mp4"));
+  expect(job).toMatchObject({ state: "failed", error: "broke" });
+  await Bun.sleep(100);
+  expect(Bun.spawnSync(["pgrep", "-f", "sleep 301.5"]).exitCode).toBe(1);
 });
