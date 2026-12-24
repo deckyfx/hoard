@@ -4,6 +4,7 @@ import { enginesLayer } from "../engines/index.ts";
 import type { YtdlpOptions } from "../engines/ytdlp.ts";
 import type { JobRepository } from "../ports/JobRepository.ts";
 import type { Jobs } from "../ports/Jobs.ts";
+import type { PageLookup } from "../ports/PageLookup.ts";
 import type { Settings } from "../ports/Settings.ts";
 import { hostGuardLayer, type Lookup } from "./hostGuard.ts";
 import { jobCoreLayer } from "./service.ts";
@@ -32,22 +33,21 @@ export interface JobsOverrides {
 export const jobsLayerWith = (
   config: JobsConfig,
   overrides: JobsOverrides,
-): Layer.Layer<Jobs, never, JobRepository | Settings> =>
-  jobCoreLayer(config).pipe(
-    Layer.provide(
-      enginesLayer(
-        {
-          aria2cPath: config.aria2cPath,
-          ...(overrides.retryWaitSeconds === undefined
-            ? {}
-            : { retryWaitSeconds: overrides.retryWaitSeconds }),
-        },
-        config.ytdlp,
-      ),
-    ),
-    Layer.provide(hostGuardLayer(config.allowedHosts, overrides.lookup)),
-  );
+): Layer.Layer<Jobs | PageLookup, never, JobRepository | Settings> => {
+  const engines = enginesLayer(
+    {
+      aria2cPath: config.aria2cPath,
+      ...(overrides.retryWaitSeconds === undefined
+        ? {}
+        : { retryWaitSeconds: overrides.retryWaitSeconds }),
+    },
+    config.ytdlp,
+  ).pipe(Layer.provideMerge(hostGuardLayer(config.allowedHosts, overrides.lookup)));
+  // The lookup serves the route too; the runtime's other services only the job core.
+  return jobCoreLayer(config).pipe(Layer.provideMerge(engines));
+};
 
-/** The job core over the aria2 and yt-dlp engines. */
-export const jobsLayer = (config: JobsConfig): Layer.Layer<Jobs, never, JobRepository | Settings> =>
-  jobsLayerWith(config, {});
+/** The job core over the aria2 and yt-dlp engines, and the format lookup. */
+export const jobsLayer = (
+  config: JobsConfig,
+): Layer.Layer<Jobs | PageLookup, never, JobRepository | Settings> => jobsLayerWith(config, {});

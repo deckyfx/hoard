@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { handoffFrom } from "./handoff.ts";
+import { handoffFrom, pageHandoffFrom } from "./handoff.ts";
 
 test("remembers the target, the page, the frame and the cookie store", () => {
   expect(
@@ -24,4 +24,27 @@ test("remembers the target, the page, the frame and the cookie store", () => {
 
 test("is nothing without a link or media", () => {
   expect(handoffFrom({ pageUrl: "https://a.example" }, null, null)).toBeNull();
+});
+
+test("a page is sent as itself, a frame as the frame, with the page that holds it", () => {
+  expect(pageHandoffFrom({ pageUrl: "https://www.youtube.com/watch?v=1" }, "0", null)).toEqual({
+    kind: "page",
+    url: "https://www.youtube.com/watch?v=1",
+    pageUrl: "https://www.youtube.com/watch?v=1",
+    frameUrl: null,
+    storeId: "0",
+    partitionKey: null,
+  });
+  expect(
+    pageHandoffFrom(
+      { pageUrl: "https://blog.example/post", frameUrl: "https://www.youtube.com/embed/1" },
+      "0",
+      null,
+    ),
+  ).toMatchObject({
+    url: "https://www.youtube.com/embed/1",
+    pageUrl: "https://blog.example/post",
+    frameUrl: "https://www.youtube.com/embed/1",
+  });
+  expect(pageHandoffFrom({}, null, null)).toBeNull();
 });

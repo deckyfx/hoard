@@ -100,6 +100,21 @@ describe("JobRepository", () => {
     expect(listed.find((job) => job.id === "stream")).toMatchObject({ engine: "ytdlp", media });
   });
 
+  test("settles an auto job's engine and choices, subtitles included", async () => {
+    await run(JobRepository.use((jobs) => jobs.insert(record("auto", { engine: "auto" }))));
+    const media = {
+      kind: "video",
+      maxHeight: null,
+      subtitles: [{ lang: "en", auto: true }],
+    } as const;
+    const settled = await run(
+      JobRepository.use((jobs) => jobs.update("auto", { engine: "ytdlp", media })),
+    );
+    expect(settled).toMatchObject({ engine: "ytdlp", media });
+    const found = await run(JobRepository.use((jobs) => jobs.find("auto")));
+    expect(Option.getOrThrow(found)).toMatchObject({ engine: "ytdlp", media });
+  });
+
   test("lists oldest first, in insertion order when times are equal", async () => {
     const list = await run(
       Effect.gen(function* () {

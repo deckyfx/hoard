@@ -37,6 +37,7 @@ import { ServerAddress } from "./setup/services/SetupApi.ts";
 import { BatchDeadline } from "./downloads/components/model.ts";
 import { Clipboard } from "./shared/CopyButton.ts";
 import { type Prefs, Preferences } from "./shell/Preferences.ts";
+import { fakeLookup } from "../server/jobs/testKit.testing.ts";
 
 /** Ids of the keys every test database holds, in the order they were made. */
 export const LAPTOP_KEY_ID = 1;
@@ -213,6 +214,7 @@ export const testServer = ({
     Layer.mergeAll(
       seededJobs(jobs, new Set(missingFiles)),
       fakeTools(tools),
+      fakeLookup().layer,
       fresh ? emptyStorage : memoryStorage,
     ),
   );

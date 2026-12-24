@@ -19,6 +19,7 @@ import {
 import {
   type Cookie,
   type CreateJob,
+  type Engine,
   FileRefused,
   InvalidJobState,
   DEFAULT_MEDIA,
@@ -28,6 +29,7 @@ import {
   JobNotFound,
   type JobState,
   LIMITS,
+  type Media,
   type RemovedFile,
   UrlRefused,
 } from "../../domain/Job.ts";
@@ -44,11 +46,13 @@ import {
   type ListedJob,
 } from "../ports/JobRepository.ts";
 import { Jobs } from "../ports/Jobs.ts";
+import { PageLookup } from "../ports/PageLookup.ts";
 import { Settings } from "../ports/Settings.ts";
 import { type CookiesUnreadable, makeCookieCipher } from "./cookieCipher.ts";
 import { sanitizeFileName } from "./fileName.ts";
 import { HostGuard } from "./hostGuard.ts";
 import { checkPublishedFile, deletePublishedFile } from "./publishedFile.ts";
+import { checkAddress, originOnly } from "./requestChecks.ts";
 
 /** Settings of the job core itself. */
 export interface JobCoreOptions {
@@ -57,6 +61,8 @@ export interface JobCoreOptions {
   readonly concurrency: number;
   /** First wait before a host that did not resolve is tried again. */
   readonly resolveRetryMillis?: number;
+  /** Wait before an `auto` job asks again for a lookup slot that was busy. */
+  readonly lookupRetryMillis?: number;
   /** Wait before scheduling is tried again after a storage error. */
   readonly storageRetryMillis?: number;
 }
@@ -70,6 +76,12 @@ class HostUnresolved extends Schema.TaggedError<HostUnresolved>()("HostUnresolve
 class PublishFailed extends Schema.TaggedError<PublishFailed>()("PublishFailed", {
   reason: Schema.String,
 }) {}
+
+/** A job whose engine is known: every job but an `auto` one that has not been looked up yet. */
+type Settled<R extends JobRecord | ListedJob> = R & { readonly engine: Engine };
+
+const isSettled = <R extends JobRecord | ListedJob>(record: R): record is Settled<R> =>
+  record.engine !== "auto";
 
 /** A job that holds a download slot. */
 interface Slot {
@@ -109,42 +121,27 @@ const toJob = (record: JobRecord | ListedJob): Job => ({
  */
 const defectKind = (defect: unknown): string => (defect instanceof Error ? defect.name : "defect");
 
-const CONTROL = /[\u0000-\u001f\u007f]/;
-
-/**
- * Only the origin of a referer. The downloader sends it to every redirect hop,
- * so a path or query token would reach other hosts.
- */
-const originOnly = (referer: string | undefined): string | null => {
-  const url = referer ? URL.parse(referer) : null;
-  return url && (url.protocol === "http:" || url.protocol === "https:") ? `${url.origin}/` : null;
+/** The choices with each subtitle language once, as yt-dlp takes a language once. */
+const withoutRepeats = (media: Media): Media => {
+  if (media.subtitles === undefined) return media;
+  const seen = new Set<string>();
+  const subtitles = media.subtitles.filter(({ lang, auto }) => {
+    const key = `${auto}:${lang}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return { ...media, subtitles };
 };
 
-/** Rejects input that could add a line to aria2's input or cookie file. */
-const validate = (input: CreateJob): Effect.Effect<URL, UrlRefused> => {
-  const refuse = (reason: string) => Effect.fail(new UrlRefused({ reason }));
-  const values = [
-    input.url,
-    input.referer ?? "",
-    input.userAgent ?? "",
-    ...input.cookies.flatMap((cookie) => [cookie.domain, cookie.path, cookie.name, cookie.value]),
-  ];
-  if (values.some((value) => CONTROL.test(value))) {
-    return refuse("The request contains control characters");
-  }
-  const url = URL.parse(input.url);
-  if (!url) return refuse("Not a valid URL");
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    return refuse("Only http and https URLs can be downloaded");
-  }
-  // The job's URL is stored and shown to clients as it is.
-  if (url.username || url.password)
-    return refuse("The URL must not contain a user name or password");
-  if (input.media !== undefined && input.engine !== "ytdlp") {
-    return refuse("Video and sound choices are only for streaming sites");
-  }
-  return Effect.succeed(url);
-};
+/** Rejects input that could add a line to aria2's input or cookie file, and choices for another engine. */
+const validate = (input: CreateJob): Effect.Effect<URL, UrlRefused> =>
+  checkAddress(input).pipe(
+    Effect.filterOrFail(
+      () => input.media === undefined || input.engine === "ytdlp",
+      () => new UrlRefused({ reason: "Video and sound choices are only for streaming sites" }),
+    ),
+  );
 
 /**
  * The job core: state changes, the concurrency limit, restart recovery, cookie
@@ -152,7 +149,7 @@ const validate = (input: CreateJob): Effect.Effect<URL, UrlRefused> => {
  */
 export const jobCoreLayer = (
   options: JobCoreOptions,
-): Layer.Layer<Jobs, never, JobRepository | DownloadEngine | HostGuard | Settings> =>
+): Layer.Layer<Jobs, never, JobRepository | DownloadEngine | HostGuard | Settings | PageLookup> =>
   Layer.effect(
     Jobs,
     Effect.gen(function* () {
@@ -160,6 +157,7 @@ export const jobCoreLayer = (
       const engine = yield* DownloadEngine;
       const guard = yield* HostGuard;
       const settings = yield* Settings;
+      const lookup = yield* PageLookup;
       const scope = yield* Effect.scope;
       const cipher = yield* makeCookieCipher(options.secret);
       /** Serializes state changes. A running job never takes it. */
@@ -205,7 +203,7 @@ export const jobCoreLayer = (
       });
 
       const engineRequest = (
-        record: JobRecord | ListedJob,
+        record: Settled<JobRecord | ListedJob>,
         cookies: ReadonlyArray<Cookie>,
         speedLimit: number | null = null,
       ): EngineRequest => ({
@@ -243,7 +241,9 @@ export const jobCoreLayer = (
         ),
       );
 
-      const discard = (record: JobRecord | ListedJob) => engine.discard(engineRequest(record, []));
+      /** An `auto` job that was never looked up has no files yet. */
+      const discard = (record: JobRecord | ListedJob) =>
+        isSettled(record) ? engine.discard(engineRequest(record, [])) : Effect.void;
 
       /** Applies the SSRF rule to the URL about to be downloaded. */
       const checkHost = (url: string) =>
@@ -280,11 +280,54 @@ export const jobCoreLayer = (
         );
 
       const isComplete = (record: JobRecord | ListedJob) =>
-        engine.completed(engineRequest(record, [])).pipe(Effect.catchCause(unpublishable));
+        isSettled(record)
+          ? engine.completed(engineRequest(record, [])).pipe(Effect.catchCause(unpublishable))
+          : Effect.succeed(false);
 
-      const transfer = (record: JobRecord) =>
+      /**
+       * The engine an `auto` job gets: its address is looked up as the job
+       * starts, and a page with media goes to yt-dlp with the default choice,
+       * anything else to aria2. An address yt-dlp knows nothing about, or a
+       * yt-dlp that cannot start, means a file, as before there was a choice;
+       * any other failure of the lookup fails the job with its reason. Stored
+       * on the job, so a pause, a resume or a restart keeps it.
+       */
+      const settleEngine = (record: JobRecord, cookies: ReadonlyArray<Cookie>) =>
+        lookup
+          .resolve({
+            url: record.url,
+            ...(record.referer === null ? {} : { referer: record.referer }),
+            ...(record.userAgent === null ? {} : { userAgent: record.userAgent }),
+            cookies,
+          })
+          .pipe(
+            // The dashboard's and the extension's lookups hold the slots now and then: wait a turn.
+            Effect.retry({
+              schedule: Schedule.spaced(options.lookupRetryMillis ?? 1000),
+              while: (error) => error._tag === "LookupBusy",
+            }),
+            Effect.map(({ engine: found }) => found),
+            Effect.catchTags({
+              LookupFailed: (failure) =>
+                failure.kind === "unsupported" || failure.kind === "unavailable"
+                  ? Effect.succeed<Engine>("aria2")
+                  : Effect.fail(new EngineError({ reason: failure.reason })),
+              UrlRefused: ({ reason }) => Effect.fail(new EngineError({ reason })),
+              LookupBusy: () => Effect.fail(new EngineError({ reason: "Hoard is busy" })),
+            }),
+            Effect.flatMap((found) =>
+              save(record.id, {
+                engine: found,
+                media: found === "ytdlp" ? DEFAULT_MEDIA : null,
+                state: found === "ytdlp" ? "resolving" : "downloading",
+              }).pipe(Effect.map((saved): Settled<JobRecord> => ({ ...saved, engine: found }))),
+            ),
+          );
+
+      /** Transfers a job, and tells `onSettled` the engine of an `auto` one once it has one. */
+      const transfer = (record: JobRecord, onSettled: (settled: Settled<JobRecord>) => void) =>
         Effect.gen(function* () {
-          if (yield* isComplete(record)) return;
+          if (isSettled(record) && (yield* isComplete(record))) return record;
           yield* checkHost(record.url).pipe(
             Effect.retry({
               schedule: Schedule.exponential(options.resolveRetryMillis ?? 1000),
@@ -293,8 +336,14 @@ export const jobCoreLayer = (
             }),
           );
           const cookies = record.cookies ? yield* cipher.open(record.id, record.cookies) : [];
+          let settled: Settled<JobRecord>;
+          if (isSettled(record)) settled = record;
+          else {
+            settled = yield* settleEngine(record, cookies);
+            onSettled(settled);
+          }
           const speedLimit = yield* currentSpeedLimit;
-          yield* engine.download(engineRequest(record, cookies, speedLimit)).pipe(
+          yield* engine.download(engineRequest(settled, cookies, speedLimit)).pipe(
             Stream.runForEach((progress) =>
               // A snapshot is only for display. If storage refuses it, the bytes
               // are safe and the next snapshot replaces it, so the download goes on.
@@ -305,6 +354,7 @@ export const jobCoreLayer = (
               ),
             ),
           );
+          return settled;
         });
 
       /** Writes how a job ended, then drops what the engine kept for a done one. */
@@ -339,7 +389,7 @@ export const jobCoreLayer = (
         });
 
       /** Puts a finished transfer into the download folder. */
-      const publish = (record: JobRecord | ListedJob) =>
+      const publish = (record: Settled<JobRecord | ListedJob>) =>
         engine.publish(engineRequest(record, [])).pipe(Effect.catchCause(unpublishable));
 
       const recordPublished = (id: string, published: EngineProgress) =>
@@ -398,13 +448,17 @@ export const jobCoreLayer = (
       // Only the transfer can be interrupted. Publishing and recording the outcome
       // cannot, so a pause or remove never hides a file that is already in place.
       const run = (record: JobRecord) =>
-        Effect.uninterruptibleMask((restore) =>
-          restore(transfer(record)).pipe(
-            Effect.andThen(publish(record)),
-            Effect.exit,
-            Effect.flatMap((exit) => settle(record, exit)),
-          ),
-        );
+        Effect.suspend(() => {
+          // An `auto` job names its engine once looked up; what follows uses that one.
+          let current: JobRecord = record;
+          return Effect.uninterruptibleMask((restore) =>
+            restore(transfer(record, (settled) => (current = settled))).pipe(
+              Effect.flatMap(publish),
+              Effect.exit,
+              Effect.flatMap((exit) => settle(current, exit)),
+            ),
+          );
+        });
 
       /** Runs a job that is recorded as downloading, in a slot of its own. */
       const startRun = (record: JobRecord) =>
@@ -429,8 +483,9 @@ export const jobCoreLayer = (
           for (const record of yield* repository.list) {
             if (active.size >= options.concurrency) return;
             if (record.state !== "queued" || active.has(record.id)) continue;
-            // A page has to be looked up before its transfer starts; a file's starts at once.
-            const state = record.engine === "ytdlp" ? "resolving" : "downloading";
+            // A page, or an address of unknown kind, is looked up before its transfer
+            // starts; a file's starts at once.
+            const state = record.engine === "aria2" ? "downloading" : "resolving";
             yield* startRun(yield* save(record.id, { state, error: null }));
           }
         }),
@@ -542,7 +597,7 @@ export const jobCoreLayer = (
           // server from starting: the outcome is held and written later.
           yield* isComplete(record).pipe(
             Effect.flatMap((complete) =>
-              complete
+              complete && isSettled(record)
                 ? publish(record).pipe(
                     Effect.flatMap((published) => recordPublished(record.id, published)),
                   )
@@ -581,7 +636,8 @@ export const jobCoreLayer = (
               id,
               url: url.href,
               engine: input.engine ?? "aria2",
-              media: input.engine === "ytdlp" ? (input.media ?? DEFAULT_MEDIA) : null,
+              // An `auto` job gets the default choice when it is settled.
+              media: input.engine === "ytdlp" ? withoutRepeats(input.media ?? DEFAULT_MEDIA) : null,
               fileName: input.fileName ? sanitizeFileName(input.fileName) : null,
               state: "queued",
               tags: [...new Set(input.tags.map((tag) => tag.trim()).filter(Boolean))],

@@ -28,6 +28,7 @@ import {
   TEST_OTHER_KEY,
   testRuntime,
 } from "../testing.ts";
+import { fakeLookup } from "../jobs/testKit.testing.ts";
 
 type App = ReturnType<typeof createApp>;
 
@@ -534,6 +535,7 @@ describe("progress streams of a session", () => {
       Layer.mergeAll(
         storage,
         fakeTools(),
+        fakeLookup().layer,
         Layer.succeed(Jobs, {
           create: () => Effect.die("unused"),
           get: () => Effect.succeed(job),
@@ -833,6 +835,7 @@ describe("progress streams and a second connection to the database", () => {
       Layer.mergeAll(
         storageLayer(path),
         fakeTools(),
+        fakeLookup().layer,
         Layer.succeed(Jobs, {
           create: () => Effect.die("unused"),
           get: () => Effect.succeed(streamJob),

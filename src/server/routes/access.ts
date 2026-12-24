@@ -20,9 +20,11 @@ import {
   type SetupKeyWrong,
 } from "../../domain/Auth.ts";
 import type { FileRefused, InvalidJobState, JobNotFound, UrlRefused } from "../../domain/Job.ts";
+import type { LookupBusy, LookupFailed } from "../../domain/Resolve.ts";
 import { Admins, type AdminSession } from "../ports/Admins.ts";
 import { ApiKeys } from "../ports/ApiKeys.ts";
 import type { Jobs } from "../ports/Jobs.ts";
+import type { PageLookup } from "../ports/PageLookup.ts";
 import type { Settings } from "../ports/Settings.ts";
 import type { Tools } from "../ports/Tools.ts";
 
@@ -32,7 +34,7 @@ export class InvalidQuery extends Schema.TaggedError<InvalidQuery>()("InvalidQue
 }) {}
 
 /** Services a route's effect may use. */
-type Services = Jobs | ApiKeys | Admins | Settings | Tools;
+type Services = Jobs | PageLookup | ApiKeys | Admins | Settings | Tools;
 
 /** Runtime the routes run their effects on. */
 export type ApiRuntime = ManagedRuntime.ManagedRuntime<Services, never>;
@@ -54,6 +56,8 @@ export type Failure =
   | FileRefused
   | InvalidQuery
   | UrlRefused
+  | LookupFailed
+  | LookupBusy
   | TooManyStreams
   | LoginFailed
   | LoginThrottled
@@ -78,7 +82,10 @@ const STATUS = {
   InvalidUsername: 422,
   InvalidPassword: 422,
   InvalidQuery: 422,
+  LookupFailed: 422,
   TooManyStreams: 429,
+  // Busy, as for sign-ins: the caller may try again shortly.
+  LookupBusy: 429,
   LoginThrottled: 429,
   LoginBusy: 429,
 } as const;
@@ -97,7 +104,10 @@ const UNAUTHORIZED: Readonly<Record<Unauthorized["reason"], string>> = {
 const describe = (failure: Failure): string => {
   switch (failure._tag) {
     case "UrlRefused":
+    case "LookupFailed":
       return failure.reason;
+    case "LookupBusy":
+      return `${failure.limit} pages are being looked up already; try again shortly`;
     case "Unauthorized":
       return UNAUTHORIZED[failure.reason];
     case "LoginFailed":

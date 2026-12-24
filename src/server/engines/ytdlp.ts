@@ -39,10 +39,10 @@ export interface YtdlpOptions {
 const STOP_TIMEOUT_MS = 10_000;
 
 /** yt-dlp's exit status when `--break-match-filters` refused the page: a live stream or a clip. */
-const EXIT_FILTERED = 101;
+export const EXIT_FILTERED = 101;
 
 /** Why such a page is refused. */
-const FILTER_REFUSED = "Live streams and clips can't be downloaded yet";
+export const FILTER_REFUSED = "Live streams and clips can't be downloaded yet";
 
 /**
  * Pages yt-dlp would hand to ffmpeg whatever `--downloader` says, with the
@@ -71,6 +71,39 @@ export const workFolders = (staging: string) => ({
   tmp: join(staging, "tmp"),
 });
 
+/** The tallest cap at which a video is MP4 by the owner's rule: H.264 and AAC exist up to there. */
+const MP4_HEIGHT = 1080;
+
+/**
+ * yt-dlp's options for the subtitles a video takes, embedded into it. The
+ * files are deleted once embedded, so only the video lands in `out`.
+ *
+ * yt-dlp picks the container from the subtitles too, and the WebVTT that sites
+ * serve makes it pick MKV. Up to {@link MP4_HEIGHT} the video and sound are
+ * MP4's own, so the MKV is remuxed into MP4 and the subtitles become MP4's
+ * mov_text (checked with the real ffmpeg). With no cap or a taller one, the
+ * MKV stays: the video may be VP9 or AV1, and the subtitles keep their styling.
+ */
+export const subtitleArguments = (media: Media): ReadonlyArray<string> => {
+  const chosen = media.kind === "video" ? (media.subtitles ?? []) : [];
+  if (chosen.length === 0) return [];
+  const langs = [...new Set(chosen.map(({ lang }) => lang))];
+  return [
+    ...(chosen.some(({ auto }) => !auto) ? ["--write-subs"] : []),
+    ...(chosen.some(({ auto }) => auto) ? ["--write-auto-subs"] : []),
+    "--sub-langs",
+    langs.join(","),
+    "--sub-format",
+    "ass/srt/best",
+    "--embed-subs",
+    "--compat-options",
+    "no-keep-subs",
+    ...(media.maxHeight !== null && media.maxHeight <= MP4_HEIGHT
+      ? ["--remux-video", "mkv>mp4"]
+      : []),
+  ];
+};
+
 /**
  * yt-dlp's format options for what a job takes. Video takes the highest height
  * allowed, H.264 and AAC first, so it plays everywhere and merges into MP4;
@@ -90,6 +123,7 @@ export const formatArguments = (media: Media): ReadonlyArray<string> =>
         "--merge-output-format",
         "mp4/mkv",
         "--embed-metadata",
+        ...subtitleArguments(media),
       ];
 
 /**
@@ -114,13 +148,57 @@ const quoted = (value: string): string => {
  * The options that must not be on the command line, where every local user can
  * read them: the proxy with its session password, the referer and the user agent.
  */
-export const configFile = (request: EngineRequest, proxyUrl: string): string =>
+export const configFile = (
+  request: Pick<EngineRequest, "referer" | "userAgent">,
+  proxyUrl: string,
+): string =>
   [
     `--proxy ${quoted(proxyUrl)}`,
     ...(request.referer ? [`--referer ${quoted(request.referer)}`] : []),
     ...(request.userAgent ? [`--user-agent ${quoted(request.userAgent)}`] : []),
     "",
   ].join("\n");
+
+/**
+ * The options with every path absolute: yt-dlp runs inside a folder of its
+ * own, so a relative path must not stay one. A bare name is looked up on the PATH.
+ */
+export const absoluteOptions = (options: YtdlpOptions): YtdlpOptions => {
+  const absolute = (path: string) => (path.includes("/") ? resolve(path) : path);
+  return {
+    ytdlpPath: absolute(options.ytdlpPath),
+    ffmpegPath: absolute(options.ffmpegPath),
+    quickjsPath: options.quickjsPath === null ? null : absolute(options.quickjsPath),
+    cacheDir: resolve(options.cacheDir),
+  };
+};
+
+/** The options every run of yt-dlp starts with: only what Hoard sets applies, and it runs only Hoard's programs. */
+export const baseArguments = (
+  options: YtdlpOptions,
+  hasCookies: boolean,
+): ReadonlyArray<string> => [
+  options.ytdlpPath,
+  // No config, plugin or update of its own: only what is set here applies.
+  "--ignore-config",
+  "--no-plugin-dirs",
+  "--no-update",
+  "--config-locations",
+  "/dev/fd/4",
+  ...(hasCookies ? ["--cookies", "/dev/fd/3"] : []),
+  "--no-playlist",
+  // Refused before anything is fetched, for a download and a lookup alike.
+  "--break-match-filters",
+  REFUSED_PAGES,
+  "--color",
+  "never",
+  "--no-js-runtimes",
+  ...(options.quickjsPath === null ? [] : ["--js-runtimes", `quickjs:${options.quickjsPath}`]),
+  "--ffmpeg-location",
+  options.ffmpegPath,
+  "--cache-dir",
+  options.cacheDir,
+];
 
 /** Everything yt-dlp is run with, but the config and cookie files and the address, given on other streams. */
 export const ytdlpArguments = (
@@ -132,19 +210,7 @@ export const ytdlpArguments = (
   const { out, parts } = workFolders(staging);
   const tab = "\t";
   return [
-    options.ytdlpPath,
-    // No config, plugin or update of its own: only what is set here applies.
-    "--ignore-config",
-    "--no-plugin-dirs",
-    "--no-update",
-    "--config-locations",
-    "/dev/fd/4",
-    ...(hasCookies ? ["--cookies", "/dev/fd/3"] : []),
-    "--no-playlist",
-    "--break-match-filters",
-    REFUSED_PAGES,
-    "--color",
-    "never",
+    ...baseArguments(options, hasCookies),
     "--newline",
     "--no-mtime",
     // yt-dlp's own downloader for every protocol it has one for (http, HLS,
@@ -153,12 +219,6 @@ export const ytdlpArguments = (
     "--downloader",
     "native",
     "--abort-on-unavailable-fragments",
-    "--no-js-runtimes",
-    ...(options.quickjsPath === null ? [] : ["--js-runtimes", `quickjs:${options.quickjsPath}`]),
-    "--ffmpeg-location",
-    options.ffmpegPath,
-    "--cache-dir",
-    options.cacheDir,
     "-P",
     `home:${out}`,
     "-P",
@@ -299,7 +359,7 @@ interface Transfer {
 }
 
 /** Sends `signal` to the process group yt-dlp leads, so ffmpeg and QuickJS stop too. */
-const signalGroup = (child: Bun.Subprocess, signal: NodeJS.Signals): void => {
+export const signalGroup = (child: Bun.Subprocess, signal: NodeJS.Signals): void => {
   try {
     process.kill(-child.pid, signal);
   } catch {
@@ -308,7 +368,7 @@ const signalGroup = (child: Bun.Subprocess, signal: NodeJS.Signals): void => {
 };
 
 /** Reads a stream line by line until it ends. */
-const eachLine = async (
+export const eachLine = async (
   stream: ReadableStream<Uint8Array>,
   onLine: (line: string) => void,
 ): Promise<void> => {
@@ -430,14 +490,7 @@ export const makeYtdlpEngine = (
   options: YtdlpOptions,
   proxy: GuardProxy,
 ): DownloadEngine["Service"] => {
-  // yt-dlp runs inside the staging folder, so a relative path must not stay one.
-  const absolute = (path: string) => (path.includes("/") ? resolve(path) : path);
-  const settings: YtdlpOptions = {
-    ytdlpPath: absolute(options.ytdlpPath),
-    ffmpegPath: absolute(options.ffmpegPath),
-    quickjsPath: options.quickjsPath === null ? null : absolute(options.quickjsPath),
-    cacheDir: resolve(options.cacheDir),
-  };
+  const settings = absoluteOptions(options);
   /** Finished transfers whose note could not be written; forgotten on restart. */
   const unnoted = new Set<string>();
 

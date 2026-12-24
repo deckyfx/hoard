@@ -18,6 +18,7 @@ import { Notice } from "../../../ui/Notice.ts";
 import { HINT, INPUT } from "../../../ui/tokens.ts";
 import { ALL_SITES, isDownloadable } from "../../shared/url.ts";
 import { GetHandoff, type Handoff } from "../queries/GetHandoff.ts";
+import { ConfirmPage } from "./ConfirmPage.ts";
 import { buildJob } from "../services/buildJob.ts";
 import { JobsApi } from "../services/JobsApi.ts";
 import { CONFIRM_TITLE } from "../titles.ts";
@@ -31,6 +32,7 @@ export const ConfirmMessage = UiSchema.TaggedEnum({
   ClickedOpenDashboard: {},
   SucceededAddDownload: { jobId: Schema.String },
   FailedAddDownload: { reason: Schema.String },
+  AddedPage: { jobId: Schema.String },
 });
 
 /** What the confirm step tells its parent. */
@@ -190,6 +192,7 @@ export const ConfirmDownloadNoDeps = Html.component({
     ClickedOpenSettings: ($) => $.run(OpenSettings.make()),
     ClickedOpenDashboard: ($) => $.run(OpenDashboard.make()),
     SucceededAddDownload: ($, { jobId }) => $.emit(ConfirmEvents.Added({ jobId })),
+    AddedPage: ($, { jobId }) => $.emit(ConfirmEvents.Added({ jobId })),
     FailedAddDownload: ($, { reason }) => $.evolve({ error: reason }),
   },
   head: () => [Head.title(CONFIRM_TITLE)],
@@ -207,6 +210,18 @@ export const ConfirmDownloadNoDeps = Html.component({
             return h.p
               .class(`mt-5 ${HINT}`)
               .children("Nothing is waiting here. Right-click the link again.");
+          }
+          if (value.pending.kind === "page" && isDownloadable(value.pending.url)) {
+            // A page is looked up first; its own step offers what to take from it.
+            return ConfirmPage(h, {
+              props: {
+                pendingId: h.props.pendingId,
+                url: value.pending.url,
+                configured: value.configured,
+                cookieAccess: value.cookieAccess,
+              },
+              onEmit: { Added: ({ jobId }) => ConfirmMessage.AddedPage({ jobId }) },
+            });
           }
           if (!isDownloadable(value.pending.url)) {
             return Notice(h, "danger", { announce: true, className: "mt-5" }).children(

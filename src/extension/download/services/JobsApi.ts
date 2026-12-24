@@ -2,7 +2,8 @@ import { Context, Effect, Layer, Option, Predicate, Stream } from "effect";
 
 import type { ApiClient } from "../../../client/ApiClient.ts";
 import { ApiError } from "../../../domain/ApiError.ts";
-import type { CreateJob, Job, RemovedJob } from "../../../domain/Job.ts";
+import { type CreateJob, type Job, type RemovedJob, wireMedia } from "../../../domain/Job.ts";
+import type { Resolved, ResolveRequest } from "../../../domain/Resolve.ts";
 import { SettingsStore } from "../../shared/Browser.ts";
 import { HoardClient, request } from "../../shared/HoardClient.ts";
 
@@ -18,6 +19,8 @@ export class JobsApi extends Context.Service<
   {
     get(id: string): Effect.Effect<Job, ApiError>;
     create(input: CreateJob): Effect.Effect<Job, ApiError>;
+    /** Looks a page up: what it is, and what can be taken from it. Adds no job. */
+    resolve(input: ResolveRequest): Effect.Effect<Resolved, ApiError>;
     control(id: string, action: JobAction): Effect.Effect<Job, ApiError>;
     /**
      * Removes the job: an unfinished one is stopped and its partial files are
@@ -101,15 +104,20 @@ export class JobsApi extends Context.Service<
       return {
         get: (id) =>
           Effect.flatMap(connect, (client) => request(() => client.api.jobs({ id }).get())),
-        create: (input) =>
+        create: ({ media, tags, cookies, ...input }) =>
           Effect.flatMap(connect, (client) =>
             request(() =>
               client.api.jobs.post({
                 ...input,
-                tags: [...input.tags],
-                cookies: [...input.cookies],
+                ...(media === undefined ? {} : { media: wireMedia(media) }),
+                tags: [...tags],
+                cookies: [...cookies],
               }),
             ),
+          ),
+        resolve: ({ cookies, ...input }) =>
+          Effect.flatMap(connect, (client) =>
+            request(() => client.api.jobs.resolve.post({ ...input, cookies: [...cookies] })),
           ),
         control: (id, action) =>
           Effect.flatMap(connect, (client) =>

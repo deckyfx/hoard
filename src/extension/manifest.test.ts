@@ -35,6 +35,21 @@ describe("manifest", () => {
     expect(await source("background/index.ts")).not.toContain("action.onClicked");
   });
 
+  test("asks for no access that warns: the popup reads its tab through activeTab", () => {
+    expect(manifest.permissions).toEqual(["activeTab", "contextMenus", "cookies", "storage"]);
+    // Sites are optional, asked for only when "Send cookies" is turned on.
+    expect(manifest).not.toHaveProperty("host_permissions");
+  });
+
+  test("the service worker offers both menu items, neither behind the pause switch", async () => {
+    const worker = await source("background/index.ts");
+    expect(worker).toContain('title: "Download with Hoard"');
+    expect(worker).toContain('title: "Send page to Hoard"');
+    expect(worker).toContain('contexts: ["page", "frame"]');
+    // Sent by hand, never paused.
+    expect(worker).not.toContain("PAUSED_KEY");
+  });
+
   test("every page is titled in its shell as it starts", async () => {
     expect(await source("options/index.html")).toContain("<title>Hoard Extension Settings</title>");
     expect(await source("download/index.html")).toContain("<title>Download with Hoard</title>");

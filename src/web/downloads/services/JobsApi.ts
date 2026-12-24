@@ -2,7 +2,13 @@ import { Context, Effect, Layer } from "effect";
 
 import { ApiClient } from "../../../client/ApiClient.ts";
 import type { ApiError } from "../../../domain/ApiError.ts";
-import type { Engine, Job, Media, RemovedJob } from "../../../domain/Job.ts";
+import {
+  type Job,
+  type JobEngine,
+  type Media,
+  type RemovedJob,
+  wireMedia,
+} from "../../../domain/Job.ts";
 import { type Explain, request } from "../../shared/request.ts";
 
 /** A change of state that runs at once: pause or resume. */
@@ -14,7 +20,7 @@ export interface NewJob {
   /** Blank lets the server pick the name. */
   readonly fileName: string;
   readonly tags: ReadonlyArray<string>;
-  readonly engine: Engine;
+  readonly engine: JobEngine;
   /** What a streaming download takes; `null` for a direct file. */
   readonly media: Media | null;
 }
@@ -77,7 +83,7 @@ export class JobsApi extends Context.Service<
                 tags: [...tags],
                 cookies: [],
                 engine,
-                ...(media === null ? {} : { media: { ...media } }),
+                ...(media === null ? {} : { media: wireMedia(media) }),
                 ...(name === "" ? {} : { fileName: name }),
               }),
             explainCreate,

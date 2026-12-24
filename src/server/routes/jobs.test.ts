@@ -3,11 +3,13 @@ import { describe, expect, test } from "bun:test";
 import { Effect, Layer, ManagedRuntime, Stream } from "effect";
 
 import { FileRefused, type Job, JobNotFound, LIMITS } from "../../domain/Job.ts";
+import { LookupBusy } from "../../domain/Resolve.ts";
 import { createApp } from "../app.ts";
 import { ApiKeys } from "../ports/ApiKeys.ts";
 import { Jobs } from "../ports/Jobs.ts";
 import {
   call,
+  type Call,
   fakeTools,
   memoryStorage,
   signIn,
@@ -16,6 +18,7 @@ import {
   TEST_OTHER_KEY,
   testRuntime,
 } from "../testing.ts";
+import { fakeLookup, TEST_PAGE } from "../jobs/testKit.testing.ts";
 
 const job: Job = {
   id: "j1",
@@ -41,6 +44,7 @@ const paused = () => {
     Layer.mergeAll(
       memoryStorage,
       fakeTools(),
+      fakeLookup().layer,
       Layer.succeed(Jobs, {
         create: () => Effect.die("unused"),
         get: () => Effect.succeed(job),
@@ -138,6 +142,7 @@ describe("request limits", () => {
         Layer.mergeAll(
           memoryStorage,
           fakeTools(),
+          fakeLookup().layer,
           Layer.succeed(Jobs, {
             create: (input) => {
               received.push(input);
@@ -204,11 +209,41 @@ describe("request limits", () => {
       for (const body of [
         { url, engine: "ffmpeg" },
         { url, engine: "ytdlp", media: { kind: "music", maxHeight: null } },
-        { url, engine: "ytdlp", media: { kind: "video", maxHeight: 999 } },
+        { url, engine: "ytdlp", media: { kind: "video", maxHeight: 9000 } },
+        { url, engine: "ytdlp", media: { kind: "video", maxHeight: 720.5 } },
         { url, engine: "ytdlp", media: { kind: "video" } },
+        // A language is a code, never one of yt-dlp's patterns or options.
+        ...["en.*", "-en", "en,de", "live_chat", ""].map((lang) => ({
+          url,
+          engine: "ytdlp",
+          media: { kind: "video", maxHeight: null, subtitles: [{ lang, auto: false }] },
+        })),
+        {
+          url,
+          engine: "ytdlp",
+          media: {
+            kind: "video",
+            maxHeight: null,
+            subtitles: Array.from({ length: 21 }, () => ({ lang: "en", auto: false })),
+          },
+        },
       ]) {
         expect([body, (await create(body)).status]).toEqual([body, 422]);
       }
+      const subtitled = {
+        kind: "video",
+        maxHeight: 1440,
+        subtitles: [
+          { lang: "pt-BR", auto: false },
+          { lang: "zh-Hans", auto: true },
+        ],
+      };
+      const withSubtitles = await create({ url, engine: "ytdlp", media: subtitled });
+      expect(await withSubtitles.json()).toMatchObject({ media: subtitled });
+      expect(await (await create({ url, engine: "auto" })).json()).toMatchObject({
+        engine: "auto",
+        media: null,
+      });
       // Options are the server's to choose: anything else in the choices is dropped.
       const extra = await create({ url, engine: "ytdlp", media: { ...media, args: ["--exec"] } });
       expect((await extra.json()).media).toEqual(media);
@@ -233,6 +268,116 @@ describe("request limits", () => {
       }),
     );
     expect(response.status).toBe(422);
+  });
+});
+
+describe("looking an address up", () => {
+  const resolve = (app: ReturnType<typeof createApp>, body: object, auth: Partial<Call> = {}) =>
+    call(app, "/api/jobs/resolve", { method: "POST", key: TEST_KEY, body, ...auth });
+
+  test("answers what the address is, for a key and for the admin", async () => {
+    const app = createApp(testRuntime());
+    const page = await resolve(app, { url: "https://www.youtube.com/watch?v=abc" });
+    expect(page.status).toBe(200);
+    expect(await page.json()).toEqual(TEST_PAGE);
+    const admin = await resolve(
+      app,
+      { url: "https://files.example/a.zip" },
+      { key: undefined, cookie: await signIn(app), origin: TEST_ORIGIN },
+    );
+    expect(await admin.json()).toMatchObject({ engine: "aria2" });
+  });
+
+  test("needs a caller, checks the body as adding a job does, and passes what reaches the site", async () => {
+    const pages = fakeLookup();
+    const runtime = ManagedRuntime.make(
+      Layer.mergeAll(
+        memoryStorage,
+        fakeTools(),
+        pages.layer,
+        Layer.succeed(Jobs, {
+          create: () => Effect.die("unused"),
+          get: () => Effect.die("unused"),
+          list: Effect.die("unused"),
+          pause: () => Effect.die("unused"),
+          resume: () => Effect.die("unused"),
+          remove: () => Effect.die("unused"),
+          restartRunning: Effect.die("unused"),
+          watch: () => Stream.die("unused"),
+        }),
+      ),
+    );
+    const app = createApp(runtime);
+    const url = "https://a.example/watch?v=1";
+    expect((await resolve(app, { url }, { key: undefined })).status).toBe(401);
+    for (const body of [
+      {},
+      { url: "ftp://a.example/x" },
+      { url, referer: "a\nb" },
+      { url, cookies: [{ name: "sid" }] },
+    ]) {
+      expect([body, (await resolve(app, body)).status]).toEqual([body, 422]);
+    }
+    const tooMany = Array.from({ length: 9 }, (_, i) => ({
+      domain: "a.example",
+      path: "/",
+      name: `c${i}`,
+      value: "x".repeat(8000),
+      secure: false,
+      httpOnly: false,
+      hostOnly: true,
+    }));
+    expect((await resolve(app, { url, cookies: tooMany })).status).toBe(400);
+    expect(pages.asked).toEqual([]);
+
+    const sid = {
+      domain: "a.example",
+      path: "/",
+      name: "sid",
+      value: "s",
+      secure: false,
+      httpOnly: false,
+      hostOnly: true,
+    };
+    await resolve(app, { url, referer: "https://a.example/", userAgent: "UA", cookies: [sid] });
+    expect(pages.asked).toEqual([
+      { url, referer: "https://a.example/", userAgent: "UA", cookies: [sid] },
+    ]);
+    await runtime.dispose();
+  });
+
+  test("says why there is no answer, and when it is busy", async () => {
+    const app = createApp(testRuntime());
+    const failed = await resolve(app, { url: "https://a.example/broken" });
+    expect(failed.status).toBe(422);
+    expect(await failed.json()).toEqual({
+      error: "LookupFailed",
+      detail: "HTTP Error 403: Forbidden",
+    });
+
+    const busyRuntime = ManagedRuntime.make(
+      Layer.mergeAll(
+        memoryStorage,
+        fakeTools(),
+        fakeLookup(() => Effect.fail(new LookupBusy({ limit: 2 }))).layer,
+        Layer.succeed(Jobs, {} as Jobs["Service"]),
+      ),
+    );
+    const busy = await resolve(createApp(busyRuntime), { url: "https://a.example/watch" });
+    expect(busy.status).toBe(429);
+    expect(await busy.json()).toEqual({
+      error: "LookupBusy",
+      detail: "2 pages are being looked up already; try again shortly",
+    });
+    await busyRuntime.dispose();
+  });
+
+  test("is typed for Eden clients", async () => {
+    const client = treaty(createApp(testRuntime()), {
+      headers: { authorization: `Bearer ${TEST_KEY}` },
+    });
+    const { data } = await client.api.jobs.resolve.post({ url: "https://a.example/watch?v=1" });
+    expect(data?.suggestedName).toBe(TEST_PAGE.suggestedName);
   });
 });
 
@@ -368,6 +513,7 @@ describe("removing a job", () => {
       Layer.mergeAll(
         memoryStorage,
         fakeTools(),
+        fakeLookup().layer,
         Layer.succeed(Jobs, {
           create: () => Effect.die("unused"),
           get: () => Effect.succeed(job),

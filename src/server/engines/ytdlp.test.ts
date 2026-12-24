@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 import { Effect, Layer } from "effect";
 
@@ -34,32 +34,21 @@ import {
   startJobs,
 } from "../jobs/testKit.testing.ts";
 import type { EngineRequest } from "../ports/DownloadEngine.ts";
+import { findTool, MEDIA_TOOLS } from "./fixture.testing.ts";
 import {
   configFile,
   errorReason,
   formatArguments,
   outputTemplate,
   Readout,
+  subtitleArguments,
   ytdlpArguments,
   type YtdlpOptions,
 } from "./ytdlp.ts";
 
 setDefaultTimeout(90_000);
 
-/** A program for the tests that run the real yt-dlp: `.tools/` in this folder or one above, else the `PATH`'s. */
-const findTool = (inTools: string, onPath: string): string | null => {
-  for (let folder = import.meta.dir; folder !== dirname(folder); folder = dirname(folder)) {
-    const path = join(folder, ".tools", inTools);
-    if (existsSync(path)) return path;
-  }
-  return Bun.which(onPath);
-};
-
-const YTDLP = findTool("yt-dlp/yt-dlp", "yt-dlp");
-const FFMPEG = findTool("ffmpeg/bin/ffmpeg", "ffmpeg");
-const QJS = findTool("quickjs/qjs", "qjs");
-const FFPROBE = FFMPEG === null ? null : join(dirname(FFMPEG), "ffprobe");
-const REAL = YTDLP !== null && FFMPEG !== null;
+const { YTDLP, FFMPEG, QJS, FFPROBE, REAL } = MEDIA_TOOLS;
 
 const OPTIONS: YtdlpOptions = {
   ytdlpPath: "/opt/hoard/tools/yt-dlp/yt-dlp",
@@ -96,6 +85,41 @@ describe("yt-dlp's options", () => {
     expect(formatArguments({ kind: "video", maxHeight: 720 })).toContain(
       "res:720,vcodec:h264,acodec:aac",
     );
+  });
+
+  test("subtitles are embedded, MP4 up to 1080p and MKV above or at the best", () => {
+    const en = { lang: "en", auto: false };
+    const de = { lang: "de", auto: true };
+    expect(formatArguments({ kind: "video", maxHeight: 720, subtitles: [en, de, en] })).toEqual([
+      "-f",
+      "bv*+ba/b",
+      "-S",
+      "res:720,vcodec:h264,acodec:aac",
+      "--merge-output-format",
+      "mp4/mkv",
+      "--embed-metadata",
+      "--write-subs",
+      "--write-auto-subs",
+      "--sub-langs",
+      "en,de",
+      "--sub-format",
+      "ass/srt/best",
+      "--embed-subs",
+      "--compat-options",
+      "no-keep-subs",
+      "--remux-video",
+      "mkv>mp4",
+    ]);
+    const best = subtitleArguments({ kind: "video", maxHeight: null, subtitles: [de] });
+    expect(best).toContain("--write-auto-subs");
+    expect(best).not.toContain("--write-subs");
+    expect(best).not.toContain("--remux-video");
+    expect(subtitleArguments({ kind: "video", maxHeight: 1440, subtitles: [en] })).not.toContain(
+      "--remux-video",
+    );
+    // None asked for, or sound only: no subtitles at all.
+    expect(subtitleArguments({ kind: "video", maxHeight: null, subtitles: [] })).toEqual([]);
+    expect(subtitleArguments({ kind: "audio", maxHeight: null, subtitles: [en] })).toEqual([]);
   });
 
   test("audio takes the sound as served, M4A first, with cover art and tags", () => {
@@ -263,6 +287,7 @@ const TYPES: Readonly<Record<string, string>> = {
   mp4: "video/mp4",
   m3u8: "application/vnd.apple.mpegurl",
   ts: "video/mp2t",
+  vtt: "text/vtt",
 };
 
 /** Runs ffmpeg with `args`, failing the test when it fails. */
@@ -330,6 +355,22 @@ beforeAll(() => {
     "-var_stream_map",
     "v:0,agroup:aud a:0,agroup:aud,default:yes",
     join(media, "hls", "stream_%v.m3u8"),
+  );
+  // The same streams with an English WebVTT track, as a site lists subtitles.
+  writeFileSync(join(media, "hls", "en.vtt"), "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nHello\n");
+  writeFileSync(
+    join(media, "hls", "en.m3u8"),
+    "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:3,\nen.vtt\n#EXT-X-ENDLIST\n",
+  );
+  const master = readFileSync(join(media, "hls", "master.m3u8"), "utf8");
+  writeFileSync(
+    join(media, "hls", "subbed.m3u8"),
+    master
+      .replace(
+        "#EXT-X-STREAM-INF:",
+        '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",URI="en.m3u8"\n#EXT-X-STREAM-INF:',
+      )
+      .replace(/(#EXT-X-STREAM-INF:[^\n]*)/, '$1,SUBTITLES="subs"'),
   );
   server = Bun.serve({
     port: 0,
@@ -443,6 +484,23 @@ const streamsOf = (path: string): ReadonlyArray<string> =>
     .trim()
     .split("\n");
 
+/** The streams in a file as `kind:codec`, as ffprobe reads them. */
+const codecsOf = (path: string): ReadonlyArray<string> =>
+  Bun.spawnSync([
+    FFPROBE ?? "ffprobe",
+    "-v",
+    "error",
+    "-show_entries",
+    "stream=codec_type,codec_name",
+    "-of",
+    "csv=p=0",
+    path,
+  ])
+    .stdout.toString()
+    .trim()
+    .split("\n")
+    .map((line) => line.split(",").reverse().join(":"));
+
 /** A file's length in seconds, as ffprobe reads it. */
 const durationOf = (path: string): number =>
   Number(
@@ -517,6 +575,26 @@ describe.skipIf(!REAL)("yt-dlp downloads", () => {
       "audio",
       "video",
     ]);
+  });
+
+  test("subtitles up to 1080p: one MP4, the subtitles in it as mov_text", async () => {
+    const { downloadDir, jobs } = setup();
+    const { job } = await download(jobs, address("/hls/subbed.m3u8"), {
+      media: { kind: "video", maxHeight: 720, subtitles: [{ lang: "en", auto: false }] },
+    });
+    expect(job).toMatchObject({ state: "done", fileName: "subbed.mp4" });
+    expect(readdirSync(downloadDir).filter((name) => name !== ".hoard")).toEqual(["subbed.mp4"]);
+    expect(codecsOf(join(downloadDir, "subbed.mp4"))).toContain("subtitle:mov_text");
+  });
+
+  test("subtitles at the best quality: one MKV, the subtitles in it as served", async () => {
+    const { downloadDir, jobs } = setup();
+    const { job } = await download(jobs, address("/hls/subbed.m3u8"), {
+      media: { kind: "video", maxHeight: null, subtitles: [{ lang: "en", auto: false }] },
+    });
+    expect(job).toMatchObject({ state: "done", fileName: "subbed.mkv" });
+    expect(readdirSync(downloadDir).filter((name) => name !== ".hoard")).toEqual(["subbed.mkv"]);
+    expect(codecsOf(join(downloadDir, "subbed.mkv"))).toContain("subtitle:webvtt");
   });
 
   test("cookies reach the site only through the cookie file, and only the site", async () => {

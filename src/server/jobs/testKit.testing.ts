@@ -6,6 +6,7 @@ import {
   type Job,
   type JobCreator,
   JobNotFound,
+  type UrlRefused,
 } from "../../domain/Job.ts";
 import {
   DownloadEngine,
@@ -13,9 +14,16 @@ import {
   type EngineProgress,
   type EngineRequest,
 } from "../ports/DownloadEngine.ts";
+import {
+  type LookupBusy,
+  LookupFailed,
+  type Resolved,
+  type ResolveRequest,
+} from "../../domain/Resolve.ts";
 import { DEFAULT_SETTINGS, type ServerSettings } from "../../domain/Settings.ts";
 import { type JobRecord, JobRepository } from "../ports/JobRepository.ts";
 import { Jobs } from "../ports/Jobs.ts";
+import { PageLookup } from "../ports/PageLookup.ts";
 import { Settings } from "../ports/Settings.ts";
 
 /** Who adds the jobs of tests that do not care. */
@@ -93,6 +101,61 @@ export const fakeEngine = () => {
     fail: (id: string, reason: string) =>
       Queue.failCauseUnsafe(queueOf(id), Cause.fail(new EngineError({ reason }))),
   };
+};
+
+/** What {@link fakeLookup} answers for a page of a streaming site. */
+export const TEST_PAGE: Resolved = {
+  engine: "ytdlp",
+  title: "A concert",
+  durationSeconds: 245,
+  thumbnail: "https://i.example/concert.jpg",
+  heights: [2160, 1440, 1080, 720, 480],
+  hasAudio: true,
+  subtitles: [
+    { lang: "en", name: "English", auto: false },
+    { lang: "de", name: "German", auto: true },
+  ],
+  suggestedName: "A concert.webm",
+};
+
+/**
+ * A lookup that runs nothing: an address with `/watch` is {@link TEST_PAGE},
+ * one with `/unknown` is unknown to yt-dlp, one with `/broken` fails, and
+ * any other is a direct file. `answer` replaces that rule.
+ */
+export const fakeLookup = (
+  answer?: (
+    request: ResolveRequest,
+  ) => Effect.Effect<Resolved, LookupFailed | LookupBusy | UrlRefused>,
+) => {
+  const asked: Array<ResolveRequest> = [];
+  const byAddress = (request: ResolveRequest): Effect.Effect<Resolved, LookupFailed> => {
+    if (request.url.includes("/watch")) return Effect.succeed(TEST_PAGE);
+    if (request.url.includes("/unknown")) {
+      return Effect.fail(new LookupFailed({ kind: "unsupported", reason: "Unsupported URL" }));
+    }
+    if (request.url.includes("/broken")) {
+      return Effect.fail(new LookupFailed({ kind: "failed", reason: "HTTP Error 403: Forbidden" }));
+    }
+    return Effect.succeed({
+      ...TEST_PAGE,
+      engine: "aria2",
+      title: "file",
+      durationSeconds: null,
+      thumbnail: null,
+      heights: [],
+      subtitles: [],
+      suggestedName: "file.bin",
+    });
+  };
+  const layer = Layer.succeed(PageLookup, {
+    resolve: (request) =>
+      Effect.suspend(() => {
+        asked.push(request);
+        return (answer ?? byAddress)(request);
+      }),
+  });
+  return { layer, asked };
 };
 
 /** A job repository in memory. `records` outlives a runtime, like a database. */

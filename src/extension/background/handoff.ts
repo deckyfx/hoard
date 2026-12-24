@@ -29,3 +29,26 @@ export const handoffFrom = (
     partitionKey,
   };
 };
+
+/**
+ * What to remember about "Send page to Hoard": the frame that was clicked, or
+ * the page when it was the page itself.
+ *
+ * @returns `null` when Chrome named neither.
+ */
+export const pageHandoffFrom = (
+  click: MenuClick,
+  storeId: string | null,
+  partitionKey: PartitionKey | null,
+): PendingDownload | null => {
+  const url = click.frameUrl ?? click.pageUrl;
+  if (url === undefined) return null;
+  return {
+    kind: "page",
+    url,
+    pageUrl: click.pageUrl ?? url,
+    frameUrl: click.frameUrl ?? null,
+    storeId,
+    partitionKey,
+  };
+};

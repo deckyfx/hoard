@@ -58,8 +58,10 @@ describe("Downloads: adding a link", () => {
         const radio = (name: string) => role("radio", { name });
 
         yield* page.click(addUrl);
-        // A direct file has nothing to choose.
-        yield* page.expect(radio("Direct file")).toBeChecked();
+        // Auto, then a direct file, have nothing to choose.
+        yield* page.expect(radio("Auto")).toBeChecked();
+        yield* page.expect(radio("Video with sound")).toBeAbsent();
+        yield* page.click(radio("Direct file"));
         yield* page.expect(radio("Video with sound")).toBeAbsent();
         yield* page.click(radio("Streaming site, such as YouTube"));
         yield* page.expect(radio("Video with sound")).toBeChecked();
@@ -90,10 +92,26 @@ describe("Downloads: adding a link", () => {
       }),
     ));
 
+  test("Auto is the first choice, sent without choices for the server to look up", () =>
+    play({}, (server, page) =>
+      Effect.gen(function* () {
+        yield* page.click(addUrl);
+        yield* page.expect(role("radio", { name: "Auto" })).toBeChecked();
+        yield* page.type(address, "https://example.com/watch?v=abc");
+        yield* page.click(button("Add download"));
+        yield* eventually(page.expect(addDialog).toBeAbsent());
+        const [job] = yield* Effect.promise(() =>
+          server.runtime.runPromise(Jobs.use((jobs) => jobs.list)),
+        );
+        expect(job).toMatchObject({ engine: "auto", media: null });
+      }),
+    ));
+
   test("a direct file is sent without choices", () =>
     play({}, (server, page) =>
       Effect.gen(function* () {
         yield* page.click(addUrl);
+        yield* page.click(role("radio", { name: "Direct file" }));
         yield* page.type(address, "https://example.com/files/big.iso");
         yield* page.click(button("Add download"));
         yield* eventually(page.expect(addDialog).toBeAbsent());

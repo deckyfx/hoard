@@ -260,7 +260,7 @@ export const OptionsFormNoDeps = Html.component({
               controlId: ids.cookies,
               descriptionId: h.id("cookies-hint"),
               description:
-                "So downloads behind a login work. Chrome will ask to let Hoard access all sites. Cookies are read only for a download you confirm, and go only to your server.",
+                "So downloads behind a login work. Chrome will ask to let Hoard access all sites. Cookies are read only for a download or page you send, and go only to your server. A YouTube account used for downloads can be flagged by YouTube.",
               control: toggleSwitch(h, {
                 id: ids.cookies,
                 checked: model.cookies,

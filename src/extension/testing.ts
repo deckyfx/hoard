@@ -7,6 +7,7 @@ import { type App, createApp } from "../server/app.ts";
 import type { ApiRuntime } from "../server/routes/access.ts";
 import { TEST_KEY, testRuntime } from "../server/testing.ts";
 import {
+  ActiveTab,
   BrowserError,
   CaptureSwitch,
   CookieJar,
@@ -30,6 +31,16 @@ export const SAVED: Settings = {
 export const PENDING: PendingDownload = {
   url: "https://files.example.com/get/report.pdf#page=2",
   pageUrl: "https://example.com/library?sort=new",
+  frameUrl: null,
+  storeId: "0",
+  partitionKey: null,
+};
+
+/** "Send page to Hoard" on a video's page. */
+export const PAGE: PendingDownload = {
+  kind: "page",
+  url: "https://www.youtube.com/watch?v=abc#t=10",
+  pageUrl: "https://www.youtube.com/watch?v=abc#t=10",
   frameUrl: null,
   storeId: "0",
   partitionKey: null,
@@ -83,6 +94,8 @@ export interface Setup {
   readonly pauseFails?: boolean;
   /** Chrome cannot read the pause switch. */
   readonly pauseUnreadable?: boolean;
+  /** The address of the tab the popup is over; `null` for a tab without one. */
+  readonly tabUrl?: string | null;
 }
 
 /** The fake browser: its Layers, and what they recorded. */
@@ -102,6 +115,7 @@ export const testBrowser = ({
   paused = false,
   pauseFails = false,
   pauseUnreadable = false,
+  tabUrl = "https://www.youtube.com/watch?v=abc",
 }: Setup = {}) => {
   const state = {
     settings: Option.fromNullishOr(settings),
@@ -121,6 +135,8 @@ export const testBrowser = ({
     requests: [] as Array<{ readonly path: string; readonly authorization: string | null }>,
     stalls,
     paused,
+    /** Download windows opened, by the pending id each shows. */
+    windows: [] as Array<string>,
   };
   const everySite = () => ALL_SITES.every((site) => state.granted.has(site));
   const app = createApp(runtime);
@@ -186,6 +202,22 @@ export const testBrowser = ({
           : Effect.sync(() => {
               state.paused = next;
             }),
+    }),
+    Layer.succeed(ActiveTab, {
+      sendPage: Effect.sync(() => {
+        if (tabUrl === null) return false;
+        const id = `page-${state.windows.length + 1}`;
+        state.pending.set(id, {
+          kind: "page",
+          url: tabUrl,
+          pageUrl: tabUrl,
+          frameUrl: null,
+          storeId: "0",
+          partitionKey: null,
+        });
+        state.windows.push(id);
+        return true;
+      }),
     }),
     Layer.succeed(PendingDownloads, {
       get: (id) => Effect.sync(() => Option.fromNullishOr(state.pending.get(id))),

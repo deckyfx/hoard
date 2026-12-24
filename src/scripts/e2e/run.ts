@@ -320,7 +320,14 @@ const scenario = async (workdir: string, tools: Tools) => {
       mediaSite = Bun.serve({
         port: 0,
         hostname: "127.0.0.1",
-        fetch: () => new Response(Bun.file(clip), { headers: { "content-type": "video/mp4" } }),
+        // A page with the clip in it, as a site shows a video; anything else is the clip itself.
+        fetch: (request) =>
+          new URL(request.url).pathname === "/watch/page.html"
+            ? new Response(
+                '<html><head><title>E2E concert</title></head><body><video src="/watch/clip.mp4"></video></body></html>',
+                { headers: { "content-type": "text/html" } },
+              )
+            : new Response(Bun.file(clip), { headers: { "content-type": "video/mp4" } }),
       });
     }
     // No HOARD_SECRET and no key made beforehand: a first start has nothing to prepare.
@@ -758,6 +765,48 @@ const scenario = async (workdir: string, tools: Tools) => {
         fail("the streaming-site job saved no clip.mp4");
       step(
         "a streaming-site job runs yt-dlp from the compiled server, through the guard proxy, and saves the video",
+      );
+
+      // "Send page to Hoard", as the right-click on a page fires it, with capture paused:
+      // a page sent by hand is never paused.
+      const pageUrl = `http://127.0.0.1:${mediaSite.port}/watch/page.html`;
+      const video = await context.newPage();
+      await video.goto(pageUrl);
+      const popupPage = await context.newPage();
+      await popupPage.goto(`${base}/popup/index.html`);
+      // The switch shows the stored state, which is read again after the click.
+      await popupPage.getByRole("switch", { name: "Catch downloads automatically" }).click();
+      await popupPage.getByText("Paused: Hoard catches nothing on its own").waitFor();
+      await popupPage.close();
+      const opened = context.waitForEvent("page", { timeout: 10_000 });
+      await worker.evaluate(async (url) => {
+        const [tab] = await chrome.tabs.query({ url });
+        const clicked = chrome.contextMenus.onClicked as typeof chrome.contextMenus.onClicked & {
+          dispatch(info: chrome.contextMenus.OnClickData, tab?: chrome.tabs.Tab): void;
+        };
+        clicked.dispatch({ menuItemId: "send-page-to-hoard", pageUrl: url, editable: false }, tab);
+      }, pageUrl);
+      const sentWindow = await opened;
+      await sentWindow.waitForLoadState();
+      // The server looked the page up with yt-dlp: its choices are offered.
+      await sentWindow
+        .getByRole("radio", { name: "Video with sound" })
+        .waitFor({ timeout: 60_000 });
+      await sentWindow.getByRole("radio", { name: "Sound only" }).waitFor();
+      await sentWindow.getByRole("button", { name: "Download" }).click();
+      await sentWindow.getByRole("status").filter({ hasText: "Done" }).waitFor({ timeout: 60_000 });
+      const pageJobs: Array<{ engine: string; fileName: string | null; state: string }> =
+        await fetch(`${address}/api/jobs`, { headers: asKey }).then((r) => r.json());
+      const pageJob = pageJobs.find((job) => job.fileName?.startsWith("E2E concert"));
+      if (pageJob?.engine !== "ytdlp" || pageJob.state !== "done") {
+        fail(`the sent page's job is ${JSON.stringify(pageJob)}`);
+      }
+      if (!existsSync(join(downloads, pageJob?.fileName ?? "")))
+        fail("the sent page saved no file");
+      await sentWindow.close();
+      await video.close();
+      step(
+        'with capture paused, "Send page to Hoard" looks the page up, offers its choices and saves the video',
       );
     }
 

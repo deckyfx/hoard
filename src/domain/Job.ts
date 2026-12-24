@@ -60,8 +60,44 @@ export const Engine = Schema.Literals(["aria2", "ytdlp"]);
 /** Decoded form of {@link Engine}. */
 export type Engine = typeof Engine.Type;
 
-/** The heights a streaming download may be capped at; `null` in {@link Media} is the best there is. */
+/**
+ * The engine a job names: one of {@link Engine}, or `auto`, which the server
+ * settles when the job starts by looking its address up (see `Resolve.ts`):
+ * a page of a streaming site goes to `ytdlp`, anything else to `aria2`. The
+ * job then names the engine it got.
+ */
+export const JobEngine = Schema.Literals(["aria2", "ytdlp", "auto"]);
+
+/** Decoded form of {@link JobEngine}. */
+export type JobEngine = typeof JobEngine.Type;
+
+/** The heights the dashboard offers to cap a streaming download at; `null` in {@link Media} is the best there is. */
 export const MAX_HEIGHTS = [1080, 720, 480] as const;
+
+/** Bounds of {@link Media}. */
+export const MEDIA_LIMITS = {
+  /** Tallest height a client may name, 8K's. */
+  height: 8640,
+  /** Subtitle languages one download may take. */
+  subtitles: 20,
+} as const;
+
+/**
+ * A subtitle language as yt-dlp names it, such as `en`, `pt-BR` or `zh-Hans`:
+ * letters, then parts after hyphens. Nothing else, so it is never one of
+ * yt-dlp's patterns or options.
+ */
+export const SUBTITLE_LANG = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,3}$/;
+
+/** A subtitle track to embed: its language, and whether it is the site's automatic one. */
+export const SubtitleChoice = Schema.Struct({
+  lang: Schema.String.check(Schema.isPattern(SUBTITLE_LANG)),
+  /** The site's automatic captions rather than ones it was given. */
+  auto: Schema.Boolean,
+});
+
+/** Decoded form of {@link SubtitleChoice}. */
+export type SubtitleChoice = typeof SubtitleChoice.Type;
 
 /**
  * What to take from a streaming site, for `ytdlp` jobs: the video with its
@@ -71,12 +107,30 @@ export const MAX_HEIGHTS = [1080, 720, 480] as const;
  */
 export const Media = Schema.Struct({
   kind: Schema.Literals(["video", "audio"]),
-  /** Highest video height to take, for `video`; `null` for the best there is. */
-  maxHeight: Schema.NullOr(Schema.Literals(MAX_HEIGHTS)),
+  /**
+   * Highest video height to take, for `video`; `null` for the best there is.
+   * Any height from a lookup, up to {@link MEDIA_LIMITS}; the dashboard offers {@link MAX_HEIGHTS}.
+   */
+  maxHeight: Schema.NullOr(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MEDIA_LIMITS.height })),
+  ),
+  /**
+   * Subtitles to embed in a `video`, at most {@link MEDIA_LIMITS}. Absent, or
+   * empty, for none; ignored for `audio`.
+   */
+  subtitles: Schema.optionalKey(
+    Schema.Array(SubtitleChoice).check(Schema.isMaxLength(MEDIA_LIMITS.subtitles)),
+  ),
 });
 
 /** Decoded form of {@link Media}. */
 export type Media = typeof Media.Type;
+
+/** {@link Media} as a request body takes it: its lists not read-only. */
+export const wireMedia = ({ subtitles, ...media }: Media) => ({
+  ...media,
+  ...(subtitles === undefined ? {} : { subtitles: [...subtitles] }),
+});
 
 /** What a `ytdlp` job takes when the client names nothing: the best video with its sound. */
 export const DEFAULT_MEDIA: Media = { kind: "video", maxHeight: null };
@@ -85,8 +139,9 @@ export const DEFAULT_MEDIA: Media = { kind: "video", maxHeight: null };
 export const Job = Schema.Struct({
   id: Schema.String,
   url: Schema.String,
-  engine: Engine,
-  /** What a `ytdlp` job takes; `null` for `aria2`. */
+  /** `auto` only until the job starts: then the engine its lookup chose. */
+  engine: JobEngine,
+  /** What a `ytdlp` job takes; `null` for `aria2`, and for `auto` until it is settled. */
   media: Schema.NullOr(Media),
   /** Name in the download folder; `null` until the engine picks one. */
   fileName: Schema.NullOr(Schema.String),
@@ -134,8 +189,8 @@ export type Cookie = typeof Cookie.Type;
 export const CreateJob = Schema.Struct({
   url: Schema.String,
   /** `aria2` when absent. */
-  engine: Schema.optionalKey(Engine),
-  /** Only for `ytdlp`, which takes {@link DEFAULT_MEDIA} when it is absent. */
+  engine: Schema.optionalKey(JobEngine),
+  /** Only for `ytdlp`, which takes {@link DEFAULT_MEDIA} when it is absent; `auto` takes that too. */
   media: Schema.optionalKey(Media),
   fileName: Schema.optionalKey(Schema.String),
   tags: Schema.Array(Schema.String),
