@@ -4,17 +4,20 @@ import { Command, Query } from "effect/ui";
 
 import { CaptureSwitch } from "./Browser.ts";
 
-/** Whether Hoard is paused. Unreadable storage counts as not paused, the default. */
+/**
+ * Whether Hoard is paused; `null` when Chrome cannot read the switch. The
+ * service worker then drops right clicks, so the popup must not say "on".
+ */
 export class GetPaused extends Query.Service<GetPaused>()("extension/GetPaused", {
   args: {},
-  success: Schema.Boolean,
+  success: Schema.NullOr(Schema.Boolean),
   staleTime: "0 seconds",
 }) {
   /** Reads the switch. */
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const capture = yield* CaptureSwitch;
-      return () => capture.paused.pipe(Effect.orElseSucceed(() => false));
+      return () => capture.paused.pipe(Effect.orElseSucceed(() => null));
     }),
   );
 }

@@ -81,6 +81,8 @@ export interface Setup {
   readonly paused?: boolean;
   /** Chrome refuses to write the pause switch. */
   readonly pauseFails?: boolean;
+  /** Chrome cannot read the pause switch. */
+  readonly pauseUnreadable?: boolean;
 }
 
 /** The fake browser: its Layers, and what they recorded. */
@@ -99,6 +101,7 @@ export const testBrowser = ({
   stalls = false,
   paused = false,
   pauseFails = false,
+  pauseUnreadable = false,
 }: Setup = {}) => {
   const state = {
     settings: Option.fromNullishOr(settings),
@@ -174,7 +177,9 @@ export const testBrowser = ({
             }),
     }),
     Layer.succeed(CaptureSwitch, {
-      paused: Effect.sync(() => state.paused),
+      paused: pauseUnreadable
+        ? Effect.fail(new BrowserError({ reason: "Chrome could not read the switch" }))
+        : Effect.sync(() => state.paused),
       setPaused: (next) =>
         pauseFails
           ? Effect.fail(new BrowserError({ reason: "Chrome could not write the switch" }))

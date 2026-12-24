@@ -169,4 +169,18 @@ describe("Popup", () => {
         expect(state.paused).toBe(false);
       }),
     ));
+
+  test("says the switch could not be read, and keeps it off limits, when Chrome cannot read it", () =>
+    play({ pauseUnreadable: true }, ({ state }) =>
+      Effect.gen(function* () {
+        const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
+        yield* popup
+          .expect(Locator.text("Chrome could not read this switch", { exact: false }))
+          .toExist();
+        // Not "on": the service worker drops right clicks while it cannot read the switch.
+        yield* popup.expect(active).toBeChecked(false);
+        yield* popup.expect(active).toBeDisabled();
+        expect(state.paused).toBe(false);
+      }),
+    ));
 });

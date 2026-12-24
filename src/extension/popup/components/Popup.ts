@@ -107,7 +107,9 @@ export const PopupNoDeps = Html.component({
     ToggledPaused: ($) =>
       Option.match(AsyncResult.value($.queries.paused), {
         onNone: () => $.model,
-        onSome: (paused) => $.run(SetPaused.make({ paused: !paused })),
+        onSome: (paused) =>
+          // Unreadable: the switch is disabled, and a write would guess the state.
+          paused === null ? $.model : $.run(SetPaused.make({ paused: !paused })),
       }),
   },
   view: (h) => {
@@ -171,15 +173,17 @@ export const PopupNoDeps = Html.component({
                 .class(`mt-0.5 ${HINT}`)
                 .attr("id", switchHint)
                 .children(
-                  paused === true
-                    ? "Paused: hidden from the right-click menu, so other download extensions have the page to themselves."
-                    : "On: in the right-click menu. Turn off to stay out of the way of other download extensions.",
+                  paused === null
+                    ? "Chrome could not read this switch, so Download with Hoard is stopped. Reopen this popup to try again."
+                    : paused === true
+                      ? "Paused: hidden from the right-click menu, so other download extensions have the page to themselves."
+                      : "On: in the right-click menu. Turn off to stay out of the way of other download extensions.",
                 ),
             ),
             toggleSwitch(h, {
               id: switchId,
               checked: paused === false,
-              disabled: paused === undefined || h.isRunning(SetPaused),
+              disabled: paused === undefined || paused === null || h.isRunning(SetPaused),
               describedBy: switchHint,
               onChange: PopupMessage.ToggledPaused(),
             }),
