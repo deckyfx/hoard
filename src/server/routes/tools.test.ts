@@ -4,19 +4,19 @@ import type { ToolList } from "../../domain/Tools.ts";
 import { createApp } from "../app.ts";
 import { call, memoryStorage, signIn, TEST_KEY, TEST_TOOLS, testRuntime } from "../testing.ts";
 
-/** aria2 set by its variable, and nothing at that path. */
-const MISSING: ToolList = [
-  {
-    id: "aria2",
-    name: "aria2",
-    role: "Direct links",
-    version: null,
-    status: "missing",
-    reason: "Nothing found at /opt/aria2c.",
-    source: "env",
-    updatable: false,
-  },
-];
+/** The image's programs, but yt-dlp set by its variable and nothing at that path. */
+const MISSING: ToolList = TEST_TOOLS.map((tool) =>
+  tool.id === "ytdlp"
+    ? {
+        ...tool,
+        version: null,
+        status: "missing",
+        reason: "Nothing found at /opt/yt-dlp.",
+        source: "env",
+        release: null,
+      }
+    : tool,
+);
 
 describe("tools", () => {
   test("list each program for the admin", async () => {
@@ -25,10 +25,12 @@ describe("tools", () => {
     const response = await call(app, "/api/tools", { cookie });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual([...TEST_TOOLS]);
+    expect(TEST_TOOLS.map((tool) => tool.id)).toEqual(["aria2", "ytdlp", "ffmpeg", "quickjs"]);
 
     const missing = createApp(testRuntime(memoryStorage, MISSING));
-    const listed = await call(missing, "/api/tools", { cookie: await signIn(missing) });
-    expect(await listed.json()).toEqual([...MISSING]);
+    const withMissing = await call(missing, "/api/tools", { cookie: await signIn(missing) });
+    expect(withMissing.status).toBe(200);
+    expect(await withMissing.json()).toEqual([...MISSING]);
   });
 
   test("are for the admin only: a key gets 401, as with the settings", async () => {

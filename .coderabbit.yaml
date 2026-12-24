@@ -361,7 +361,12 @@ reviews:
         operator who points it at a folder of their own owns what is in it, and the page calls
         those copies the image's. The Tools check and the aria2 engine each run aria2c
         --version once at start, possibly at the same time; a launcher that refuses a second
-        concurrent version call is not supported. Do not report these.
+        concurrent version call is not supported. Also accepted: an image entry that is a
+        runnable file but fails its version check is not passed over for the PATH (the start
+        stops and names it; ARIA2C_PATH chooses another), and a version check still running
+        when the start fails elsewhere is left to the process supervisor, as Hoard runs in
+        Docker. Startup makes one lookup and gives it to both the engine and the Tools page.
+        Do not report these.
     - path: "src/scripts/e2e/**"
       instructions: >-
         This is an end-to-end test harness, not production code. It intentionally spawns the
@@ -373,6 +378,17 @@ reviews:
         or print an API key or secret. Already checked: aria2c processes are found and, if
         they outlive Hoard, killed by a command line that names the run's own fresh
         temporary folder, so no other process matches.
+    - path: "{Dockerfile,src/scripts/fetch-tools.sh,src/server/tools/**}"
+      instructions: >-
+        Tool binaries (yt-dlp nightly, ffmpeg and ffprobe, QuickJS-NG qjs) are fetched at image
+        build from fixed official GitHub releases (yt-dlp/yt-dlp-nightly-builds,
+        BtbN/FFmpeg-Builds dated shared autobuilds, quickjs-ng/quickjs), pinned by version and by
+        SHA-256 per architecture in the Dockerfile's ARG lines, and checked with sha256sum -c;
+        a mismatch fails the build. The sums were copied from each release's own checksum file
+        (or the GitHub API asset digest for qjs), so they guard against broken or swapped
+        downloads, not a compromised upstream release; that trust is accepted, as with
+        `yt-dlp -U`. aria2 comes from Debian's signed packages. fetch-tools.sh reads the same
+        ARG lines for development.
     - path: "src/extension/download/components/JobProgress.ts"
       instructions: >-
         Already checked: isFinished is true only for done, failed and cancelled, so a paused

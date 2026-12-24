@@ -1,5 +1,6 @@
-import { accessSync, constants, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
+
+import type { ToolId } from "./domain/Tools.ts";
 
 /** Reads a positive whole number, or fails naming the variable. */
 const positiveInteger = (name: string, fallback: number, max: number): number => {
@@ -9,20 +10,6 @@ const positiveInteger = (name: string, fallback: number, max: number): number =>
     throw new Error(`${name} must be a whole number from 1 to ${max}, got "${value}"`);
   }
   return number;
-};
-
-/**
- * Whether a regular file is there, through links, and may be run; a broken
- * link, a folder or a file without the execute bit is not.
- */
-const runnable = (path: string): boolean => {
-  try {
-    if (!statSync(path).isFile()) return false;
-    accessSync(path, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
 };
 
 /** Typed access to environment variables. */
@@ -60,26 +47,29 @@ class EnvConfig {
     return resolve(Bun.env["DATABASE_PATH"] || "data/hoard.db");
   }
 
-  /** Where the Docker image keeps Hoard's own copies of its programs. */
-  get TOOLS_IMAGE_DIR(): string {
-    return resolve(Bun.env["TOOLS_IMAGE_DIR"] || "/opt/hoard/tools");
+  /**
+   * The paths the operator set for each program, or `undefined` where unset:
+   * `ARIA2C_PATH`, `YTDLP_PATH`, `FFMPEG_PATH` (the ffmpeg program, or the
+   * folder that holds ffmpeg and ffprobe, directly or in `bin/`) and
+   * `QJS_PATH`. Unset, a program is Hoard's own, under {@link TOOLS_IMAGE_DIR},
+   * else (aria2 only) the one on the `PATH`; the Tools page says which.
+   */
+  get TOOL_PINS(): Readonly<Record<ToolId, string | undefined>> {
+    const pin = (name: string) => Bun.env[name] || undefined;
+    return {
+      aria2: pin("ARIA2C_PATH"),
+      ytdlp: pin("YTDLP_PATH"),
+      ffmpeg: pin("FFMPEG_PATH"),
+      quickjs: pin("QJS_PATH"),
+    };
   }
 
   /**
-   * The aria2c program, and who chose it: `ARIA2C_PATH` when set; else the
-   * image's copy by its fixed path; else `aria2c` on the `PATH`, which is not
-   * called the image's, as anything could be first on the `PATH`.
+   * The image's tools folder: one subfolder per program, with a `tool.json` for
+   * yt-dlp, ffmpeg and qjs, and a link to Debian's aria2c.
    */
-  get ARIA2C(): { readonly path: string; readonly source: "env" | "image" | "path" } {
-    const chosen = Bun.env["ARIA2C_PATH"];
-    if (chosen) return { path: chosen, source: "env" };
-    const image = join(this.TOOLS_IMAGE_DIR, "aria2", "aria2c");
-    return runnable(image) ? { path: image, source: "image" } : { path: "aria2c", source: "path" };
-  }
-
-  /** The aria2c program to run; see {@link ARIA2C}. */
-  get ARIA2C_PATH(): string {
-    return this.ARIA2C.path;
+  get TOOLS_IMAGE_DIR(): string {
+    return resolve(Bun.env["TOOLS_IMAGE_DIR"] || "/opt/hoard/tools");
   }
 
   /** Hosts downloads may use although they resolve to private addresses. */

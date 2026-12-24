@@ -1,6 +1,7 @@
 # Deploying Hoard
 
-Hoard ships as a Docker image only: one compiled executable plus aria2.
+Hoard ships as a Docker image only: one compiled executable plus the programs it runs (see
+[Tools](#tools)).
 
 ## Start
 
@@ -203,6 +204,26 @@ relaunches them; each takes the limit stored when it starts again (the last
 value read, with a warning in the log, if the database cannot be read then; Hoard
 reads it once at startup, so there always is one). A
 download from a server that cannot resume starts over from the first byte.
+
+## Tools
+
+The image holds the programs Hoard runs; Settings, Tools in the dashboard lists each one with its
+version and whether it works, read once as Hoard starts.
+
+- aria2, for direct links, from Debian's packages (linked as `/opt/hoard/tools/aria2/aria2c`):
+  it updates with the image.
+- yt-dlp (nightly channel), ffmpeg with ffprobe (a dated BtbN/FFmpeg-Builds autobuild, the
+  shared build: `bin/` with its `lib/`) and QuickJS-NG's `qjs` (the JavaScript runtime yt-dlp
+  runs YouTube's challenge code in), under `/opt/hoard/tools`, each with a `tool.json` naming
+  its release. They come from fixed official
+  GitHub releases, pinned with their SHA-256 sums as `ARG` lines in the `Dockerfile`; the build
+  fails if a download does not match. Updating them from the Tools page comes later.
+
+To use your own copy instead, set `ARIA2C_PATH`, `YTDLP_PATH`, `FFMPEG_PATH` (the ffmpeg program,
+or the folder holding ffmpeg and ffprobe, directly or in `bin/`) or `QJS_PATH`; the Tools page
+then says "Set by …". A missing or broken yt-dlp, ffmpeg or qjs is listed with the reason and does
+not stop Hoard; a missing aria2 does. For development, `src/scripts/fetch-tools.sh` fetches the same releases,
+checked the same way, into `.tools/`.
 
 ## Quick reference
 

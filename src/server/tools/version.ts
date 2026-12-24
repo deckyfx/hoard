@@ -1,9 +1,10 @@
 /** Runs a program's version command and says what it found, in plain words. */
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { Effect } from "effect";
 
-import type { ToolInfo, ToolSource } from "../../domain/Tools.ts";
+import type { ToolInfo, ToolRelease, ToolSource } from "../../domain/Tools.ts";
 import { childEnvironment } from "../engines/aria2.ts";
 import type { ToolSpec } from "./specs.ts";
 
@@ -21,6 +22,8 @@ export interface ToolLocation {
   /** A path, or a bare name looked up on the `PATH`. */
   readonly path: string;
   readonly source: ToolSource;
+  /** The release Hoard's own copy came from, from its `tool.json`; `null` when unknown. */
+  readonly release: ToolRelease | null;
 }
 
 /** What a version command found: a version, or why there is none. */
@@ -68,6 +71,18 @@ const quotable = (line: string): string => {
 
 /** Why a program could not be started, from the spawn error's code. */
 const notStarted = (path: string, code: string | undefined): Probe => {
+  // The file is there (by its path, or on the PATH for a bare name), so what
+  // was not found is what it needs to start: the interpreter of its #! line,
+  // or its dynamic loader.
+  const there = path.includes("/")
+    ? existsSync(path)
+    : Bun.which(path, { PATH: Bun.env["PATH"] ?? "" }) !== null;
+  if (code === "ENOENT" && there) {
+    return {
+      status: "broken",
+      reason: `${path} could not be started: its interpreter or loader is missing.`,
+    };
+  }
   if (code === "ENOENT") {
     return {
       status: "missing",
@@ -89,7 +104,7 @@ const notStarted = (path: string, code: string | undefined): Probe => {
  * @param timeoutMs - How long it may take.
  */
 export const probeVersion = async (
-  spec: ToolSpec,
+  spec: Pick<ToolSpec, "versionArgs" | "parseVersion">,
   path: string,
   timeoutMs: number = VERSION_TIMEOUT_MS,
 ): Promise<Probe> => {
@@ -160,6 +175,7 @@ export const toolInfo = (spec: ToolSpec, location: ToolLocation, probe: Probe): 
   status: probe.status,
   reason: probe.status === "ok" ? null : probe.reason,
   source: location.source,
+  release: location.release,
   updatable: spec.updatable,
 });
 

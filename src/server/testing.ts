@@ -63,16 +63,53 @@ export const memoryStorage: Layer.Layer<Storage> = Layer.effectContext(
   ).pipe(Effect.map(storageContext)),
 );
 
-/** What {@link fakeTools} lists unless given others: aria2 from the image, working. */
+/**
+ * What {@link fakeTools} lists unless given others: the four programs as the
+ * image has them, working, with the image's releases for all but aria2.
+ */
 export const TEST_TOOLS: ToolList = [
   {
     id: "aria2",
     name: "aria2",
-    role: "Direct links",
+    role: "Direct downloads & torrents",
     version: "1.37.0",
     status: "ok",
     reason: null,
     source: "image",
+    release: null,
+    updatable: false,
+  },
+  {
+    id: "ytdlp",
+    name: "yt-dlp",
+    role: "Streaming sites",
+    version: "2026.12.22.232701",
+    status: "ok",
+    reason: null,
+    source: "image",
+    release: { tag: "2026.12.22.232701", publishedAt: "2026-12-22T23:34:13Z" },
+    updatable: false,
+  },
+  {
+    id: "ffmpeg",
+    name: "ffmpeg",
+    role: "Audio & video tools",
+    version: "N-130592-g2f9b44c128-20261223",
+    status: "ok",
+    reason: null,
+    source: "image",
+    release: { tag: "autobuild-2026-12-23-12-40", publishedAt: "2026-12-23T12:41:08Z" },
+    updatable: false,
+  },
+  {
+    id: "quickjs",
+    name: "QuickJS-NG",
+    role: "EJS engine",
+    version: "0.19.0",
+    status: "ok",
+    reason: null,
+    source: "image",
+    release: { tag: "v0.19.0", publishedAt: "2026-12-23T22:59:14Z" },
     updatable: false,
   },
 ];

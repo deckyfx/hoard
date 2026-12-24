@@ -179,7 +179,7 @@ export interface ServerSetup {
   readonly missingFiles?: ReadonlyArray<string>;
   /** A fresh install: no admin and no keys. */
   readonly fresh?: boolean;
-  /** What `GET /api/tools` lists; aria2 from the image, working, unless given. */
+  /** What `GET /api/tools` lists; the four programs from the image, working, unless given. */
   readonly tools?: ToolList;
   readonly loginLimiter?: LoginLimiter;
   /** How long a bulk action waits for its answers, in ms; the real 30 s unless a test is in a hurry. */
