@@ -43,6 +43,12 @@ describe("the lookup's options", () => {
     ]);
     expect(args).toContain("/dev/fd/4");
     expect(args).toContain("quickjs:/opt/hoard/tools/quickjs/qjs");
+    // Live streams and clips are refused as a download refuses them.
+    const filters = args.indexOf("--break-match-filters");
+    expect(args.slice(filters, filters + 2)).toEqual([
+      "--break-match-filters",
+      "!is_live & !section_start & !section_end",
+    ]);
     expect(args.slice(-2)).toEqual(["--batch-file", "-"]);
     expect(lookupArguments(OPTIONS, false)).not.toContain("--cookies");
   });
@@ -230,6 +236,13 @@ beforeAll(() => {
     fetch: (incoming) => {
       const url = new URL(incoming.url);
       seen.push({ path: url.pathname, cookie: incoming.headers.get("cookie") ?? "" });
+      if (url.pathname === "/live.m3u8") {
+        // No end to the playlist: a live stream.
+        return new Response(
+          "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:1,\nhls/video0.ts\n",
+          { headers: { "content-type": TYPES["m3u8"] ?? "" } },
+        );
+      }
       // Never answers, so the lookup's time runs out.
       if (url.pathname === "/stall.html") return new Promise<Response>(() => {});
       if (url.pathname === "/login.html" && incoming.headers.get("cookie") !== "sid=letmein") {
@@ -342,6 +355,15 @@ describe.skipIf(!REAL)("lookups with the real yt-dlp", () => {
     expect(missing).toMatchObject({ failure: { _tag: "LookupFailed", kind: "failed" } });
     expect(JSON.stringify(missing)).toContain("404");
     expect(privateHost).toMatchObject({ failure: { _tag: "UrlRefused" } });
+  });
+
+  test("a live stream is refused with a download's words", async () => {
+    const { resolve, close } = await lookupWith();
+    const live = await resolve(address("/live.m3u8"));
+    await close();
+    expect(live).toMatchObject({
+      failure: { _tag: "LookupFailed", reason: "Live streams and clips can't be downloaded yet" },
+    });
   });
 
   test("a page that never answers is stopped after its time, with nothing left running", async () => {

@@ -403,7 +403,8 @@ reviews:
         bounded (title 300, thumbnail an http(s) address of 2048, 20 heights, 100 subtitles,
         language codes matching SUBTITLE_LANG); yt-dlp's JSON never does. `aria2` means yt-dlp's
         generic extractor returned the address itself as `direct` with at most one format. A
-        playlist (`_type` playlist or multi_video) is refused with a reason. The answer is parsed
+        playlist (`_type` playlist or multi_video) is refused with a reason, and live streams and
+        clips with a download's own `--break-match-filters` and words. The answer is parsed
         field by field like the engine's Readout, as yt-dlp's JSON is not a fixed schema. Do not
         report these.
     - path: "src/server/jobs/service.ts"
@@ -414,7 +415,12 @@ reviews:
         was a choice; any other lookup failure fails the job with its reason; a busy lookup is
         waited for, not failed; the engine is stored, so pause, resume and restart never look the
         job up again. An auto job not yet settled has no files, so `discard` and `completed` skip
-        the engine for it. Do not report these.
+        the engine for it. An engine's `ResumableFailure` is handled like a refused publish: the
+        job is paused with the reason as its error, its staged files and cookies kept, and Resume
+        continues from them. yt-dlp raises it when it fails in post-processing (after the media
+        arrived: merge, tags, subtitles), and when a page is refused (live, clip) on a resume or
+        recovery while an earlier attempt's files are staged; a first attempt refused with nothing
+        staged, and any transfer failure, still fail the job. Do not report these.
     - path: "src/server/engines/ytdlp.ts"
       instructions: >-
         Subtitles (`media.subtitles`, video only, at most 20 language codes matching

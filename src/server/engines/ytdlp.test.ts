@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { Effect, Layer } from "effect";
 
@@ -282,6 +282,8 @@ interface Seen {
 }
 const seen: Array<Seen> = [];
 let server: ReturnType<typeof Bun.serve> | undefined;
+/** Whether `/flip.mp4` has become a live stream. */
+let flipped = false;
 
 const TYPES: Readonly<Record<string, string>> = {
   mp4: "video/mp4",
@@ -398,10 +400,22 @@ beforeAll(() => {
           { headers: { "content-type": TYPES["m3u8"] ?? "" } },
         );
       }
+      if (url.pathname === "/flip.mp4" && flipped) {
+        // The same address, now a live stream.
+        return new Response(
+          "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:1,\nhls/stream_00.ts\n",
+          { headers: { "content-type": TYPES["m3u8"] ?? "" } },
+        );
+      }
       if (url.pathname === "/login.mp4" && incoming.headers.get("cookie") !== "sid=letmein") {
         return new Response("Forbidden", { status: 403 });
       }
-      const name = url.pathname === "/login.mp4" ? "/clip.mp4" : url.pathname;
+      const name =
+        url.pathname === "/login.mp4"
+          ? "/clip.mp4"
+          : url.pathname === "/flip.mp4"
+            ? "/long.mp4"
+            : url.pathname;
       const file = Bun.file(join(media, name));
       const type = TYPES[name.split(".").pop() ?? ""] ?? "application/octet-stream";
       return file.size > 0
@@ -422,9 +436,20 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const setup = (speedLimit: number | null = null, ytdlpPath = YTDLP ?? "yt-dlp") => {
-  const downloadDir = mkdtempSync(join(root, "downloads-"));
-  const repository = memoryRepository();
+/** What a test may replace, and what a second runtime of the same server shares with the first. */
+interface Setup {
+  readonly ffmpegPath?: string;
+  readonly downloadDir?: string;
+  readonly repository?: ReturnType<typeof memoryRepository>;
+}
+
+const setup = (
+  speedLimit: number | null = null,
+  ytdlpPath = YTDLP ?? "yt-dlp",
+  shared: Setup = {},
+) => {
+  const downloadDir = shared.downloadDir ?? mkdtempSync(join(root, "downloads-"));
+  const repository = shared.repository ?? memoryRepository();
   const settings = memorySettings({ downloadSpeedLimit: speedLimit });
   const jobs = startJobs(
     jobsLayerWith(
@@ -434,7 +459,7 @@ const setup = (speedLimit: number | null = null, ytdlpPath = YTDLP ?? "yt-dlp") 
         aria2cPath: findTool("aria2/aria2c", "aria2c") ?? "aria2c",
         ytdlp: {
           ytdlpPath,
-          ffmpegPath: FFMPEG ?? "ffmpeg",
+          ffmpegPath: shared.ffmpegPath ?? FFMPEG ?? "ffmpeg",
           quickjsPath: QJS,
           cacheDir: join(root, "cache"),
         },
@@ -446,7 +471,7 @@ const setup = (speedLimit: number | null = null, ytdlpPath = YTDLP ?? "yt-dlp") 
   );
   cleanups.push(jobs.dispose);
   const staging = (id: string) => join(downloadDir, ".hoard", "partial", id);
-  return { downloadDir, jobs, staging, settings };
+  return { downloadDir, jobs, staging, settings, repository };
 };
 
 const address = (path: string, host = "a.test") => `http://${host}:${server?.port}${path}`;
@@ -623,6 +648,96 @@ describe.skipIf(!REAL)("yt-dlp downloads", () => {
       error: "Live streams and clips can't be downloaded yet",
     });
     expect(seen.some((request) => request.path.endsWith(".ts"))).toBe(false);
+  });
+
+  test("processing that fails after the media arrived keeps it, and a resume only processes", async () => {
+    // An ffmpeg that tells its version, as yt-dlp asks it, and fails on any file.
+    const broken = mkdtempSync(join(root, "broken-ffmpeg-"));
+    const realFolder = dirname(FFMPEG ?? "ffmpeg");
+    writeFileSync(
+      join(broken, "ffmpeg"),
+      `#!/bin/sh\ncase "$*" in *file:*) echo "broken on purpose" >&2; exit 1;; esac\nexec "${FFMPEG}" "$@"\n`,
+    );
+    writeFileSync(
+      join(broken, "ffprobe"),
+      `#!/bin/sh\nexec "${join(realFolder, "ffprobe")}" "$@"\n`,
+    );
+    chmodSync(join(broken, "ffmpeg"), 0o755);
+    chmodSync(join(broken, "ffprobe"), 0o755);
+
+    const first = setup(null, undefined, { ffmpegPath: join(broken, "ffmpeg") });
+    const created = await first.jobs.run((service) =>
+      service.create(
+        request(address("/hls/master.m3u8"), {
+          engine: "ytdlp",
+          cookies: [cookie("a.test", "sid", "kept")],
+        }),
+        CREATOR,
+      ),
+    );
+    const paused = await first.jobs.until(
+      created.id,
+      (next) => next.state === "paused" || next.state === "failed" || next.state === "done",
+    );
+    expect(paused.state).toBe("paused");
+    expect(paused.error).toContain("Postprocessing");
+    expect(readdirSync(join(first.staging(created.id), "parts")).length).toBeGreaterThan(0);
+    expect(first.repository.records.get(created.id)?.cookies).not.toBeNull();
+    await first.jobs.dispose();
+
+    // The same server with a working ffmpeg: the resume fetches no media again.
+    seen.length = 0;
+    const second = setup(null, undefined, {
+      downloadDir: first.downloadDir,
+      repository: first.repository,
+    });
+    await second.jobs.run((service) => service.resume(created.id));
+    const done = await second.jobs.until(
+      created.id,
+      (next) => next.state === "done" || next.state === "failed",
+    );
+    expect(done).toMatchObject({ state: "done", error: null });
+    expect([...streamsOf(join(first.downloadDir, done.fileName ?? ""))].sort()).toEqual([
+      "audio",
+      "video",
+    ]);
+    expect(seen.some((request) => request.path.endsWith(".ts"))).toBe(false);
+  });
+
+  test("a page refused on a resume keeps the earlier attempt's files and cookies", async () => {
+    flipped = false;
+    const { jobs, staging, repository } = setup(100_000);
+    const created = await jobs.run((service) =>
+      service.create(
+        request(address("/flip.mp4"), {
+          engine: "ytdlp",
+          cookies: [cookie("a.test", "sid", "kept")],
+        }),
+        CREATOR,
+      ),
+    );
+    await jobs.until(created.id, (next) => next.doneBytes > 100_000);
+    await jobs.run((service) => service.pause(created.id));
+    const parts = readdirSync(join(staging(created.id), "parts"));
+    expect(parts.length).toBeGreaterThan(0);
+
+    flipped = true;
+    try {
+      await jobs.run((service) => service.resume(created.id));
+      await jobs.until(created.id, (next) => next.state === "resolving");
+      const refused = await jobs.until(
+        created.id,
+        (next) => next.state === "paused" || next.state === "failed",
+      );
+      expect(refused).toMatchObject({
+        state: "paused",
+        error: "Live streams and clips can't be downloaded yet",
+      });
+      expect(readdirSync(join(staging(created.id), "parts"))).toEqual(parts);
+      expect(repository.records.get(created.id)?.cookies).not.toBeNull();
+    } finally {
+      flipped = false;
+    }
   });
 
   test("a page that is not there fails with yt-dlp's reason", async () => {

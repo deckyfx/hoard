@@ -30,6 +30,8 @@ import {
   configFile,
   eachLine,
   errorReason,
+  EXIT_FILTERED,
+  FILTER_REFUSED,
   signalGroup,
   type YtdlpOptions,
 } from "./ytdlp.ts";
@@ -248,7 +250,7 @@ const start = (
   let tooLarge = false;
   let lastError: string | null = null;
   const done = (async (): Promise<Outcome> => {
-    const [output] = await Promise.all([
+    const reading = Promise.all([
       readCapped(child.stdout, maxOutput, () => {
         tooLarge = true;
         killGroup();
@@ -259,6 +261,9 @@ const start = (
       }),
     ]);
     const status = await child.exited;
+    // What yt-dlp started (QuickJS) must not outlive it, nor hold its output open.
+    killGroup();
+    const [output] = await reading;
     const refusal = session.refusal();
     const fail = (kind: LookupFailed["kind"], reason: string): Outcome => ({
       kind: "failure",
@@ -266,6 +271,8 @@ const start = (
     });
     if (refusal !== null) return fail("failed", refusal);
     if (tooLarge) return fail("failed", "yt-dlp's answer about this page is too large");
+    // Refused as a download refuses it, with the same words.
+    if (status === EXIT_FILTERED) return fail("failed", FILTER_REFUSED);
     if (status !== 0 || output === null) {
       const reason = lastError ?? session.unreachable() ?? `yt-dlp failed with status ${status}`;
       return fail(UNSUPPORTED.test(reason) ? "unsupported" : "failed", reason);

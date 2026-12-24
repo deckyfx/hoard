@@ -13,6 +13,7 @@ import {
   EngineError,
   type EngineProgress,
   type EngineRequest,
+  ResumableFailure,
 } from "../ports/DownloadEngine.ts";
 import {
   type LookupBusy,
@@ -31,7 +32,10 @@ export const CREATOR: JobCreator = { createdBy: "test", createdByKeyId: null };
 
 /** An engine whose downloads the test drives by hand. */
 export const fakeEngine = () => {
-  const running = new Map<string, Queue.Queue<EngineProgress, EngineError | Cause.Done>>();
+  const running = new Map<
+    string,
+    Queue.Queue<EngineProgress, EngineError | ResumableFailure | Cause.Done>
+  >();
   const started: EngineRequest[] = [];
   const discarded: string[] = [];
   /** Bytes each job last reported, which a publish reports again. */
@@ -49,7 +53,7 @@ export const fakeEngine = () => {
   };
   const layer = Layer.succeed(DownloadEngine, {
     download: (job) =>
-      Stream.callback<EngineProgress, EngineError>((queue) =>
+      Stream.callback<EngineProgress, EngineError | ResumableFailure>((queue) =>
         Effect.acquireRelease(
           Effect.sync(() => {
             started.push(job);
@@ -100,6 +104,9 @@ export const fakeEngine = () => {
     },
     fail: (id: string, reason: string) =>
       Queue.failCauseUnsafe(queueOf(id), Cause.fail(new EngineError({ reason }))),
+    /** Fails as an engine does that keeps what it has, such as a failed merge. */
+    failKeeping: (id: string, reason: string) =>
+      Queue.failCauseUnsafe(queueOf(id), Cause.fail(new ResumableFailure({ reason }))),
   };
 };
 

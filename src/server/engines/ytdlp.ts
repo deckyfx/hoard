@@ -1,5 +1,5 @@
 /** The yt-dlp engine: one yt-dlp process per job, for pages of streaming sites, behind the guard proxy. */
-import { closeSync, mkdirSync, rmSync } from "node:fs";
+import { closeSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 
 import { Effect, Queue, Stream } from "effect";
@@ -12,6 +12,7 @@ import {
   type EnginePhase,
   type EngineProgress,
   type EngineRequest,
+  ResumableFailure,
 } from "../ports/DownloadEngine.ts";
 import { childEnvironment } from "./aria2.ts";
 import { openCookieFile, openPrivateFile } from "./cookieFile.ts";
@@ -284,6 +285,11 @@ export class Readout {
     this.fileName = fileName;
   }
 
+  /** Where yt-dlp is by its lines so far. */
+  get currentPhase(): EnginePhase {
+    return this.phase;
+  }
+
   /** The snapshot after `line`, or `null` when the line is not one of Hoard's. */
   read(line: string): EngineProgress | null {
     const [kind, ...fields] = line.split("\t");
@@ -349,7 +355,26 @@ interface Outcome {
   readonly failure: string | null;
   /** It was stopped by a signal, not by a failure of its own. */
   readonly signalled: boolean;
+  /**
+   * What it has is worth keeping: it failed in post-processing, after the
+   * media had arrived, or an earlier attempt's files are staged and this one
+   * was refused before it fetched anything.
+   */
+  readonly resumable: boolean;
 }
+
+/** yt-dlp's words for a failed post-processor, such as a merge that ffmpeg could not do. */
+const POSTPROCESSING = /^Postprocessing:/;
+
+/** Whether an earlier attempt left partial or finished media in the staging folder. */
+const hasStagedMedia = (folders: ReturnType<typeof workFolders>): boolean =>
+  [folders.parts, folders.out].some((folder) => {
+    try {
+      return readdirSync(folder).length > 0;
+    } catch {
+      return false;
+    }
+  });
 
 /** A running yt-dlp process. */
 interface Transfer {
@@ -396,6 +421,7 @@ const launch = (
   }
   // Temporary files of an earlier run are of no use; partial downloads are.
   rmSync(folders.tmp, { recursive: true, force: true });
+  const staged = hasStagedMedia(folders);
   mkdirSync(folders.tmp, { mode: 0o700 });
 
   let stopGroup = () => {};
@@ -452,14 +478,23 @@ const launch = (
     signalGroup(child, "SIGKILL");
     await reading;
     const refusal = session.refusal();
-    if (status === 0 && refusal === null) return { failure: null, signalled: false };
-    if (status === EXIT_FILTERED && refusal === null) {
-      return { failure: FILTER_REFUSED, signalled: false };
+    if (status === 0 && refusal === null) {
+      return { failure: null, signalled: false, resumable: false };
     }
+    if (status === EXIT_FILTERED && refusal === null) {
+      // On a resume or a recovery, the earlier attempt's files stay for a later one.
+      return { failure: FILTER_REFUSED, signalled: false, resumable: staged };
+    }
+    const signalled = refusal === null && (child.signalCode !== null || lastError === INTERRUPTED);
     return {
       failure:
         refusal ?? lastError ?? session.unreachable() ?? `yt-dlp failed with status ${status}`,
-      signalled: refusal === null && (child.signalCode !== null || lastError === INTERRUPTED),
+      signalled,
+      resumable:
+        refusal === null &&
+        !signalled &&
+        (readout.currentPhase === "post-processing" ||
+          (lastError !== null && POSTPROCESSING.test(lastError))),
     };
   })();
 
@@ -526,7 +561,7 @@ export const makeYtdlpEngine = (
   };
 
   const download = (request: EngineRequest) =>
-    Stream.callback<EngineProgress, EngineError>(
+    Stream.callback<EngineProgress, EngineError | ResumableFailure>(
       (queue) =>
         Effect.gen(function* () {
           // A pause cannot fall between yt-dlp's clean exit and the note about it.
@@ -537,6 +572,7 @@ export const makeYtdlpEngine = (
           // The server may be shutting down too: let it interrupt first, which
           // keeps the partial files, before this counts as a failed download.
           if (outcome.signalled) yield* Effect.sleep("2 seconds");
+          if (outcome.resumable) return yield* new ResumableFailure({ reason: outcome.failure });
           return yield* new EngineError({ reason: outcome.failure });
         }),
       // Only the latest snapshot matters.

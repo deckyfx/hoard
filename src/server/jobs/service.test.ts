@@ -372,6 +372,25 @@ describe("yt-dlp jobs", () => {
     await eventually(() => engine.started.filter((one) => one.jobId === job.id).length === 2);
   });
 
+  test("whose processing failed are paused with their files and cookies, and resume", async () => {
+    const { repository, engine, start, create } = setup();
+    const jobs = start();
+    const job = await create(jobs, "watch?v=abc", {
+      engine: "ytdlp",
+      cookies: [cookie("files.example", "sid", "s3cr3t")],
+    });
+    await eventually(() => engine.running.has(job.id));
+    engine.failKeeping(job.id, "Postprocessing: Conversion failed!");
+    const paused = await jobs.until(job.id, (next) => next.state === "paused");
+    expect(paused.error).toBe("Postprocessing: Conversion failed!");
+    expect(engine.discarded).toEqual([]);
+    expect(repository.records.get(job.id)?.cookies).not.toBeNull();
+
+    await jobs.run((service) => service.resume(job.id));
+    await eventually(() => engine.started.filter((one) => one.jobId === job.id).length === 2);
+    expect(engine.started.at(-1)?.cookies).toEqual([cookie("files.example", "sid", "s3cr3t")]);
+  });
+
   test("still running after a restart are queued again and continue", async () => {
     const { repository, engine, start, create } = setup();
     const first = start();

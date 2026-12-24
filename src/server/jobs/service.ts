@@ -72,7 +72,11 @@ class HostUnresolved extends Schema.TaggedError<HostUnresolved>()("HostUnresolve
   reason: Schema.String,
 }) {}
 
-/** The bytes are here, but they could not be moved into the download folder. */
+/**
+ * What was fetched is kept, and the job waits to be resumed: the bytes could
+ * not be moved into the download folder, or the engine's `ResumableFailure`
+ * (its processing failed, or a later attempt was refused).
+ */
 class PublishFailed extends Schema.TaggedError<PublishFailed>()("PublishFailed", {
   reason: Schema.String,
 }) {}
@@ -353,6 +357,10 @@ export const jobCoreLayer = (
                 ),
               ),
             ),
+            // Kept like a refused publish: paused, with its files and cookies.
+            Effect.catchTag("ResumableFailure", ({ reason }) =>
+              Effect.fail(new PublishFailed({ reason })),
+            ),
           );
           return settled;
         });
@@ -521,7 +529,7 @@ export const jobCoreLayer = (
               if (Option.isNone(record) || !isRunning(record.value.state)) return false;
               // Started again from the beginning: a page is looked up anew.
               yield* startRun(
-                record.value.engine === "ytdlp"
+                record.value.engine !== "aria2"
                   ? yield* save(id, { state: "resolving" })
                   : record.value,
               );
