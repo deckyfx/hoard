@@ -207,7 +207,7 @@ describe("Shell: the Settings section and the speed limit", () => {
           .toHaveAttribute("aria-checked", "true");
         yield* page.click(role("menuitemradio", { name: "1 MiB/s" }));
         yield* eventually(page.expect(button("Limit: 1 MiB/s")).toExist());
-        expect(server.requests).toContain("PUT /api/settings");
+        expect(server.requests).toContain("PATCH /api/settings");
 
         yield* page.click(button("Limit: 1 MiB/s"));
         yield* page
@@ -453,7 +453,7 @@ describe("Shell: the narrow screen's drawer", () => {
             ),
         );
         server.state.fail.clear();
-        expect(server.requests).toContain("PUT /api/settings");
+        expect(server.requests).toContain("PATCH /api/settings");
       }),
     ));
 

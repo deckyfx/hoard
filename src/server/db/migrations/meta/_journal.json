@@ -43,6 +43,13 @@
       "when": 1798122192151,
       "tag": "0005_ejs_engine",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1798156178754,
+      "tag": "0006_queue",
+      "breakpoints": true
     }
   ]
 }

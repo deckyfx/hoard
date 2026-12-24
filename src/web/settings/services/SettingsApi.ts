@@ -2,20 +2,22 @@ import { Context, Effect, Layer } from "effect";
 
 import { ApiClient } from "../../../client/ApiClient.ts";
 import type { ApiError } from "../../../domain/ApiError.ts";
-import type { AppliedSettings, ServerSettings } from "../../../domain/Settings.ts";
+import type { AppliedSettings, ServerSettings, SettingsChange } from "../../../domain/Settings.ts";
 import { type Explain, request } from "../../shared/request.ts";
 
 /** What a refused save means. */
 const explainSave: Explain = ({ status }) =>
-  status === 422 ? "The server did not accept that limit. Use 1 KiB/s to 10240 MiB/s." : null;
+  status === 422
+    ? "The server did not accept that. A speed is 1 KiB/s to 10240 MiB/s, and 1 to 9 downloads run at once."
+    : null;
 
 /** The server's settings routes, for the signed-in admin. */
 export class SettingsApi extends Context.Service<
   SettingsApi,
   {
     readonly get: Effect.Effect<ServerSettings, ApiError>;
-    /** Replaces the settings; downloads take them as they start or resume. */
-    save(settings: ServerSettings): Effect.Effect<ServerSettings, ApiError>;
+    /** Changes the settings given and answers all; downloads take a speed limit as they start or resume. */
+    save(change: SettingsChange): Effect.Effect<ServerSettings, ApiError>;
     /** Restarts the running downloads so they take the settings now. */
     readonly apply: Effect.Effect<AppliedSettings, ApiError>;
   }
@@ -27,7 +29,7 @@ export class SettingsApi extends Context.Service<
       const client = yield* ApiClient;
       return {
         get: request(() => client.api.settings.get()),
-        save: (settings) => request(() => client.api.settings.put({ ...settings }), explainSave),
+        save: (change) => request(() => client.api.settings.patch({ ...change }), explainSave),
         apply: request(() => client.api.settings.apply.post()),
       };
     }),

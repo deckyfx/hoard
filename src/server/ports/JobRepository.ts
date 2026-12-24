@@ -32,6 +32,8 @@ export class JobRepository extends Context.Service<
     /** Oldest first. */
     readonly list: Effect.Effect<ReadonlyArray<ListedJob>>;
     update(id: string, patch: JobPatch): Effect.Effect<JobRecord, JobNotFound>;
+    /** Stores the jobs' places in the queue, all or none; a job that is gone is skipped. */
+    reorder(places: ReadonlyArray<Pick<Job, "id" | "queuePosition">>): Effect.Effect<void>;
     /** Deletes the job's record, cookies included. `false` when there was none. */
     remove(id: string): Effect.Effect<boolean>;
   }

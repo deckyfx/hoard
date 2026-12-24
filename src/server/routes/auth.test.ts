@@ -521,6 +521,7 @@ describe("progress streams of a session", () => {
     createdAt: "2026-01-01T00:00:00.000Z",
     createdBy: "dashboard",
     createdByKeyId: null,
+    queuePosition: 1,
   };
   /**
    * A job that never changes, over `storage`. The recheck is slow unless given,
@@ -544,6 +545,8 @@ describe("progress streams of a session", () => {
           resume: () => Effect.die("unused"),
           remove: () => Effect.die("unused"),
           restartRunning: () => Effect.die("unused"),
+          move: () => Effect.die("unused"),
+          settingsChanged: Effect.void,
           watch: () => Stream.succeed(job).pipe(Stream.concat(Stream.never)),
         }),
       ),
@@ -844,6 +847,8 @@ describe("progress streams and a second connection to the database", () => {
           resume: () => Effect.die("unused"),
           remove: () => Effect.die("unused"),
           restartRunning: () => Effect.die("unused"),
+          move: () => Effect.die("unused"),
+          settingsChanged: Effect.void,
           watch: () => Stream.succeed(streamJob).pipe(Stream.concat(Stream.never)),
         }),
       ),
@@ -867,6 +872,7 @@ describe("progress streams and a second connection to the database", () => {
     createdAt: "2026-01-01T00:00:00.000Z",
     createdBy: "dashboard",
     createdByKeyId: null,
+    queuePosition: 1,
   };
 
   /** Opens a stream, reads its first event, and waits for the end. */

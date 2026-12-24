@@ -66,6 +66,7 @@ const record = (id: string, fields: Partial<JobRecord> = {}): JobRecord => ({
   cookies: new TextEncoder().encode("sealed-cookie-marker"),
   createdBy: "laptop",
   createdByKeyId: 1,
+  queuePosition: 1,
   ...fields,
 });
 
@@ -153,6 +154,7 @@ describe("JobRepository", () => {
           createdAt: "2030-01-01T00:00:00.000Z",
           createdBy: "dashboard",
           createdByKeyId: null,
+          queuePosition: 1,
         });
         return yield* jobs.update("one", other);
       }),
@@ -357,20 +359,54 @@ describe("ApiKeys", () => {
   });
 });
 
+describe("The queue's order", () => {
+  test("is stored with the jobs, and a job that is gone is skipped", async () => {
+    await run(
+      JobRepository.use((jobs) =>
+        Effect.gen(function* () {
+          yield* jobs.insert(record("a", { queuePosition: 1 }));
+          yield* jobs.insert(record("b", { queuePosition: 2 }));
+          yield* jobs.reorder([
+            { id: "a", queuePosition: 2 },
+            { id: "gone", queuePosition: 3 },
+            { id: "b", queuePosition: 1 },
+          ]);
+        }),
+      ),
+    );
+    const stored = await run(JobRepository.use((jobs) => jobs.list));
+    expect(stored.map((job) => [job.id, job.queuePosition])).toEqual([
+      ["a", 2],
+      ["b", 1],
+    ]);
+  });
+});
+
 describe("Settings", () => {
   test("start with no speed limit, and keep a change across reopen", async () => {
     expect(await run(Settings.use((settings) => settings.get))).toEqual({
       downloadSpeedLimit: null,
+      simultaneousDownloads: 3,
     });
     expect(
       await run(Settings.use((settings) => settings.set({ downloadSpeedLimit: 65_536 }))),
-    ).toEqual({ downloadSpeedLimit: 65_536 });
+    ).toEqual({ downloadSpeedLimit: 65_536, simultaneousDownloads: 3 });
     expect(await run(Settings.use((settings) => settings.get))).toEqual({
       downloadSpeedLimit: 65_536,
+      simultaneousDownloads: 3,
     });
     await run(Settings.use((settings) => settings.set({ downloadSpeedLimit: null })));
     expect(await run(Settings.use((settings) => settings.get))).toEqual({
       downloadSpeedLimit: null,
+      simultaneousDownloads: 3,
+    });
+    // Each setting is saved on its own.
+    await run(Settings.use((settings) => settings.set({ simultaneousDownloads: 9 })));
+    await run(Settings.use((settings) => settings.set({ downloadSpeedLimit: 2048 })));
+    await run(Settings.use((settings) => settings.set({})));
+    expect(await run(Settings.use((settings) => settings.get))).toEqual({
+      downloadSpeedLimit: 2048,
+      simultaneousDownloads: 9,
     });
     const sqlite = new Database(databasePath);
     expect(sqlite.query("SELECT count(*) AS n FROM settings").get()).toEqual({ n: 1 });
@@ -414,6 +450,7 @@ describe("Settings", () => {
     await run(Settings.use((settings) => settings.setEjsEngine("quickjs")));
     expect(await run(Settings.use((settings) => settings.get))).toEqual({
       downloadSpeedLimit: null,
+      simultaneousDownloads: 3,
     });
     // A value edited by hand is a defect, not a runtime yt-dlp is given.
     const sqlite = new Database(databasePath);
@@ -773,6 +810,8 @@ describe("migrations", () => {
     expect((await run(ApiKeys.use((store) => store.create("phone")))).key.id).toBe(6);
 
     const jobs = await run(JobRepository.use((store) => store.list));
+    // They queue in the order they were added.
+    expect(jobs.map((job) => job.queuePosition)).toEqual([1, 2, 3, 4]);
     expect(
       jobs.map(({ id, state, fileName, createdBy, createdByKeyId, hasCookies }) => ({
         id,
@@ -803,6 +842,7 @@ describe("migrations", () => {
     expect(failed.error).toBe("The server answered 404");
     expect(await run(Settings.use((settings) => settings.get))).toEqual({
       downloadSpeedLimit: null,
+      simultaneousDownloads: 3,
     });
 
     const sqlite = new Database(databasePath);

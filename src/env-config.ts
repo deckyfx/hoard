@@ -92,11 +92,6 @@ class EnvConfig {
       .map((host) => host.trim().toLowerCase())
       .filter(Boolean);
   }
-
-  /** Downloads running at the same time. */
-  get MAX_CONCURRENT(): number {
-    return positiveInteger("MAX_CONCURRENT", 3, 16);
-  }
 }
 
 /** Shared configuration instance. */

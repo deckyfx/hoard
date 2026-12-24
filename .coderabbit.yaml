@@ -297,8 +297,16 @@ reviews:
 
         Settled design for settings and the speed limit, so do not report it: settings live in
         the database (one row, id 1), not in the environment, because they change while the
-        server runs; `GET`, `PUT` and `POST /api/settings/apply` are admin only, and the PUT
-        replaces the whole object. The limit is per download, not a total: aria2 runs one
+        server runs; `GET`, `PATCH` and `POST /api/settings/apply` are admin only, and the PATCH
+        changes only the settings sent (none is allowed, and changes nothing). How many
+        downloads run at once is 1 to 9, 3 by default, with no "unlimited"; it replaced the
+        MAX_CONCURRENT variable without a fallback. It is read on each scheduling pass, the last
+        value read standing in when storage fails. Lowering it stops no running download.
+        The queue is one list for everybody: each job keeps a `queuePosition`, new and resumed
+        jobs go to the end, only `queued` jobs move, and a move hands the waiting jobs' own
+        positions out again in one transaction under the scheduler's lock. The numbers only
+        order the jobs; they have gaps, and a job that started keeps its own. `before` naming a
+        job that is no longer waiting is allowed on purpose (it may have started a moment ago). The limit is per download, not a total: aria2 runs one
         process per job, without RPC (see the cookie rule in src/server/engines/aria2.ts), and
         takes `--max-download-limit` on its command line, so a total across downloads would
         need aria2's RPC to rebalance running ones, which is a later step. The job core reads the

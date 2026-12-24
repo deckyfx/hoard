@@ -97,8 +97,10 @@ streams close, at once when the dashboard deletes it, within 5 s from the comman
 - Remove a job, in any state: `DELETE /api/jobs/<id>`, with any key or as the admin. An
   unfinished job is stopped and its partial files are deleted. A finished job's file is kept
   unless you add `?deleteFile=true`. See "Removing jobs" below.
-- Download speed limit: set it in the dashboard's Settings page; until that page exists, with
-  the admin's session through `GET`/`PUT /api/settings` (see "Speed limit" below).
+- Move a waiting download in the queue: `POST /api/jobs/<id>/move` with `{"before":"<other id>"}`,
+  or `{"before":null}` for the end. See "The queue" below.
+- Download speed limit and how many downloads run at once: the dashboard's
+  **Settings → Speed & queue**, or the admin's session through `GET`/`PATCH /api/settings`.
 - Hosts on a private address need `ALLOWED_HOSTS`, and the Docker specifics are in
   `deploy/README.md`.
 
@@ -132,6 +134,19 @@ it is removed may lose its file even without `deleteFile`. A download restarted 
 that cannot start again at once (say its host does not resolve for a moment) fails rather
 than waiting.
 
+### The queue
+
+Three downloads run at once unless you choose another number, 1 to 9, under
+**Settings → Speed & queue** (`simultaneousDownloads`). The others wait and start in order. A
+higher number starts waiting ones at once; a lower one stops nothing, and no other starts until
+fewer run than it allows.
+
+A new download, and one that is resumed, goes to the end of the queue. The dashboard's
+**Unfinished** view lists the queue in order: what runs, what waits (numbered), then what is
+paused or failed. Drag a waiting download, or use Move to top, Move up and Move down in its menu.
+Only waiting downloads move (409 for the others). The order is one for everybody and survives a
+restart; downloads that were running then come first.
+
 ### Speed limit
 
 The limit applies to each download on its own, in bytes per second, from 1 KiB/s to 10 GiB/s,
@@ -148,12 +163,12 @@ change carries the dashboard's `Origin`:
 
 ```sh
 curl -b "hoard_session=..." -H "Origin: http://127.0.0.1:3000" -H "Content-Type: application/json" \
-  -X PUT http://127.0.0.1:3000/api/settings -d '{"downloadSpeedLimit":262144}'
+  -X PATCH http://127.0.0.1:3000/api/settings -d '{"downloadSpeedLimit":262144}'
 ```
 
 A low limit makes the restart check easy: start a large download, stop and start Hoard, and
-watch it continue from where it was. In the dashboard the limit is set in the sidebar under
-**Settings → Speed limit** (`/settings/speed-limit`), or from the Limit control on the
+watch it continue from where it was. In the dashboard the limit is set under
+**Settings → Speed & queue** (`/settings/speed`), or from the Limit control on the floating
 total-speed card; the status bar shows it while one is set.
 
 Behind a proxy, forward the browser's own host with its port (nginx

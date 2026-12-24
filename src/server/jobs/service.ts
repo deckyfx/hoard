@@ -52,13 +52,13 @@ import { type CookiesUnreadable, makeCookieCipher } from "./cookieCipher.ts";
 import { sanitizeFileName } from "./fileName.ts";
 import { HostGuard } from "./hostGuard.ts";
 import { checkPublishedFile, deletePublishedFile } from "./publishedFile.ts";
+import { lastPlace, placesAfterMove, queueOf } from "./queue.ts";
 import { checkAddress, originOnly } from "./requestChecks.ts";
 
 /** Settings of the job core itself. */
 export interface JobCoreOptions {
   readonly downloadDir: string;
   readonly secret: string;
-  readonly concurrency: number;
   /** First wait before a host that did not resolve is tried again. */
   readonly resolveRetryMillis?: number;
   /** Wait before scheduling is tried again after a storage error. */
@@ -115,6 +115,7 @@ const toJob = (record: JobRecord | ListedJob): Job => ({
   createdAt: record.createdAt,
   createdBy: record.createdBy,
   createdByKeyId: record.createdByKeyId,
+  queuePosition: record.queuePosition,
 });
 
 /**
@@ -222,24 +223,25 @@ export const jobCoreLayer = (
       });
 
       /**
-       * The limit last read, used when storage cannot be read right now. Read
-       * once here, before any download starts, so there always is one: a store
+       * The settings last read, used when storage cannot be read right now. Read
+       * once here, before any download starts, so there always are some: a store
        * that cannot be read at startup stops Hoard starting at all.
        */
-      let lastSpeedLimit: number | null = (yield* settings.get).downloadSpeedLimit;
+      let lastSettings = yield* settings.get;
       /**
-       * The speed limit as it is set now, read as each download starts or
-       * resumes. A storage hiccup must neither fail the download, which would
-       * delete its partial file, nor drop a limit the admin set: the last one
-       * read is used, and the next start reads again.
+       * The settings as they are now: the speed limit is read as each download
+       * starts or resumes, how many may run as the queue moves on. A storage
+       * hiccup must neither fail the download, which would delete its partial
+       * file, nor drop a limit the admin set: the last ones read are used, and
+       * the next start reads again.
        */
-      const currentSpeedLimit = settings.get.pipe(
-        Effect.map(({ downloadSpeedLimit }) => (lastSpeedLimit = downloadSpeedLimit)),
+      const currentSettings = settings.get.pipe(
+        Effect.map((read) => (lastSettings = read)),
         // Storage failures are defects (see the Settings port), in the store and its fake.
         Effect.catchDefect((defect) =>
           Effect.logWarning(
-            `The speed limit could not be read (${defectKind(defect)}); the last one read is used`,
-          ).pipe(Effect.as(lastSpeedLimit)),
+            `The settings could not be read (${defectKind(defect)}); the last ones read are used`,
+          ).pipe(Effect.map(() => lastSettings)),
         ),
       );
 
@@ -338,7 +340,7 @@ export const jobCoreLayer = (
             settled = yield* settleEngine(record, cookies);
             onSettled(settled);
           }
-          const speedLimit = yield* currentSpeedLimit;
+          const { downloadSpeedLimit: speedLimit } = yield* currentSettings;
           yield* engine.download(engineRequest(settled, cookies, speedLimit)).pipe(
             Stream.runForEach((progress) =>
               // A snapshot is only for display. If storage refuses it, the bytes
@@ -468,7 +470,7 @@ export const jobCoreLayer = (
           slot.fiber = yield* Effect.forkIn(run(record), scope);
         });
 
-      /** Gives free slots to queued jobs, oldest first. */
+      /** Gives free slots to queued jobs, in the queue's order. */
       const fill = lock.withPermit(
         Effect.gen(function* () {
           for (const id of unrecorded.keys()) yield* flush(id);
@@ -479,10 +481,11 @@ export const jobCoreLayer = (
             }
             stranded.delete(id);
           }
-          if (active.size >= options.concurrency) return;
-          for (const record of yield* repository.list) {
-            if (active.size >= options.concurrency) return;
-            if (record.state !== "queued" || active.has(record.id)) continue;
+          const { simultaneousDownloads: most } = yield* currentSettings;
+          if (active.size >= most) return;
+          for (const record of queueOf(yield* repository.list)) {
+            if (active.size >= most) return;
+            if (active.has(record.id)) continue;
             // A page, or an address of unknown kind, is looked up before its transfer
             // starts; a file's starts at once.
             const state = record.engine === "aria2" ? "downloading" : "resolving";
@@ -665,19 +668,23 @@ export const jobCoreLayer = (
               cookies: input.cookies.length > 0 ? yield* cipher.seal(id, input.cookies) : null,
               createdBy,
               createdByKeyId,
+              // Its place is taken under the lock, below.
+              queuePosition: 0,
             };
-            yield* change(
+            return yield* change(
               Effect.gen(function* () {
                 // Counted under the lock, so concurrent requests can't pass the cap.
-                const unfinished = (yield* repository.list).filter((job) => !isFinished(job.state));
+                const all = yield* repository.list;
+                const unfinished = all.filter((job) => !isFinished(job.state));
                 if (unfinished.length >= LIMITS.unfinishedJobs) {
                   return yield* new UrlRefused({ reason: "Too many unfinished jobs" });
                 }
-                yield* repository.insert(record);
-                yield* PubSub.publish(changes, saved(toJob(record)));
+                const placed = { ...record, queuePosition: lastPlace(all) };
+                yield* repository.insert(placed);
+                yield* PubSub.publish(changes, saved(toJob(placed)));
+                return toJob(placed);
               }),
             );
-            return toJob(record);
           }),
 
         get: (id) => find(id).pipe(Effect.map(toJob)),
@@ -699,11 +706,26 @@ export const jobCoreLayer = (
 
         resume: (id) =>
           change(
-            findIn(id, (state) => state === "paused").pipe(
-              Effect.andThen(save(id, { state: "queued", error: null })),
-              Effect.map(toJob),
-            ),
+            Effect.gen(function* () {
+              yield* findIn(id, (state) => state === "paused");
+              // To the end of the queue: it does not jump over jobs that kept waiting.
+              const queuePosition = lastPlace(yield* repository.list);
+              return toJob(yield* save(id, { state: "queued", error: null, queuePosition }));
+            }),
           ),
+
+        move: (id, before) =>
+          change(
+            Effect.gen(function* () {
+              yield* findIn(id, (state) => state === "queued");
+              const target = before === null ? null : yield* find(before);
+              const moved = placesAfterMove(yield* repository.list, id, target);
+              if (moved.length > 0) yield* repository.reorder(moved);
+              return toJob(yield* find(id));
+            }),
+          ),
+
+        settingsChanged: Effect.asVoid(schedule),
 
         remove: (id, { deleteFile }) =>
           change(

@@ -40,6 +40,8 @@ export const jobs = sqliteTable("jobs", {
   createdBy: text("created_by"),
   /** The creating key's id, without a foreign key, so a reused name is told apart. */
   createdByKeyId: integer("created_by_key_id"),
+  /** Where the job stands in the queue: the lowest starts first. Kept once it has started. */
+  queuePosition: integer("queue_position").notNull().default(0),
 });
 
 /**
@@ -63,6 +65,8 @@ export const settings = sqliteTable(
     id: integer("id").primaryKey(),
     /** Bytes per second each download may use; `null` for no limit. */
     downloadSpeedLimit: integer("download_speed_limit"),
+    /** How many downloads run at once. Checked against `SIMULTANEOUS` as it is read. */
+    simultaneousDownloads: integer("simultaneous_downloads").notNull().default(3),
     /**
      * The runtime yt-dlp runs YouTube's challenge code in: `quickjs` or `deno`.
      * Checked against `EjsEngine` as it is read.

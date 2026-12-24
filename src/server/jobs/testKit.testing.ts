@@ -21,7 +21,11 @@ import {
   type Resolved,
   type ResolveRequest,
 } from "../../domain/Resolve.ts";
-import { DEFAULT_SETTINGS, type ServerSettings } from "../../domain/Settings.ts";
+import {
+  DEFAULT_SETTINGS,
+  type ServerSettings,
+  type SettingsChange,
+} from "../../domain/Settings.ts";
 import type { EjsEngine } from "../../domain/Tools.ts";
 import { type JobRecord, JobRepository } from "../ports/JobRepository.ts";
 import { Jobs } from "../ports/Jobs.ts";
@@ -251,6 +255,13 @@ export const memoryRepository = () => {
         records.set(id, next);
         return Effect.succeed(next);
       }),
+    reorder: (places) =>
+      Effect.sync(() => {
+        for (const { id, queuePosition } of places) {
+          const record = records.get(id);
+          if (record) records.set(id, { ...record, queuePosition });
+        }
+      }),
     remove: (id) =>
       Effect.suspend(() => {
         if (faults.removes > 0) {
@@ -267,9 +278,9 @@ export const memoryRepository = () => {
  * Settings in memory. `control.fails` makes reading them throw inside
  * `Effect.sync`, a defect, as the SQLite store does on a read or decode error.
  */
-export const memorySettings = (initial: ServerSettings = DEFAULT_SETTINGS) => {
+export const memorySettings = (initial: SettingsChange = {}) => {
   const control: { current: ServerSettings; fails: boolean; ejsEngine: EjsEngine } = {
-    current: initial,
+    current: { ...DEFAULT_SETTINGS, ...initial },
     fails: false,
     ejsEngine: "quickjs",
   };
@@ -278,7 +289,7 @@ export const memorySettings = (initial: ServerSettings = DEFAULT_SETTINGS) => {
       if (control.fails) throw new Error("Storage is unavailable");
       return control.current;
     }),
-    set: (next) => Effect.sync(() => (control.current = next)),
+    set: (change) => Effect.sync(() => (control.current = { ...control.current, ...change })),
     ejsEngine: Effect.sync(() => {
       if (control.fails) throw new Error("Storage is unavailable");
       return control.ejsEngine;

@@ -38,6 +38,7 @@ const oneJob = (state: JobState) => {
     createdAt: "2026-01-01T00:00:00.000Z",
     createdBy: "laptop",
     createdByKeyId: 1,
+    queuePosition: 1,
   };
   const unused = Effect.die("unused");
   return ManagedRuntime.make(
@@ -50,6 +51,8 @@ const oneJob = (state: JobState) => {
         resume: () => unused,
         remove: () => unused,
         restartRunning: () => unused,
+        move: () => unused,
+        settingsChanged: Effect.void,
         watch: () => Stream.make(job),
       }),
       memoryStorage,

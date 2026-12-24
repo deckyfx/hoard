@@ -27,10 +27,10 @@ do it before you expose the port. The key has 192 random bits and that strength 
 its protection: a wrong key is refused at once, and there is deliberately no
 back-off on it, so nobody without the key can ever delay the person who has it.
 
-An optional `.env` beside `compose.yaml` changes the port (`HOARD_PORT`), the
-hosts that may be private (`ALLOWED_HOSTS`) and the concurrency
-(`MAX_CONCURRENT`); copy `.env.example` and uncomment what you need. Hoard
-starts without it.
+An optional `.env` beside `compose.yaml` changes the port (`HOARD_PORT`) and the
+hosts that may be private (`ALLOWED_HOSTS`); copy `.env.example` and uncomment
+what you need. Hoard starts without it. How many downloads run at once is set in
+the dashboard, under **Settings → Speed & queue**.
 
 `build: ..` in `compose.yaml` builds from the repository root, so it works only inside the
 repository. On another machine, copy the whole repository there, or load a prebuilt image on

@@ -7,13 +7,13 @@ import { Effect } from "effect";
 import { Command } from "effect/ui";
 
 import { ApiError } from "../../domain/ApiError.ts";
-import { AppliedSettings, ServerSettings } from "../../domain/Settings.ts";
+import { AppliedSettings, ServerSettings, SettingsChange } from "../../domain/Settings.ts";
 import { GetSettings } from "./queries/GetSettings.ts";
 import { SettingsApi } from "./services/SettingsApi.ts";
 
-/** Saves the settings. Every view of them refetches after it. */
+/** Saves the settings given; the others stay. Every view of them refetches after it. */
 export class SaveSettings extends Command.Service<SaveSettings>()("settings/SaveSettings", {
-  args: { settings: ServerSettings },
+  args: { settings: SettingsChange },
   success: ServerSettings,
   error: ApiError,
   invalidates: () => [GetSettings],

@@ -10,6 +10,7 @@ import type { Resolved } from "../../domain/Resolve.ts";
 import { logText } from "../testing.ts";
 
 import { hostGuardLayer, type Lookup } from "./hostGuard.ts";
+import { queueOf } from "./queue.ts";
 import { jobCoreLayer } from "./service.ts";
 import {
   cookie,
@@ -54,7 +55,7 @@ const setup = (
   cleanups.push(() => rmSync(downloadDir, { recursive: true, force: true }));
   const repository = memoryRepository();
   const engine = fakeEngine();
-  const settings = memorySettings();
+  const settings = memorySettings({ simultaneousDownloads: options.concurrency ?? 3 });
   const pages = fakeLookup(options.lookup);
   const names: Record<string, string[]> = {
     "files.example": [PUBLIC],
@@ -73,7 +74,6 @@ const setup = (
       jobCoreLayer({
         downloadDir,
         secret,
-        concurrency: options.concurrency ?? 3,
         resolveRetryMillis: 5,
         storageRetryMillis: 5,
       }).pipe(
@@ -115,6 +115,7 @@ describe("creating a job", () => {
       "fileName",
       "id",
       "media",
+      "queuePosition",
       "sizeBytes",
       "speedBps",
       "state",
@@ -815,18 +816,18 @@ describe("speed limit", () => {
   test("each download takes the limit set when it starts or resumes", async () => {
     const { engine, settings, start, create } = setup();
     const jobs = start();
-    settings.control.current = { downloadSpeedLimit: 4096 };
+    settings.control.current = { ...settings.control.current, downloadSpeedLimit: 4096 };
     const job = await create(jobs, "a");
     await eventually(() => engine.running.has(job.id));
     expect(engine.started.at(-1)?.speedLimit).toBe(4096);
 
     await jobs.run((service) => service.pause(job.id));
-    settings.control.current = { downloadSpeedLimit: 8192 };
+    settings.control.current = { ...settings.control.current, downloadSpeedLimit: 8192 };
     await jobs.run((service) => service.resume(job.id));
     await eventually(() => engine.started.length === 2);
     expect(engine.started.at(-1)?.speedLimit).toBe(8192);
 
-    settings.control.current = { downloadSpeedLimit: null };
+    settings.control.current = { ...settings.control.current, downloadSpeedLimit: null };
     const other = await create(jobs, "b");
     await eventually(() => engine.running.has(other.id));
     expect(engine.started.at(-1)?.speedLimit).toBeNull();
@@ -835,7 +836,7 @@ describe("speed limit", () => {
   test("a limit that cannot be read keeps the last one read, and the download runs", async () => {
     const { engine, settings, start, create } = setup();
     const jobs = start();
-    settings.control.current = { downloadSpeedLimit: 4096 };
+    settings.control.current = { ...settings.control.current, downloadSpeedLimit: 4096 };
     const job = await create(jobs, "a");
     await eventually(() => engine.running.has(job.id));
 
@@ -848,13 +849,13 @@ describe("speed limit", () => {
     expect(engine.started.at(-1)?.speedLimit).toBe(4096);
     expect((await jobs.run((service) => service.get(job.id))).state).toBe("downloading");
     // Logged by kind only: the error's message is not.
-    expect(logs()).toContain("The speed limit could not be read (Error)");
+    expect(logs()).toContain("The settings could not be read (Error)");
     expect(logs()).not.toContain("Storage is unavailable");
   });
 
   test("a limit that cannot be read before any read worked keeps the one read at startup", async () => {
     const { engine, settings, start, create } = setup();
-    settings.control.current = { downloadSpeedLimit: 4096 };
+    settings.control.current = { ...settings.control.current, downloadSpeedLimit: 4096 };
     const jobs = start();
     await jobs.run((service) => service.list);
     // The first read after startup fails: the download still starts limited.
@@ -879,7 +880,7 @@ describe("speed limit", () => {
     await jobs.run((service) => service.pause(paused.id));
     expect(engine.started.map((job) => job.jobId)).toEqual([a.id, b.id, c.id]);
 
-    settings.control.current = { downloadSpeedLimit: 2048 };
+    settings.control.current = { ...settings.control.current, downloadSpeedLimit: 2048 };
     expect(await jobs.run((service) => service.restartRunning("all"))).toBe(2);
     await eventually(() => engine.running.has(a.id) && engine.running.has(c.id));
     const again = engine.started.slice(3);
@@ -1067,6 +1068,115 @@ describe("failures around the engine", () => {
     Object.assign(repository.faults, { skip: 1, fail: 1 });
     start();
     await eventually(() => engine.running.has(job.id), 1000);
+  });
+});
+
+describe("the queue", () => {
+  /** One running job, and `names` waiting after it, each named by its file. */
+  const waiting = async (...names: ReadonlyArray<string>) => {
+    const world = setup({ concurrency: 1 });
+    const jobs = world.start();
+    const ids: Record<string, string> = {};
+    for (const name of ["run", ...names]) ids[name] = (await world.create(jobs, name)).id;
+    await eventually(() => world.engine.running.has(ids["run"]!));
+    const nameOf = (id: string) => Object.keys(ids).find((name) => ids[name] === id) ?? id;
+    /** The waiting jobs' names, in the order they start. */
+    const order = async () =>
+      queueOf(await jobs.run((service) => service.list)).map((job) => nameOf(job.id));
+    const move = (name: string, before: string | null) =>
+      jobs.run((service) => service.move(ids[name]!, before === null ? null : ids[before]!));
+    return { ...world, jobs, ids, order, move, nameOf };
+  };
+
+  test("a waiting job moves before another one or to the end, and starts in that order", async () => {
+    const { engine, ids, order, move, nameOf } = await waiting("a", "b", "c", "d");
+    expect(await order()).toEqual(["a", "b", "c", "d"]);
+    await move("d", "a");
+    expect(await order()).toEqual(["d", "a", "b", "c"]);
+    await move("d", "c");
+    expect(await order()).toEqual(["a", "b", "d", "c"]);
+    await move("a", null);
+    expect(await order()).toEqual(["b", "d", "c", "a"]);
+    await move("d", "d");
+    expect(await order()).toEqual(["b", "d", "c", "a"]);
+
+    for (const name of ["run", "b", "d", "c"]) {
+      await eventually(() => engine.running.has(ids[name]!));
+      engine.complete(ids[name]!);
+    }
+    await eventually(() => engine.running.has(ids["a"]!));
+    expect(engine.started.map((job) => nameOf(job.jobId))).toEqual(["run", "b", "d", "c", "a"]);
+  });
+
+  test("moving before a job that has started meanwhile goes to the front", async () => {
+    const { order, move } = await waiting("a", "b", "c");
+    await move("c", "run");
+    expect(await order()).toEqual(["c", "a", "b"]);
+  });
+
+  test("only waiting jobs move, and only before a job there is", async () => {
+    const { jobs, ids, order, move } = await waiting("a", "b");
+    await jobs.run((service) => service.pause(ids["b"]!));
+    for (const name of ["run", "b"]) {
+      expect(
+        await jobs.run((service) => service.move(ids[name]!, null).pipe(Effect.flip)),
+      ).toMatchObject({
+        _tag: "InvalidJobState",
+      });
+    }
+    for (const [id, before] of [
+      ["gone", null],
+      [ids["a"]!, "gone"],
+    ] as const) {
+      expect(await jobs.run((service) => service.move(id, before).pipe(Effect.flip))).toMatchObject(
+        {
+          _tag: "JobNotFound",
+          id: "gone",
+        },
+      );
+    }
+    // Before a paused job, which keeps its place: in front of those after it.
+    await move("a", "b");
+    expect(await order()).toEqual(["a"]);
+  });
+
+  test("a resumed job goes to the end", async () => {
+    const { jobs, ids, order } = await waiting("a", "b");
+    await jobs.run((service) => service.pause(ids["a"]!));
+    await jobs.run((service) => service.resume(ids["a"]!));
+    expect(await order()).toEqual(["b", "a"]);
+  });
+
+  test("the order survives a restart, after what was running", async () => {
+    const { engine, start, jobs, ids, move } = await waiting("a", "b");
+    await move("b", "a");
+    await jobs.dispose();
+    engine.started.length = 0;
+    start();
+    for (const name of ["run", "b", "a"]) {
+      await eventually(() => engine.running.has(ids[name]!));
+      engine.complete(ids[name]!);
+    }
+    expect(engine.started.map((job) => job.jobId)).toEqual([ids["run"]!, ids["b"]!, ids["a"]!]);
+  });
+
+  test("a higher number starts more at once; a lower one stops none and starts none until fewer run", async () => {
+    const { engine, settings, jobs, ids } = await waiting("a", "b", "c");
+    const allow = (simultaneousDownloads: number) => {
+      settings.control.current = { ...settings.control.current, simultaneousDownloads };
+      return jobs.run((service) => service.settingsChanged);
+    };
+    await allow(3);
+    await eventually(() => engine.running.size === 3);
+    await allow(1);
+    await Bun.sleep(30);
+    expect(engine.running.size).toBe(3);
+    for (const name of ["run", "a"]) engine.complete(ids[name]!);
+    await eventually(() => engine.running.size === 1);
+    await Bun.sleep(30);
+    expect([...engine.running.keys()]).toEqual([ids["b"]!]);
+    engine.complete(ids["b"]!);
+    await eventually(() => engine.running.has(ids["c"]!));
   });
 });
 

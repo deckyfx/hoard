@@ -72,7 +72,7 @@ describe("Speed limit: the form", () => {
         yield* page.expect(unit).toHaveValue("MiB");
         yield* page.expect(button("1 MiB/s")).toHaveAttribute("aria-pressed", "true");
         // A preset fills the form; only Save sends it.
-        expect(server.requests).not.toContain("PUT /api/settings");
+        expect(server.requests).not.toContain("PATCH /api/settings");
 
         yield* page.click(button("Save"));
         yield* eventually(
@@ -125,7 +125,7 @@ describe("Speed limit: the form", () => {
         yield* page.click(button("Save"));
         yield* page.expect(Locator.text("Use at least 1 KiB/s.")).toExist();
         yield* page.expect(speed).toHaveAttribute("aria-invalid", "true");
-        expect(server.requests).not.toContain("PUT /api/settings");
+        expect(server.requests).not.toContain("PATCH /api/settings");
         // Fixing it clears the error as it is typed.
         yield* page.type(speed, "2");
         yield* page.expect(Locator.text("Use at least 1 KiB/s.")).toBeAbsent();
@@ -208,7 +208,7 @@ describe("Speed limit: applying to running downloads", () => {
 describe("Speed limit: a limit changed elsewhere", () => {
   /** The settings query answering with `bytes`, as each refetch does. */
   const loaded = (bytes: number | null) => (s: Story.Steps<typeof SpeedLimitNoDeps>) =>
-    s.loaded("settings", { downloadSpeedLimit: bytes });
+    s.loaded("settings", { downloadSpeedLimit: bytes, simultaneousDownloads: 3 });
 
   test("an untouched form follows each result, as when the speed card changed it", () => {
     const s = Story.start(SpeedLimitNoDeps, {}).pipe(loaded(1024 ** 2));
@@ -266,7 +266,11 @@ describe("Speed limit: a limit changed elsewhere", () => {
       .send(SettingsMessage.SubmittedSettings())
       .keepPending(SaveSettings)
       .send(SettingsMessage.ChangedAmount({ value: "5" }))
-      .send(SettingsMessage.SucceededSaveSettings({ settings: { downloadSpeedLimit: 1024 ** 2 } }));
+      .send(
+        SettingsMessage.SucceededSaveSettings({
+          settings: { downloadSpeedLimit: 1024 ** 2, simultaneousDownloads: 3 },
+        }),
+      );
     expect([s.model.amount, s.model.unit, s.model.edited]).toEqual(["5", "MiB", true]);
   });
 
@@ -287,7 +291,11 @@ describe("Speed limit: a limit changed elsewhere", () => {
       .send(SettingsMessage.ChosePreset({ bytes: 1024 ** 2 }))
       .send(SettingsMessage.SubmittedSettings())
       .keepPending(SaveSettings)
-      .send(SettingsMessage.SucceededSaveSettings({ settings: { downloadSpeedLimit: 1024 ** 2 } }));
+      .send(
+        SettingsMessage.SucceededSaveSettings({
+          settings: { downloadSpeedLimit: 1024 ** 2, simultaneousDownloads: 3 },
+        }),
+      );
     expect([s.model.edited, s.model.submitted]).toEqual([false, null]);
     // Unedited again: the next result elsewhere fills it.
     s.pipe(loaded(64 * 1024));

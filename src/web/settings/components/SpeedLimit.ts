@@ -3,7 +3,7 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Head } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 
-import type { ServerSettings } from "../../../domain/Settings.ts";
+import type { ServerSettings, SettingsChange } from "../../../domain/Settings.ts";
 import { Notice } from "../../../ui/Notice.ts";
 import { plural } from "../../downloads/list.ts";
 import { isSignedOut } from "../../shared/request.ts";
@@ -115,7 +115,7 @@ export const SpeedLimitNoDeps = Html.component({
           ? ({ ok: true, bytes: null } as const)
           : parseLimit($.model.amount, $.model.unit);
       if (!parsed.ok) return $.evolve({ error: parsed.error }).run(focusAmount);
-      const settings: ServerSettings = { downloadSpeedLimit: parsed.bytes };
+      const settings: SettingsChange = { downloadSpeedLimit: parsed.bytes };
       // Kept as edited while the save runs, so no refetch replaces the draft before the server
       // has taken it; what was sent is kept to compare with when the save succeeds.
       const { mode, amount, unit } = $.model;
