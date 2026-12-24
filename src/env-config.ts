@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { accessSync, constants } from "node:fs";
 import { join, resolve } from "node:path";
 
 /** Reads a positive whole number, or fails naming the variable. */
@@ -9,6 +9,16 @@ const positiveInteger = (name: string, fallback: number, max: number): number =>
     throw new Error(`${name} must be a whole number from 1 to ${max}, got "${value}"`);
   }
   return number;
+};
+
+/** Whether a file is there and may be run; a broken link or a plain file is not. */
+const runnable = (path: string): boolean => {
+  try {
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 /** Typed access to environment variables. */
@@ -60,9 +70,7 @@ class EnvConfig {
     const chosen = Bun.env["ARIA2C_PATH"];
     if (chosen) return { path: chosen, source: "env" };
     const image = join(this.TOOLS_IMAGE_DIR, "aria2", "aria2c");
-    return existsSync(image)
-      ? { path: image, source: "image" }
-      : { path: "aria2c", source: "path" };
+    return runnable(image) ? { path: image, source: "image" } : { path: "aria2c", source: "path" };
   }
 
   /** The aria2c program to run; see {@link ARIA2C}. */

@@ -120,13 +120,17 @@ describe("a version command", () => {
 
     // The background child is stopped too, not left running.
     const pid = Number(readFileSync(pidFile, "utf8").trim());
+    // A killed child may stay a zombie until something reaps it, as in a
+    // container without an init; Linux shows that state in /proc, as "Z".
     const alive = () => {
       try {
         process.kill(pid, 0);
-        return true;
       } catch {
         return false;
       }
+      if (!existsSync(`/proc/${pid}/stat`)) return true;
+      const state = readFileSync(`/proc/${pid}/stat`, "utf8").replace(/^.*\) /s, "")[0];
+      return state !== "Z";
     };
     for (let tries = 0; tries < 50 && alive(); tries += 1) await Bun.sleep(20);
     expect(alive()).toBe(false);
