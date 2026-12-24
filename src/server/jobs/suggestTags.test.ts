@@ -36,3 +36,15 @@ test("at most 8, and none the form could not type", () => {
     suggestTags("https://a.example/x", ["a,b"], [job("https://a.example/y", ...many)]),
   ).toEqual(many.slice(0, 8));
 });
+
+test("spellings that differ by case count as one tag", () => {
+  const others = Array.from({ length: 8 }, (_, n) => `t${n}`);
+  const jobs = [
+    job("https://b.example/1", ...others),
+    job("https://b.example/2", ...others),
+    job("https://b.example/3", "Music"),
+    job("https://b.example/4", "music", "MUSIC"),
+    job("https://b.example/5", "MUSIC"),
+  ];
+  expect(suggestTags("http://nas/f", [], jobs)[0]).toBe("Music");
+});

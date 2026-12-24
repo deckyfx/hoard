@@ -874,12 +874,14 @@ test("a job with choices must be a yt-dlp job", async () => {
 test("what yt-dlp started does not outlive it, nor hold its job open", async () => {
   // A yt-dlp that leaves a helper behind, holding its output, and fails.
   const fake = join(root, "leaves-a-helper");
-  writeFileSync(fake, '#!/bin/sh\nsleep 301.5 &\necho "ERROR: broke" >&2\nexit 1\n');
+  // Its own length, so another run of the tests is not taken for it.
+  const helper = `sleep 301.${process.pid}`;
+  writeFileSync(fake, `#!/bin/sh\n${helper} &\necho "ERROR: broke" >&2\nexit 1\n`);
   chmodSync(fake, 0o755);
   const { jobs } = setup(null, fake);
   // Never fetched: the stand-in fails at once, with or without the media server.
   const { job } = await download(jobs, "http://a.test/clip.mp4");
   expect(job).toMatchObject({ state: "failed", error: "broke" });
   await Bun.sleep(100);
-  expect(Bun.spawnSync(["pgrep", "-f", "sleep 301.5"]).exitCode).toBe(1);
+  expect(Bun.spawnSync(["pgrep", "-f", helper]).exitCode).toBe(1);
 });

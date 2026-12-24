@@ -122,7 +122,7 @@ describe("what a lookup answers", () => {
     });
   });
 
-  test("a container is what yt-dlp would save: by codec, by the parts' files, or a lone format's own", () => {
+  test("a container is what yt-dlp would save: by codec, or a lone format's own", () => {
     const aac = { vcodec: "none", acodec: "mp4a.40.2", ext: "m4a", filesize: 1 };
     const container = (...formats: ReadonlyArray<Record<string, unknown>>) => {
       const answer = summarize(
@@ -140,8 +140,10 @@ describe("what a lookup answers", () => {
     expect(container(video("avc1.64", "mp4"), aac)).toBe("mp4");
     expect(container(video("vp9", "webm"), aac)).toBe("mkv");
     expect(container(video("av01.0.05M.08", "webm"), aac)).toBe("mp4");
-    // Parts that are MP4's own files merge into MP4 whatever they hold.
-    expect(container(video("vp09.00.31.08", "mp4"), aac)).toBe("mp4");
+    // The codec decides, not the parts' extensions.
+    expect(container(video("vp09.00.31.08", "mp4"), aac)).toBe("mkv");
+    expect(container(video("hvc1.1.6", "mp4"), aac)).toBe("mkv");
+    expect(container(video("hevc", "mp4"), aac)).toBe("mp4");
     // Nothing to merge: the file as the site has it.
     expect(container(video("vp9", "webm", "opus"))).toBeNull();
     expect(container(video("avc1", "mp4", "mp4a.40.2"))).toBe("mp4");

@@ -170,15 +170,16 @@ const codecRank = (codec: string | null): number => {
 const extOf = (format: Readonly<Record<string, unknown>>): string | null =>
   Predicate.isString(format["ext"]) ? format["ext"].toLowerCase() : null;
 
-/** Codecs yt-dlp merges into MP4 by name (its `get_compatible_ext`). */
-const MP4_VIDEO = /^(avc|h264|hevc|av0?1)/;
-const MP4_SOUND = /^(mp4a|aac|ac-4|ec-3)/;
-/** Extensions of parts it merges into MP4 whatever their codecs. */
-const MP4_PARTS = new Set(["mp4", "m4a", "m4v", "mov", "mp3"]);
+/** The codecs yt-dlp merges into MP4, as its `get_compatible_ext` names them. */
+const MP4_CODECS = new Set(["av1", "hevc", "avc1", "mp4a", "ac-4", "h264", "aacl", "ec-3"]);
+/** Whether yt-dlp would put `codec` in an MP4: it compares the part before the dot, without zeros. */
+const fitsMp4 = (codec: string) =>
+  MP4_CODECS.has((codec.split(".")[0] ?? "").replaceAll("0", "").toLowerCase());
 
 /**
  * The container yt-dlp saves the parts in, with the engine's
- * `--merge-output-format mp4/mkv`. One format alone is not merged and keeps
+ * `--merge-output-format mp4/mkv`: MP4 when both codecs fit it, else MKV,
+ * whatever the parts' own extensions. One format alone is not merged and keeps
  * its own; `null` when that is neither, or when yt-dlp does not say enough.
  */
 const containerFor = (
@@ -193,14 +194,8 @@ const containerFor = (
   const heard = sound ?? video;
   const silent = !hasSound(heard);
   const soundCodec = codecOf(heard["acodec"]);
-  const soundExt = sound === null ? null : extOf(sound);
-  if (videoExt !== null && soundExt !== null) {
-    if (MP4_PARTS.has(videoExt) && MP4_PARTS.has(soundExt)) return "mp4";
-  }
   if (videoCodec === null || (soundCodec === null && !silent)) return null;
-  return MP4_VIDEO.test(videoCodec) && (soundCodec === null || MP4_SOUND.test(soundCodec))
-    ? "mp4"
-    : "mkv";
+  return fitsMp4(videoCodec) && (soundCodec === null || fitsMp4(soundCodec)) ? "mp4" : "mkv";
 };
 
 /**

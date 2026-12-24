@@ -22,11 +22,20 @@ export const siteTag = (url: string): string | null => {
   return (generic ? labels.at(-3) : second) || null;
 };
 
-/** Tags by how many of the jobs have them, most first; as listed among equals. */
+/**
+ * Tags by how many of the jobs have them, most first; as listed among equals.
+ * Spellings that differ by case are one tag, shown as first seen.
+ */
 const byUse = (jobs: ReadonlyArray<Pick<Job, "tags">>): ReadonlyArray<string> => {
-  const uses = new Map<string, number>();
-  for (const { tags } of jobs) for (const tag of tags) uses.set(tag, (uses.get(tag) ?? 0) + 1);
-  return [...uses].sort(([, a], [, b]) => b - a).map(([tag]) => tag);
+  const uses = new Map<string, { readonly tag: string; jobs: number }>();
+  for (const { tags } of jobs) {
+    for (const [key, tag] of new Map(tags.map((tag) => [tag.toLowerCase(), tag]))) {
+      const use = uses.get(key);
+      if (use === undefined) uses.set(key, { tag, jobs: 1 });
+      else use.jobs += 1;
+    }
+  }
+  return [...uses.values()].sort((a, b) => b.jobs - a.jobs).map(({ tag }) => tag);
 };
 
 /**

@@ -96,7 +96,10 @@ const fresh: AddModel = {
   notice: AddNotice.Idle(),
 };
 
-/** The address field of step 1. */
+/**
+ * The address field of step 1. Checked on Continue only: a check on leaving it
+ * would fault an empty field as Cancel is pressed.
+ */
 const addressField = (h: Html.H<AddFormMessage>, model: AddModel) => {
   const { fields } = AddValidation.validate(model.form);
   return field(h, {
@@ -125,8 +128,7 @@ const addressField = (h: Html.H<AddFormMessage>, model: AddModel) => {
           "aria-busy": model.looking ? "true" : undefined,
         })
         .value(fields.url.value)
-        .on("input", ({ value }) => AddFormMessage.ChangedField({ name: "url", value }))
-        .on("blur", AddFormMessage.LeftField({ name: "url" })),
+        .on("input", ({ value }) => AddFormMessage.ChangedField({ name: "url", value })),
   });
 };
 
@@ -164,12 +166,13 @@ export const AddFormNoDeps = Html.component({
         ? $.model
         : $.evolve({ form: AddValidation.change(name, value), notice: () => AddNotice.Idle() }),
     LeftField: ($, { name }) => $.evolve({ form: AddValidation.blur(name) }),
-    // Closing keeps what was typed, unless it is being sent.
+    // Closing keeps what was typed, unless it is being sent, but not its errors.
     // The answer goes too: the page may have changed by the next opening, which starts on step 1.
     ClosedDialog: ($) =>
       $.model.adding || $.model.looking
         ? $.model
         : $.evolve({
+            form: ({ values }) => AddValidation.init(values),
             step: "address",
             resolved: () => null,
             notice: () => AddNotice.Idle(),

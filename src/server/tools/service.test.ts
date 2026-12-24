@@ -295,6 +295,7 @@ describe("Deno and the EJS choice", () => {
   test("a removal that cannot be written says why, and the list says what is in use", async () => {
     const service = start("deno-locked");
     await service.tools((tools) => tools.update("deno", undefined));
+    await service.tools((tools) => tools.setEjs("deno"));
     const folder = join(service.toolsDir, "deno");
     chmodSync(folder, 0o555);
     const removed = await service.tools((tools) => tools.removeUpdate("deno"));
@@ -303,6 +304,9 @@ describe("Deno and the EJS choice", () => {
     if (process.getuid?.() !== 0) {
       expect(failure(removed)).toMatchObject({ _tag: "ToolUpdateFailed", id: "deno" });
       expect(await service.info("deno")).toMatchObject({ status: "ok" });
+      // Still installed, so it stays the one chosen.
+      expect(service.settings.control.ejsEngine).toBe("deno");
+      expect(await service.paths((paths) => paths.jsRuntime)).toMatchObject({ engine: "deno" });
     }
     await service.runtime.dispose();
   });

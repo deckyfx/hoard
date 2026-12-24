@@ -294,14 +294,23 @@ export const toolsLayer = (
                 Effect.gen(function* () {
                   // Deno going: the challenge code goes back to QuickJS-NG first, so a stop
                   // in between never leaves a removed Deno chosen for a later install.
-                  if (id === "deno" && (yield* settings.ejsEngine) === "deno") {
-                    lastEjs = yield* settings.setEjsEngine("quickjs");
-                  }
+                  const wasChosen = id === "deno" && (yield* settings.ejsEngine) === "deno";
+                  if (wasChosen) lastEjs = yield* settings.setEjsEngine("quickjs");
                   yield* Effect.try({
                     try: () => removeCurrent(spec, options.toolsDir),
                     catch: (error) => new ToolUpdateFailed({ id, reason: inWords(error) }),
-                    // As for an update: it can fail after the link is gone.
-                  }).pipe(Effect.tapError(() => refresh(id)));
+                    // As for an update: it can fail after the link is gone. When it is still
+                    // there and runs, the choice of it stands, as the removal did not happen.
+                  }).pipe(
+                    Effect.tapError(() =>
+                      Effect.gen(function* () {
+                        const { status } = yield* refresh(id);
+                        if (wasChosen && status === "ok") {
+                          lastEjs = yield* settings.setEjsEngine("deno");
+                        }
+                      }),
+                    ),
+                  );
                   return yield* refresh(id);
                 }),
               ),

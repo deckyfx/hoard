@@ -376,6 +376,9 @@ reviews:
         Accepted: "Restarted N running downloads" after an update counts the downloads started
         again, as the speed limit's apply does; one that then fails says so in the list, as any
         restarted download does, and the admin opts in to the restart.
+        A restarted download continues from its partial file; one that fails for good loses it,
+        as any failed download does. Also accepted: a save of Deno that lands during its removal
+        only means a later install uses Deno; downloads use QuickJS-NG meanwhile.
         Updates from the Tools page (admin only) use the same trust model as `yt-dlp -U`,
         accepted by the owner: the release is found through GitHub's API for a fixed
         repository, its tag checked by pattern and its asset picked by exact name, downloaded
@@ -486,7 +489,9 @@ reviews:
         or a link ("Download with Hoard") runs the server's lookup with its cookies when "Send
         cookies" is on, before the user confirms the download; the switch is opt-in, and the user
         asked to send it. The lookup may request a link's file before the download does, as the
-        dashboard's Add URL does. A link whose lookup fails may still be sent as a file. The confirm window loads the lookup's thumbnail from
+        dashboard's Add URL does. A link whose lookup fails may still
+        be sent as a file; one yt-dlp recognizes is offered as its media only, as saving the page
+        itself is not a use the owner wants. The confirm window loads the lookup's thumbnail from
         its site with no referrer. Do not report these.
     - path: "src/scripts/e2e/**"
       instructions: >-

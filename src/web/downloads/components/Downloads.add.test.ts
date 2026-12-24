@@ -239,6 +239,23 @@ describe("Downloads: adding a link", () => {
       }),
     ));
 
+  test("leaving the empty address is no error, and one from Continue is gone at the next opening", () =>
+    play({ jobs: EVERY_STATE }, (_, page) =>
+      Effect.gen(function* () {
+        const error = Locator.text("Enter an address");
+        yield* page.click(addUrl);
+        yield* page.focus(address);
+        yield* page.blur(address);
+        yield* page.expect(error).toBeAbsent();
+        yield* page.click(button("Continue"));
+        yield* page.expect(error).toExist();
+        yield* page.click(button("Cancel"));
+        yield* page.click(addUrl);
+        yield* page.expect(addDialog).toExist();
+        yield* page.expect(error).toBeAbsent();
+      }),
+    ));
+
   test("from a view that wouldn't show it, moves to All", () =>
     playApp({ jobs: EVERY_STATE, url: "/?view=failed" }, (_, page) =>
       Effect.gen(function* () {

@@ -408,7 +408,8 @@ describe("private addresses", () => {
 
     expect(job.state).toBe("failed");
     expect(job.error).toContain("private or local address");
-    expect(calls).toBe(3);
+    // Asked again after the two public answers; a retry of aria2's asks once more.
+    expect(calls).toBeGreaterThanOrEqual(3);
     expect(trap.connections()).toBe(0);
   });
 });
