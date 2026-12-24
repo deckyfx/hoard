@@ -9,7 +9,7 @@ import { SPEED_LIMIT } from "../../domain/Settings.ts";
 import { createApp } from "../app.ts";
 import { hostGuardLayer } from "../jobs/hostGuard.ts";
 import { jobCoreLayer } from "../jobs/service.ts";
-import { eventually, fakeEngine } from "../jobs/testKit.testing.ts";
+import { eventually, fakeEngine, fakeLookup } from "../jobs/testKit.testing.ts";
 import {
   call,
   fakeTools,
@@ -119,6 +119,7 @@ describe("applying settings", () => {
     const runtime = ManagedRuntime.make(
       jobCoreLayer({ downloadDir, secret: "apply-secret-apply-secret-apply", concurrency: 1 }).pipe(
         Layer.provide(engine.layer),
+        Layer.provideMerge(fakeLookup().layer),
         Layer.provide(hostGuardLayer([], async () => ["93.184.216.34"])),
         Layer.provideMerge(memoryStorage),
         Layer.merge(fakeTools()),

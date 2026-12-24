@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { Effect, Layer, Stream } from "effect";
 
 import { DEFAULT_MEDIA, type JobState } from "../../domain/Job.ts";
+import { LookupBusy, type Resolved } from "../../domain/Resolve.ts";
 import { logText } from "../testing.ts";
 
 import { hostGuardLayer, type Lookup } from "./hostGuard.ts";
@@ -15,7 +16,9 @@ import {
   CREATOR,
   eventually,
   fakeEngine,
+  fakeLookup,
   memoryRepository,
+  TEST_PAGE,
   memorySettings,
   request,
   startJobs,
@@ -40,12 +43,19 @@ const captureLogs = () => {
 };
 
 /** A job core over the fake engine; call `start` again to restart it. */
-const setup = (options: { concurrency?: number; secret?: string } = {}) => {
+const setup = (
+  options: {
+    concurrency?: number;
+    secret?: string;
+    lookup?: Parameters<typeof fakeLookup>[0];
+  } = {},
+) => {
   const downloadDir = mkdtempSync(join(tmpdir(), "hoard-core-"));
   cleanups.push(() => rmSync(downloadDir, { recursive: true, force: true }));
   const repository = memoryRepository();
   const engine = fakeEngine();
   const settings = memorySettings();
+  const pages = fakeLookup(options.lookup);
   const names: Record<string, string[]> = {
     "files.example": [PUBLIC],
     "internal.example": ["10.0.0.5"],
@@ -66,8 +76,10 @@ const setup = (options: { concurrency?: number; secret?: string } = {}) => {
         concurrency: options.concurrency ?? 3,
         resolveRetryMillis: 5,
         storageRetryMillis: 5,
+        lookupRetryMillis: 5,
       }).pipe(
         Layer.provide(engine.layer),
+        Layer.provide(pages.layer),
         Layer.provide(hostGuardLayer(["allowed.lan"], lookup)),
         Layer.provide(repository.layer),
         Layer.provide(settings.layer),
@@ -79,7 +91,7 @@ const setup = (options: { concurrency?: number; secret?: string } = {}) => {
   const create = (jobs: ReturnType<typeof start>, path: string, extra = {}) =>
     jobs.run((service) => service.create(request(`http://files.example/${path}`, extra), CREATOR));
 
-  return { downloadDir, repository, engine, settings, names, start, create };
+  return { downloadDir, repository, engine, settings, pages, names, start, create };
 };
 
 describe("creating a job", () => {
@@ -360,6 +372,25 @@ describe("yt-dlp jobs", () => {
     await eventually(() => engine.started.filter((one) => one.jobId === job.id).length === 2);
   });
 
+  test("whose processing failed are paused with their files and cookies, and resume", async () => {
+    const { repository, engine, start, create } = setup();
+    const jobs = start();
+    const job = await create(jobs, "watch?v=abc", {
+      engine: "ytdlp",
+      cookies: [cookie("files.example", "sid", "s3cr3t")],
+    });
+    await eventually(() => engine.running.has(job.id));
+    engine.failKeeping(job.id, "Postprocessing: Conversion failed!");
+    const paused = await jobs.until(job.id, (next) => next.state === "paused");
+    expect(paused.error).toBe("Postprocessing: Conversion failed!");
+    expect(engine.discarded).toEqual([]);
+    expect(repository.records.get(job.id)?.cookies).not.toBeNull();
+
+    await jobs.run((service) => service.resume(job.id));
+    await eventually(() => engine.started.filter((one) => one.jobId === job.id).length === 2);
+    expect(engine.started.at(-1)?.cookies).toEqual([cookie("files.example", "sid", "s3cr3t")]);
+  });
+
   test("still running after a restart are queued again and continue", async () => {
     const { repository, engine, start, create } = setup();
     const first = start();
@@ -379,6 +410,133 @@ describe("yt-dlp jobs", () => {
     start();
     await eventually(() => engine.running.has(job.id));
     expect(repository.records.get(job.id)?.state).toBe("resolving");
+  });
+});
+
+describe("auto jobs", () => {
+  test("a page is looked up as the job starts, and goes to yt-dlp with the default choice", async () => {
+    const { repository, engine, pages, start, create } = setup();
+    const jobs = start();
+    const job = await create(jobs, "watch?v=abc", {
+      engine: "auto",
+      referer: "http://files.example/list?token=1",
+      userAgent: "Chrome",
+      cookies: [cookie("files.example", "sid", "s3cr3t")],
+    });
+    expect(job).toMatchObject({ engine: "auto", media: null, state: "queued" });
+    await eventually(() => engine.running.has(job.id));
+    expect(pages.asked).toEqual([
+      {
+        url: "http://files.example/watch?v=abc",
+        referer: "http://files.example/",
+        userAgent: "Chrome",
+        cookies: [cookie("files.example", "sid", "s3cr3t")],
+      },
+    ]);
+    expect(engine.started[0]).toMatchObject({ engine: "ytdlp", media: DEFAULT_MEDIA });
+    expect(repository.records.get(job.id)).toMatchObject({
+      engine: "ytdlp",
+      media: DEFAULT_MEDIA,
+      state: "resolving",
+    });
+    expect(await jobs.run((service) => service.get(job.id))).toMatchObject({ engine: "ytdlp" });
+  });
+
+  test("a file, and an address yt-dlp does not know, go to aria2", async () => {
+    const { repository, engine, start, create } = setup();
+    const jobs = start();
+    const file = await create(jobs, "file.iso", { engine: "auto" });
+    const unknown = await create(jobs, "unknown/page", { engine: "auto" });
+    await eventually(() => engine.running.has(file.id) && engine.running.has(unknown.id));
+    for (const id of [file.id, unknown.id]) {
+      expect(repository.records.get(id)).toMatchObject({
+        engine: "aria2",
+        media: null,
+        state: "downloading",
+      });
+    }
+    expect(engine.started.map((one) => one.engine)).toEqual(["aria2", "aria2"]);
+  });
+
+  test("a failed lookup fails the job with its reason", async () => {
+    const { engine, start, create } = setup();
+    const jobs = start();
+    const job = await create(jobs, "broken", { engine: "auto" });
+    const failed = await jobs.until(job.id, (next) => next.state === "failed");
+    expect(failed).toMatchObject({ engine: "auto", error: "HTTP Error 403: Forbidden" });
+    expect(engine.started).toEqual([]);
+  });
+
+  test("take no choices: those are for yt-dlp jobs", async () => {
+    const { start } = setup();
+    const jobs = start();
+    const refused = await jobs.run((service) =>
+      service
+        .create(
+          request("http://files.example/watch?v=abc", {
+            engine: "auto",
+            media: { kind: "audio", maxHeight: null },
+          }),
+          CREATOR,
+        )
+        .pipe(Effect.flip),
+    );
+    expect(refused).toMatchObject({
+      _tag: "UrlRefused",
+      reason: "Video and sound choices are only for streaming sites",
+    });
+  });
+
+  test("wait their turn while the lookups are busy", async () => {
+    let busy = 3;
+    const { engine, pages, start, create } = setup({
+      lookup: () =>
+        busy-- > 0
+          ? Effect.fail(new LookupBusy({ limit: 2 }))
+          : Effect.succeed({ ...TEST_PAGE, engine: "aria2" as const }),
+    });
+    const jobs = start();
+    const job = await create(jobs, "file.iso", { engine: "auto" });
+    await eventually(() => engine.running.has(job.id));
+    expect(pages.asked).toHaveLength(4);
+  });
+
+  test("can be paused while being looked up, and are looked up again on resume", async () => {
+    let answer: Effect.Effect<Resolved> = Effect.never;
+    const { engine, pages, start, create } = setup({ lookup: () => answer });
+    const jobs = start();
+    const job = await create(jobs, "watch?v=abc", { engine: "auto" });
+    await eventually(() => pages.asked.length === 1);
+    expect((await jobs.run((service) => service.pause(job.id))).state).toBe("paused");
+    expect(engine.discarded).toEqual([]);
+
+    answer = Effect.succeed(TEST_PAGE);
+    await jobs.run((service) => service.resume(job.id));
+    await eventually(() => engine.running.has(job.id));
+    expect(pages.asked).toHaveLength(2);
+  });
+
+  test("keep the engine they got: a restart does not look them up again", async () => {
+    const { repository, engine, pages, start, create } = setup();
+    const first = start();
+    const job = await create(first, "watch?v=abc", { engine: "auto" });
+    await eventually(() => engine.running.has(job.id));
+    await first.dispose();
+    engine.started.length = 0;
+
+    start();
+    await eventually(() => engine.running.has(job.id));
+    expect(pages.asked).toHaveLength(1);
+    expect(engine.started[0]).toMatchObject({ engine: "ytdlp" });
+    expect(repository.records.get(job.id)?.engine).toBe("ytdlp");
+  });
+
+  test("removed before they start leave no files to discard", async () => {
+    const { engine, start, create } = setup({ lookup: () => Effect.never });
+    const jobs = start();
+    const job = await create(jobs, "watch?v=abc", { engine: "auto" });
+    await jobs.run((service) => service.remove(job.id, { deleteFile: false }));
+    expect(engine.discarded).toEqual([]);
   });
 });
 

@@ -34,32 +34,21 @@ import {
   startJobs,
 } from "../jobs/testKit.testing.ts";
 import type { EngineRequest } from "../ports/DownloadEngine.ts";
+import { findTool, MEDIA_TOOLS } from "./fixture.testing.ts";
 import {
   configFile,
   errorReason,
   formatArguments,
   outputTemplate,
   Readout,
+  subtitleArguments,
   ytdlpArguments,
   type YtdlpOptions,
 } from "./ytdlp.ts";
 
 setDefaultTimeout(90_000);
 
-/** A program for the tests that run the real yt-dlp: `.tools/` in this folder or one above, else the `PATH`'s. */
-const findTool = (inTools: string, onPath: string): string | null => {
-  for (let folder = import.meta.dir; folder !== dirname(folder); folder = dirname(folder)) {
-    const path = join(folder, ".tools", inTools);
-    if (existsSync(path)) return path;
-  }
-  return Bun.which(onPath);
-};
-
-const YTDLP = findTool("yt-dlp/yt-dlp", "yt-dlp");
-const FFMPEG = findTool("ffmpeg/bin/ffmpeg", "ffmpeg");
-const QJS = findTool("quickjs/qjs", "qjs");
-const FFPROBE = FFMPEG === null ? null : join(dirname(FFMPEG), "ffprobe");
-const REAL = YTDLP !== null && FFMPEG !== null;
+const { YTDLP, FFMPEG, QJS, FFPROBE, REAL } = MEDIA_TOOLS;
 
 const OPTIONS: YtdlpOptions = {
   ytdlpPath: "/opt/hoard/tools/yt-dlp/yt-dlp",
@@ -96,6 +85,41 @@ describe("yt-dlp's options", () => {
     expect(formatArguments({ kind: "video", maxHeight: 720 })).toContain(
       "res:720,vcodec:h264,acodec:aac",
     );
+  });
+
+  test("subtitles are embedded, MP4 up to 1080p and MKV above or at the best", () => {
+    const en = { lang: "en", auto: false };
+    const de = { lang: "de", auto: true };
+    expect(formatArguments({ kind: "video", maxHeight: 720, subtitles: [en, de, en] })).toEqual([
+      "-f",
+      "bv*+ba/b",
+      "-S",
+      "res:720,vcodec:h264,acodec:aac",
+      "--merge-output-format",
+      "mp4/mkv",
+      "--embed-metadata",
+      "--write-subs",
+      "--write-auto-subs",
+      "--sub-langs",
+      "en,de",
+      "--sub-format",
+      "ass/srt/best",
+      "--embed-subs",
+      "--compat-options",
+      "no-keep-subs",
+      "--remux-video",
+      "mkv>mp4",
+    ]);
+    const best = subtitleArguments({ kind: "video", maxHeight: null, subtitles: [de] });
+    expect(best).toContain("--write-auto-subs");
+    expect(best).not.toContain("--write-subs");
+    expect(best).not.toContain("--remux-video");
+    expect(subtitleArguments({ kind: "video", maxHeight: 1440, subtitles: [en] })).not.toContain(
+      "--remux-video",
+    );
+    // None asked for, or sound only: no subtitles at all.
+    expect(subtitleArguments({ kind: "video", maxHeight: null, subtitles: [] })).toEqual([]);
+    expect(subtitleArguments({ kind: "audio", maxHeight: null, subtitles: [en] })).toEqual([]);
   });
 
   test("audio takes the sound as served, M4A first, with cover art and tags", () => {
@@ -258,11 +282,14 @@ interface Seen {
 }
 const seen: Array<Seen> = [];
 let server: ReturnType<typeof Bun.serve> | undefined;
+/** Whether `/flip.mp4` has become a live stream. */
+let flipped = false;
 
 const TYPES: Readonly<Record<string, string>> = {
   mp4: "video/mp4",
   m3u8: "application/vnd.apple.mpegurl",
   ts: "video/mp2t",
+  vtt: "text/vtt",
 };
 
 /** Runs ffmpeg with `args`, failing the test when it fails. */
@@ -331,6 +358,22 @@ beforeAll(() => {
     "v:0,agroup:aud a:0,agroup:aud,default:yes",
     join(media, "hls", "stream_%v.m3u8"),
   );
+  // The same streams with an English WebVTT track, as a site lists subtitles.
+  writeFileSync(join(media, "hls", "en.vtt"), "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nHello\n");
+  writeFileSync(
+    join(media, "hls", "en.m3u8"),
+    "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:3,\nen.vtt\n#EXT-X-ENDLIST\n",
+  );
+  const master = readFileSync(join(media, "hls", "master.m3u8"), "utf8");
+  writeFileSync(
+    join(media, "hls", "subbed.m3u8"),
+    master
+      .replace(
+        "#EXT-X-STREAM-INF:",
+        '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",URI="en.m3u8"\n#EXT-X-STREAM-INF:',
+      )
+      .replace(/(#EXT-X-STREAM-INF:[^\n]*)/, '$1,SUBTITLES="subs"'),
+  );
   server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -357,10 +400,22 @@ beforeAll(() => {
           { headers: { "content-type": TYPES["m3u8"] ?? "" } },
         );
       }
+      if (url.pathname === "/flip.mp4" && flipped) {
+        // The same address, now a live stream.
+        return new Response(
+          "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:1,\nhls/stream_00.ts\n",
+          { headers: { "content-type": TYPES["m3u8"] ?? "" } },
+        );
+      }
       if (url.pathname === "/login.mp4" && incoming.headers.get("cookie") !== "sid=letmein") {
         return new Response("Forbidden", { status: 403 });
       }
-      const name = url.pathname === "/login.mp4" ? "/clip.mp4" : url.pathname;
+      const name =
+        url.pathname === "/login.mp4"
+          ? "/clip.mp4"
+          : url.pathname === "/flip.mp4"
+            ? "/long.mp4"
+            : url.pathname;
       const file = Bun.file(join(media, name));
       const type = TYPES[name.split(".").pop() ?? ""] ?? "application/octet-stream";
       return file.size > 0
@@ -381,9 +436,20 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const setup = (speedLimit: number | null = null, ytdlpPath = YTDLP ?? "yt-dlp") => {
-  const downloadDir = mkdtempSync(join(root, "downloads-"));
-  const repository = memoryRepository();
+/** What a test may replace, and what a second runtime of the same server shares with the first. */
+interface Setup {
+  readonly ffmpegPath?: string;
+  readonly downloadDir?: string;
+  readonly repository?: ReturnType<typeof memoryRepository>;
+}
+
+const setup = (
+  speedLimit: number | null = null,
+  ytdlpPath = YTDLP ?? "yt-dlp",
+  shared: Setup = {},
+) => {
+  const downloadDir = shared.downloadDir ?? mkdtempSync(join(root, "downloads-"));
+  const repository = shared.repository ?? memoryRepository();
   const settings = memorySettings({ downloadSpeedLimit: speedLimit });
   const jobs = startJobs(
     jobsLayerWith(
@@ -393,7 +459,7 @@ const setup = (speedLimit: number | null = null, ytdlpPath = YTDLP ?? "yt-dlp") 
         aria2cPath: findTool("aria2/aria2c", "aria2c") ?? "aria2c",
         ytdlp: {
           ytdlpPath,
-          ffmpegPath: FFMPEG ?? "ffmpeg",
+          ffmpegPath: shared.ffmpegPath ?? FFMPEG ?? "ffmpeg",
           quickjsPath: QJS,
           cacheDir: join(root, "cache"),
         },
@@ -405,7 +471,7 @@ const setup = (speedLimit: number | null = null, ytdlpPath = YTDLP ?? "yt-dlp") 
   );
   cleanups.push(jobs.dispose);
   const staging = (id: string) => join(downloadDir, ".hoard", "partial", id);
-  return { downloadDir, jobs, staging, settings };
+  return { downloadDir, jobs, staging, settings, repository };
 };
 
 const address = (path: string, host = "a.test") => `http://${host}:${server?.port}${path}`;
@@ -442,6 +508,23 @@ const streamsOf = (path: string): ReadonlyArray<string> =>
     .stdout.toString()
     .trim()
     .split("\n");
+
+/** The streams in a file as `kind:codec`, as ffprobe reads them. */
+const codecsOf = (path: string): ReadonlyArray<string> =>
+  Bun.spawnSync([
+    FFPROBE ?? "ffprobe",
+    "-v",
+    "error",
+    "-show_entries",
+    "stream=codec_type,codec_name",
+    "-of",
+    "csv=p=0",
+    path,
+  ])
+    .stdout.toString()
+    .trim()
+    .split("\n")
+    .map((line) => line.split(",").reverse().join(":"));
 
 /** A file's length in seconds, as ffprobe reads it. */
 const durationOf = (path: string): number =>
@@ -519,6 +602,26 @@ describe.skipIf(!REAL)("yt-dlp downloads", () => {
     ]);
   });
 
+  test("subtitles up to 1080p: one MP4, the subtitles in it as mov_text", async () => {
+    const { downloadDir, jobs } = setup();
+    const { job } = await download(jobs, address("/hls/subbed.m3u8"), {
+      media: { kind: "video", maxHeight: 720, subtitles: [{ lang: "en", auto: false }] },
+    });
+    expect(job).toMatchObject({ state: "done", fileName: "subbed.mp4" });
+    expect(readdirSync(downloadDir).filter((name) => name !== ".hoard")).toEqual(["subbed.mp4"]);
+    expect(codecsOf(join(downloadDir, "subbed.mp4"))).toContain("subtitle:mov_text");
+  });
+
+  test("subtitles at the best quality: one MKV, the subtitles in it as served", async () => {
+    const { downloadDir, jobs } = setup();
+    const { job } = await download(jobs, address("/hls/subbed.m3u8"), {
+      media: { kind: "video", maxHeight: null, subtitles: [{ lang: "en", auto: false }] },
+    });
+    expect(job).toMatchObject({ state: "done", fileName: "subbed.mkv" });
+    expect(readdirSync(downloadDir).filter((name) => name !== ".hoard")).toEqual(["subbed.mkv"]);
+    expect(codecsOf(join(downloadDir, "subbed.mkv"))).toContain("subtitle:webvtt");
+  });
+
   test("cookies reach the site only through the cookie file, and only the site", async () => {
     const { jobs } = setup();
     const { job } = await download(jobs, address("/login.mp4"), {
@@ -545,6 +648,96 @@ describe.skipIf(!REAL)("yt-dlp downloads", () => {
       error: "Live streams and clips can't be downloaded yet",
     });
     expect(seen.some((request) => request.path.endsWith(".ts"))).toBe(false);
+  });
+
+  test("processing that fails after the media arrived keeps it, and a resume only processes", async () => {
+    // An ffmpeg that tells its version, as yt-dlp asks it, and fails on any file.
+    const broken = mkdtempSync(join(root, "broken-ffmpeg-"));
+    const realFolder = dirname(FFMPEG ?? "ffmpeg");
+    writeFileSync(
+      join(broken, "ffmpeg"),
+      `#!/bin/sh\ncase "$*" in *file:*) echo "broken on purpose" >&2; exit 1;; esac\nexec "${FFMPEG}" "$@"\n`,
+    );
+    writeFileSync(
+      join(broken, "ffprobe"),
+      `#!/bin/sh\nexec "${join(realFolder, "ffprobe")}" "$@"\n`,
+    );
+    chmodSync(join(broken, "ffmpeg"), 0o755);
+    chmodSync(join(broken, "ffprobe"), 0o755);
+
+    const first = setup(null, undefined, { ffmpegPath: join(broken, "ffmpeg") });
+    const created = await first.jobs.run((service) =>
+      service.create(
+        request(address("/hls/master.m3u8"), {
+          engine: "ytdlp",
+          cookies: [cookie("a.test", "sid", "kept")],
+        }),
+        CREATOR,
+      ),
+    );
+    const paused = await first.jobs.until(
+      created.id,
+      (next) => next.state === "paused" || next.state === "failed" || next.state === "done",
+    );
+    expect(paused.state).toBe("paused");
+    expect(paused.error).toContain("Postprocessing");
+    expect(readdirSync(join(first.staging(created.id), "parts")).length).toBeGreaterThan(0);
+    expect(first.repository.records.get(created.id)?.cookies).not.toBeNull();
+    await first.jobs.dispose();
+
+    // The same server with a working ffmpeg: the resume fetches no media again.
+    seen.length = 0;
+    const second = setup(null, undefined, {
+      downloadDir: first.downloadDir,
+      repository: first.repository,
+    });
+    await second.jobs.run((service) => service.resume(created.id));
+    const done = await second.jobs.until(
+      created.id,
+      (next) => next.state === "done" || next.state === "failed",
+    );
+    expect(done).toMatchObject({ state: "done", error: null });
+    expect([...streamsOf(join(first.downloadDir, done.fileName ?? ""))].sort()).toEqual([
+      "audio",
+      "video",
+    ]);
+    expect(seen.some((request) => request.path.endsWith(".ts"))).toBe(false);
+  });
+
+  test("a page refused on a resume keeps the earlier attempt's files and cookies", async () => {
+    flipped = false;
+    const { jobs, staging, repository } = setup(100_000);
+    const created = await jobs.run((service) =>
+      service.create(
+        request(address("/flip.mp4"), {
+          engine: "ytdlp",
+          cookies: [cookie("a.test", "sid", "kept")],
+        }),
+        CREATOR,
+      ),
+    );
+    await jobs.until(created.id, (next) => next.doneBytes > 100_000);
+    await jobs.run((service) => service.pause(created.id));
+    const parts = readdirSync(join(staging(created.id), "parts"));
+    expect(parts.length).toBeGreaterThan(0);
+
+    flipped = true;
+    try {
+      await jobs.run((service) => service.resume(created.id));
+      await jobs.until(created.id, (next) => next.state === "resolving");
+      const refused = await jobs.until(
+        created.id,
+        (next) => next.state === "paused" || next.state === "failed",
+      );
+      expect(refused).toMatchObject({
+        state: "paused",
+        error: "Live streams and clips can't be downloaded yet",
+      });
+      expect(readdirSync(join(staging(created.id), "parts"))).toEqual(parts);
+      expect(repository.records.get(created.id)?.cookies).not.toBeNull();
+    } finally {
+      flipped = false;
+    }
   });
 
   test("a page that is not there fails with yt-dlp's reason", async () => {

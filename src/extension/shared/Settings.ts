@@ -24,12 +24,20 @@ export const PartitionKey = Schema.Struct({
 /** Decoded form of {@link PartitionKey}. */
 export type PartitionKey = typeof PartitionKey.Type;
 
+/**
+ * What was sent: a `link` (or an image, video or sound) to download as it is,
+ * or a `page`, which the server looks up first to offer what can be taken from it.
+ */
+export const PendingKind = Schema.Literals(["link", "page"]);
+
 /** A download waiting to be confirmed. It never holds cookies. */
 export const PendingDownload = Schema.Struct({
+  /** Absent in entries from before pages could be sent: a link. */
+  kind: Schema.optionalKey(PendingKind),
   url: Schema.String,
-  /** The top-level page the click happened on. */
+  /** The top-level page the click happened on; for a page, the page itself. */
   pageUrl: Schema.String,
-  /** The frame the link is in, when it is not the page itself. */
+  /** The frame the link is in (or, for a page, the frame sent), when it is not the page itself. */
   frameUrl: Schema.NullOr(Schema.String),
   /** Cookie store of the tab, which differs in incognito windows. */
   storeId: Schema.NullOr(Schema.String),

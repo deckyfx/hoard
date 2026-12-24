@@ -67,9 +67,23 @@ streams close, at once when the dashboard deletes it, within 5 s from the comman
   H.264 at that height (YouTube above 1080p) it is saved as MKV. Sound is saved as the site serves
   it, M4A first, with cover art and tags. The server turns these choices into yt-dlp's options;
   no option is ever taken from a client. A yt-dlp job goes `resolving` (looking the page up),
-  `downloading`, `post-processing` (merging, tagging), `done`. In the dashboard, Add URL has the
-  same choices.
+  `downloading`, `post-processing` (merging, tagging), `done`. If putting the file together
+  fails after everything arrived, the job is paused with the reason and keeps what it fetched:
+  Resume redoes only that step. In the dashboard, Add URL has the same choices.
   `curl -X POST http://127.0.0.1:3000/api/jobs -H "Authorization: Bearer hk_..." -H "Content-Type: application/json" -d '{"url":"https://www.youtube.com/watch?v=...","engine":"ytdlp","media":{"kind":"audio","maxHeight":null}}'`
+- `"engine":"auto"` lets Hoard decide when the job starts: it looks the address up, and a page
+  with a video goes to yt-dlp with the best video and its sound, anything else to aria2. The
+  dashboard's Add URL starts at Auto. `media` may also name subtitles to embed in a video:
+  `"subtitles":[{"lang":"en","auto":false}]` (at most 20; `auto` for the site's automatic
+  captions; where a language has both, yt-dlp takes the site's own track, so a lookup offers
+  automatic ones only for other languages). With subtitles, a cap of 1080p or below keeps MP4,
+  Best or a taller cap gives MKV.
+- Look an address up without adding a job: `POST /api/jobs/resolve` with `url` (and the optional
+  `referer`, `userAgent` and `cookies`) answers its title, length, thumbnail, heights, whether it
+  has sound, its subtitles and a file name, and `engine`: `aria2` for a file, `ytdlp` for a page.
+  A playlist is refused (422). At most 2 lookups run at once; another gets 429. Each is stopped
+  after 45 s. The extension's "Send this page" and "Send page to Hoard" use it to offer the
+  choices.
 - Remove a job, in any state: `DELETE /api/jobs/<id>`, with any key or as the admin. An
   unfinished job is stopped and its partial files are deleted. A finished job's file is kept
   unless you add `?deleteFile=true`. See "Removing jobs" below.

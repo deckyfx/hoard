@@ -10,7 +10,7 @@
     "128": "icons/icon-128.png"
   },
   "minimum_chrome_version": "126",
-  "permissions": ["contextMenus", "cookies", "storage"],
+  "permissions": ["activeTab", "contextMenus", "cookies", "storage"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
   "background": {
     "service_worker": "background/index.js",

@@ -15,9 +15,12 @@ export interface ListedJob extends Omit<JobRecord, "cookies"> {
   readonly hasCookies: boolean;
 }
 
-/** Fields that can change after a job is added. Who added it, and its engine, never change. */
+/**
+ * Fields that can change after a job is added. Who added it never changes; its
+ * engine and media change only once, when an `auto` job is settled.
+ */
 export type JobPatch = Partial<
-  Omit<JobRecord, "id" | "engine" | "media" | "createdAt" | "createdBy" | "createdByKeyId">
+  Omit<JobRecord, "id" | "createdAt" | "createdBy" | "createdByKeyId">
 >;
 
 /** Persistent job storage. Storage failures are defects. */

@@ -34,6 +34,7 @@ const api = (
   let next = 0;
   return {
     create: () => unused,
+    resolve: () => unused,
     control: () => unused,
     remove: () => unused,
     events: () => events,

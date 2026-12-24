@@ -11,6 +11,7 @@ const status = role("status");
 const dashboard = role("button", { name: "Open Dashboard" });
 const settings = role("button", { name: "Settings" });
 const active = role("switch", { name: "Catch downloads automatically" });
+const sendPage = role("button", { name: "Send this page" });
 
 /** Runs a test over a fake browser and the real server app in memory. */
 const play = <E>(
@@ -144,7 +145,9 @@ describe("Popup", () => {
         // Sending by hand is not paused: the popup still says how.
         yield* popup
           .expect(
-            Locator.text("Right-click a link, image or video and choose Download with Hoard."),
+            Locator.text(
+              "Send this page to look it up and pick what to take, or right-click a link, image or video and choose Download with Hoard.",
+            ),
           )
           .toExist();
 
@@ -184,6 +187,52 @@ describe("Popup", () => {
         yield* popup.expect(active).toBeChecked(false);
         yield* popup.expect(active).toBeDisabled();
         expect(state.paused).toBe(false);
+      }),
+    ));
+
+  test("Send this page hands the tab's page to the download window", () =>
+    play({}, ({ state }) =>
+      Effect.gen(function* () {
+        const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
+        yield* popup.click(sendPage);
+        expect(state.windows).toEqual(["page-1"]);
+        expect(state.pending.get("page-1")).toMatchObject({
+          kind: "page",
+          url: "https://www.youtube.com/watch?v=abc",
+        });
+      }),
+    ));
+
+  test("Send this page works while automatic capture is paused", () =>
+    play({ paused: true }, ({ state }) =>
+      Effect.gen(function* () {
+        const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
+        yield* popup.expect(active).toBeChecked(false);
+        yield* popup
+          .expect(Locator.text("Send this page and the right-click items still work"))
+          .toExist();
+        yield* popup.click(sendPage);
+        expect(state.windows).toHaveLength(1);
+      }),
+    ));
+
+  test("says so when the tab holds no web page", () =>
+    play({ tabUrl: null }, ({ state }) =>
+      Effect.gen(function* () {
+        const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
+        yield* popup.click(sendPage);
+        yield* popup.expect(role("alert")).toHaveText(/no web page to send/);
+        expect(state.windows).toEqual([]);
+      }),
+    ));
+
+  test("Send this page waits for a server", () =>
+    play({ settings: null }, ({ state }) =>
+      Effect.gen(function* () {
+        const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
+        yield* popup.expect(sendPage).toHaveAttributes({ "aria-disabled": "true" });
+        expect((yield* Effect.exit(popup.click(sendPage)))._tag).toBe("Failure");
+        expect(state.windows).toEqual([]);
       }),
     ));
 });

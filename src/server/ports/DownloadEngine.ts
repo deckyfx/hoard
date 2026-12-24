@@ -44,6 +44,17 @@ export class EngineError extends Schema.TaggedError<EngineError>()("EngineError"
 }) {}
 
 /**
+ * The engine could not finish, but what it has must be kept: the media
+ * arrived and only putting it together failed (a merge, tags, subtitles), or
+ * a later attempt was refused before it fetched anything. The job is paused
+ * with the reason, its files and cookies kept, and a resume tries again from
+ * there. `reason` must not contain cookies.
+ */
+export class ResumableFailure extends Schema.TaggedError<ResumableFailure>()("ResumableFailure", {
+  reason: Schema.String,
+}) {}
+
+/**
  * A way of downloading. Pause, resume and remove belong to the job service:
  * it interrupts the stream, runs it again, or interrupts and discards.
  */
@@ -54,7 +65,7 @@ export class DownloadEngine extends Context.Service<
      * Transfers, continuing any partial file. The stream ends when every byte
      * has arrived. Interrupting it stops the transfer and keeps the partial file.
      */
-    download(request: EngineRequest): Stream.Stream<EngineProgress, EngineError>;
+    download(request: EngineRequest): Stream.Stream<EngineProgress, EngineError | ResumableFailure>;
     /** Whether a transfer has finished, so only publishing may be left. */
     completed(request: EngineRequest): Effect.Effect<boolean>;
     /**

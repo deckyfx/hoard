@@ -10,9 +10,13 @@ import {
   type JobCreator,
   type JobNotFound,
   LIMITS,
+  MEDIA_LIMITS,
+  SUBTITLE_LANG,
   UrlRefused,
 } from "../../domain/Job.ts";
+import type { ResolveRequest } from "../../domain/Resolve.ts";
 import { Jobs } from "../ports/Jobs.ts";
+import { PageLookup } from "../ports/PageLookup.ts";
 import { type Access, callerId, InvalidQuery, type Who } from "./access.ts";
 
 /** What a new job records about who added it: a label, never a reference. */
@@ -24,29 +28,9 @@ const creatorOf = (who: Who): JobCreator =>
 /** No control characters, so a value can't add a header or a cookie line. */
 const line = t.String({ pattern: "^[^\\x00-\\x1f]*$", maxLength: 8192 });
 
-const createBody = t.Object({
+/** What a client sends about the address, for a job and for a lookup alike. */
+const address = {
   url: t.String({ pattern: "^https?://[^\\x00-\\x20]+$", maxLength: 8192 }),
-  fileName: t.Optional(
-    t.String({ pattern: "^[^\\x00-\\x1f]*$", maxLength: LIMITS.fileNameLength }),
-  ),
-  tags: t.Optional(
-    t.Array(t.String({ pattern: "^[^\\x00-\\x1f]*$", maxLength: LIMITS.tagLength }), {
-      maxItems: 32,
-    }),
-  ),
-  /** `aria2` when left out; `ytdlp` for a page of a streaming site. */
-  engine: t.Optional(t.Union([t.Literal("aria2"), t.Literal("ytdlp")])),
-  /** Only with `ytdlp`: what to take. Turned into yt-dlp's options by the server. */
-  media: t.Optional(
-    t.Object(
-      {
-        kind: t.Union([t.Literal("video"), t.Literal("audio")]),
-        // The heights of MAX_HEIGHTS; the service's type stops them from drifting apart.
-        maxHeight: t.Union([t.Null(), t.Literal(1080), t.Literal(720), t.Literal(480)]),
-      },
-      { additionalProperties: false },
-    ),
-  ),
   referer: t.Optional(line),
   userAgent: t.Optional(line),
   cookies: t.Optional(
@@ -64,7 +48,52 @@ const createBody = t.Object({
       { maxItems: 500 },
     ),
   ),
+};
+
+const createBody = t.Object({
+  ...address,
+  fileName: t.Optional(
+    t.String({ pattern: "^[^\\x00-\\x1f]*$", maxLength: LIMITS.fileNameLength }),
+  ),
+  tags: t.Optional(
+    t.Array(t.String({ pattern: "^[^\\x00-\\x1f]*$", maxLength: LIMITS.tagLength }), {
+      maxItems: 32,
+    }),
+  ),
+  /**
+   * `aria2` when left out; `ytdlp` for a page of a streaming site; `auto` to
+   * have the address looked up when the job starts, which picks one of them.
+   */
+  engine: t.Optional(t.Union([t.Literal("aria2"), t.Literal("ytdlp"), t.Literal("auto")])),
+  /** Only with `ytdlp`: what to take. Turned into yt-dlp's options by the server. */
+  media: t.Optional(
+    t.Object(
+      {
+        kind: t.Union([t.Literal("video"), t.Literal("audio")]),
+        maxHeight: t.Union([t.Null(), t.Integer({ minimum: 1, maximum: MEDIA_LIMITS.height })]),
+        subtitles: t.Optional(
+          t.Array(
+            t.Object(
+              { lang: t.String({ pattern: SUBTITLE_LANG.source }), auto: t.Boolean() },
+              { additionalProperties: false },
+            ),
+            { maxItems: MEDIA_LIMITS.subtitles },
+          ),
+        ),
+      },
+      { additionalProperties: false },
+    ),
+  ),
 });
+
+/** What a lookup takes: the address and what reaches its site, as for a job. */
+const resolveBody = t.Object(address);
+
+/** The cookies' size, checked before the job or lookup is touched. */
+const cookiesFit = (cookies: CreateJob["cookies"]) =>
+  cookieBytes(cookies) > LIMITS.cookieBytes
+    ? Effect.fail(new UrlRefused({ reason: "The cookies for this URL are too large" }))
+    : Effect.void;
 
 /**
  * Reads `?deleteFile=`: `true` also deletes a finished job's file; `false` or
@@ -109,6 +138,11 @@ const jobEvents = (changes: Stream.Stream<Job, JobNotFound>) => {
  * The jobs API under `/api`. Every key and every signed-in admin may use all
  * of it, on every job, whoever added it.
  *
+ * `POST /api/jobs/resolve` looks an address up without adding a job and
+ * answers `Resolved`: 400 `UrlRefused` for an address Hoard will not fetch,
+ * 422 `LookupFailed` when yt-dlp has no answer (a playlist among them), 429
+ * `LookupBusy` when as many lookups as allowed (`LOOKUP_LIMITS`) are running already.
+ *
  * `DELETE /api/jobs/:id[?deleteFile=true]` removes a job in any state and answers
  * `{ removed: true, file }`, `file` being what happened to its files (see
  * `RemovedFile`); 404 for no such job, 409 `FileRefused` when the file may not be
@@ -123,13 +157,26 @@ export const jobRoutes = (access: Access) =>
         // Both lists may be left out of the request: a job needs only its url.
         const input: CreateJob = { ...body, tags: body.tags ?? [], cookies: body.cookies ?? [] };
         const result = await access.authorize({ request, set }, "caller", (who) =>
-          cookieBytes(input.cookies) > LIMITS.cookieBytes
-            ? Effect.fail(new UrlRefused({ reason: "The cookies for this URL are too large" }))
-            : Jobs.use((jobs) => jobs.create(input, creatorOf(who))),
+          cookiesFit(input.cookies).pipe(
+            Effect.andThen(Jobs.use((jobs) => jobs.create(input, creatorOf(who)))),
+          ),
         );
         return result.ok ? result.value : status(result.code, result.body);
       },
       { body: createBody },
+    )
+    .post(
+      "/jobs/resolve",
+      async ({ request, set, body, status }) => {
+        const input: ResolveRequest = { ...body, cookies: body.cookies ?? [] };
+        const result = await access.authorize({ request, set }, "caller", () =>
+          cookiesFit(input.cookies).pipe(
+            Effect.andThen(PageLookup.use((lookup) => lookup.resolve(input))),
+          ),
+        );
+        return result.ok ? result.value : status(result.code, result.body);
+      },
+      { body: resolveBody },
     )
     .get("/jobs", async ({ request, set, status }) => {
       const result = await access.authorize({ request, set }, "caller", () =>

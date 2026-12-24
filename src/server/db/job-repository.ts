@@ -26,6 +26,8 @@ const toChanges = (
   patch: JobPatch,
 ): { [K in keyof Required<JobPatch>]: JobRecord[K] | undefined } => ({
   url: patch.url,
+  engine: patch.engine,
+  media: patch.media,
   fileName: patch.fileName,
   state: patch.state,
   tags: patch.tags,

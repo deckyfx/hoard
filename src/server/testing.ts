@@ -16,7 +16,9 @@ import { hashSecret } from "./auth/secret.ts";
 import { type Storage, storageContext } from "./db/index.ts";
 import { migrateDatabase } from "./db/migrate.ts";
 import { admins, apiKeys } from "./db/schema.ts";
+import { fakeLookup } from "./jobs/testKit.testing.ts";
 import { Jobs } from "./ports/Jobs.ts";
+import type { PageLookup } from "./ports/PageLookup.ts";
 import { Tools } from "./ports/Tools.ts";
 import { SESSION_COOKIE } from "./routes/access.ts";
 
@@ -193,16 +195,18 @@ const fakeJobs = Layer.sync(Jobs, () => {
 });
 
 /**
- * A runtime over fake jobs, fake tools and the real stores, for tests of the
- * routes and their clients.
+ * A runtime over fake jobs, a fake lookup (see `fakeLookup`), fake tools and
+ * the real stores, for tests of the routes and their clients.
  *
  * @param storage - The stores; {@link memoryStorage} unless given.
  * @param tools - What `GET /api/tools` lists; {@link TEST_TOOLS} unless given.
+ * @param lookup - The format lookup; `fakeLookup` unless given.
  */
 export const testRuntime = (
   storage: Layer.Layer<Storage> = memoryStorage,
   tools: ToolList = TEST_TOOLS,
-) => ManagedRuntime.make(Layer.mergeAll(fakeJobs, fakeTools(tools), storage));
+  lookup: Layer.Layer<PageLookup> = fakeLookup().layer,
+) => ManagedRuntime.make(Layer.mergeAll(fakeJobs, lookup, fakeTools(tools), storage));
 
 /** Something that answers requests, such as the app. */
 interface Handler {

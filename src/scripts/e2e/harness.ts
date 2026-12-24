@@ -141,7 +141,9 @@ export const findMediaTools = (): MediaTools | null => {
 /**
  * Kills every yt-dlp whose command line names `folder`, the run's own fresh
  * temporary folder, with its process group: yt-dlp leads its own group, so
- * this also stops the ffmpeg or QuickJS it started. Nothing outside this run matches.
+ * this also stops the ffmpeg or QuickJS it started. A download's and a
+ * lookup's alike name it: both run with `--cache-dir` in the run's data folder,
+ * where a lookup also keeps its own folder. Nothing outside this run matches.
  */
 export const stopYtdlp = (folder: string): void => {
   const found = Bun.spawnSync(["pgrep", "-f", `yt-dlp.*${folder}`]).stdout.toString();

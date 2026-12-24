@@ -1,6 +1,28 @@
 import { createServer, type IncomingHttpHeaders, type RequestListener } from "node:http";
 import { createServer as createTlsServer } from "node:https";
 import { createServer as createTcpServer } from "node:net";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+/** A program for the tests that run the real tools: `.tools/` in this folder or one above, else the `PATH`'s. */
+export const findTool = (inTools: string, onPath: string): string | null => {
+  for (let folder = import.meta.dir; folder !== dirname(folder); folder = dirname(folder)) {
+    const path = join(folder, ".tools", inTools);
+    if (existsSync(path)) return path;
+  }
+  return Bun.which(onPath);
+};
+
+const ffmpegPath = findTool("ffmpeg/bin/ffmpeg", "ffmpeg");
+
+/** yt-dlp and the programs it runs; tests of the real ones skip unless `REAL`. */
+export const MEDIA_TOOLS = {
+  YTDLP: findTool("yt-dlp/yt-dlp", "yt-dlp"),
+  FFMPEG: ffmpegPath,
+  QJS: findTool("quickjs/qjs", "qjs"),
+  FFPROBE: ffmpegPath === null ? null : join(dirname(ffmpegPath), "ffprobe"),
+  REAL: findTool("yt-dlp/yt-dlp", "yt-dlp") !== null && ffmpegPath !== null,
+} as const;
 
 /** One request the fixture received. */
 export interface SeenRequest {

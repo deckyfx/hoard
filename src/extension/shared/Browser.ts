@@ -2,7 +2,9 @@ import { Context, Effect, Layer, Option, Redacted, Schema } from "effect";
 
 import type { Cookie } from "../../domain/Job.ts";
 import { selectCookies } from "./cookies.ts";
+import { confirmInWindow, partitionOf, storeOf } from "./handoffWindow.ts";
 import { PAUSED_KEY, pendingKey, SETTINGS_KEY } from "./keys.ts";
+import { isDownloadable } from "./url.ts";
 import { type PartitionKey, PendingDownload, type Settings } from "./Settings.ts";
 
 /** A browser API call that failed. `reason` never contains cookies or keys. */
@@ -80,6 +82,44 @@ export class CaptureSwitch extends Context.Service<
       Effect.map((items) => items[PAUSED_KEY] === true),
     ),
     setPaused: (paused) => call(() => chrome.storage.local.set({ [PAUSED_KEY]: paused })),
+  });
+}
+
+/**
+ * The tab the popup was opened over. Chrome shows its address to the popup
+ * for that click alone (`activeTab`), so no access to sites is needed.
+ */
+export class ActiveTab extends Context.Service<
+  ActiveTab,
+  {
+    /**
+     * Hands the tab's page to the download window, as "Send page to Hoard"
+     * does. `false` when the tab holds no web page, such as a new tab.
+     */
+    readonly sendPage: Effect.Effect<boolean, BrowserError>;
+  }
+>()("extension/ActiveTab") {
+  /** Implementation over `chrome.tabs`, the cookie stores and session storage. */
+  static readonly layer = Layer.succeed(ActiveTab, {
+    sendPage: call(async () => {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      const url = tab?.url;
+      if (url === undefined || !isDownloadable(url)) return false;
+      const [storeId, partitionKey] = await Promise.all([
+        storeOf(tab?.id),
+        // The page is the tab's top frame.
+        partitionOf(tab?.id, 0),
+      ]);
+      await confirmInWindow({
+        kind: "page",
+        url,
+        pageUrl: url,
+        frameUrl: null,
+        storeId,
+        partitionKey,
+      });
+      return true;
+    }),
   });
 }
 

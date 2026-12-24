@@ -1,6 +1,7 @@
 /**
- * The add dialog: an address, how to download it (a direct file, or a page of
- * a streaming site with what to take from it), an optional file name and tags,
+ * The add dialog: an address, how to download it (Auto, which the server looks
+ * up when the job starts, a direct file, or a page of a streaming site with
+ * what to take from it), an optional file name and tags,
  * and the server's answer. A child of the downloads page that owns its form: what was
  * typed, the request in flight and the refusal. The page opens it and hears
  * when it closes or adds.
@@ -10,7 +11,7 @@ import { Command, Component, UiSchema, Validation } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { FormFocusInvalid } from "effect/ui/kit";
 
-import { Engine, Job, LIMITS, MAX_HEIGHTS, Media } from "../../../domain/Job.ts";
+import { Job, JobEngine, LIMITS, MAX_HEIGHTS, Media } from "../../../domain/Job.ts";
 import { dialogActions, modalDialog } from "../../../ui/Dialog.ts";
 import { field, firstError } from "../../../ui/form.ts";
 import { button } from "../../../ui/IconButton.ts";
@@ -58,7 +59,7 @@ export const FieldName = Schema.Literals(["url", "fileName", "tags"]);
 
 /** How to download: the engine, and for a streaming site what to take. Kept from one add to the next. */
 export const AddChoice = Schema.Struct({
-  engine: Engine,
+  engine: JobEngine,
   kind: Media.fields.kind,
   maxHeight: Media.fields.maxHeight,
 });
@@ -66,13 +67,13 @@ export const AddChoice = Schema.Struct({
 /** Decoded form of {@link AddChoice}. */
 export type AddChoice = typeof AddChoice.Type;
 
-/** A direct file, until the user picks a streaming site. */
-const FIRST_CHOICE: AddChoice = { engine: "aria2", kind: "video", maxHeight: null };
+/** Auto, until the user picks how. */
+const FIRST_CHOICE: AddChoice = { engine: "auto", kind: "video", maxHeight: null };
 
 /** Facts the add dialog reacts to. */
 export const AddFormMessage = UiSchema.TaggedEnum({
   ChangedField: { name: FieldName, value: Schema.String },
-  ChoseEngine: { engine: Engine },
+  ChoseEngine: { engine: JobEngine },
   ChoseKind: { kind: Media.fields.kind },
   ChoseHeight: { maxHeight: Media.fields.maxHeight },
   LeftField: { name: FieldName },
@@ -113,7 +114,7 @@ export class AddJob extends Command.Service<AddJob>()("downloads/AddJob", {
     url: Schema.String,
     fileName: Schema.String,
     tags: Schema.Array(Schema.String),
-    engine: Engine,
+    engine: JobEngine,
     media: Schema.NullOr(Media),
   },
   success: AddFormMessage,
@@ -210,6 +211,28 @@ const STREAMING_FIELDS: ReadonlyArray<FieldSpec> = FIELDS.map((spec) => {
   return spec;
 });
 
+/** The fields for Auto: an address of either kind. */
+const AUTO_FIELDS: ReadonlyArray<FieldSpec> = FIELDS.map((spec) => {
+  if (spec.name === "url") {
+    return { ...spec, attrs: { ...spec.attrs, placeholder: "https://…" } };
+  }
+  if (spec.name === "fileName") {
+    return {
+      ...spec,
+      hint: "Left empty, the name comes from the file or the video's title.",
+      attrs: { ...spec.attrs, placeholder: "" },
+    };
+  }
+  return spec;
+});
+
+/** The fields for each way of downloading. */
+const FIELDS_OF: Readonly<Record<JobEngine, ReadonlyArray<FieldSpec>>> = {
+  auto: AUTO_FIELDS,
+  aria2: FIELDS,
+  ytdlp: STREAMING_FIELDS,
+};
+
 /** One radio and its label, after it. */
 const option = (
   h: Html.H<AddFormMessage>,
@@ -234,19 +257,28 @@ const option = (
 };
 
 /**
- * How to download: a direct file, or a streaming site with what to take from
- * it and the highest quality. Locked while the request is in flight.
+ * How to download: Auto, a direct file, or a streaming site with what to take
+ * from it and the highest quality. Locked while the request is in flight.
  */
 const choices = (h: Html.H<AddFormMessage>, model: typeof AddModel.Type) => {
   const { engine, kind, maxHeight } = model.choice;
   const locked = model.adding ? "" : undefined;
   const qualityHint = h.id("quality-hint");
+  const engineHint = h.id("engine-hint");
   return h.div.class("space-y-4").children(
     h.fieldset
       .class("space-y-2 disabled:opacity-60")
-      .attr("disabled", locked)
+      .attrs({ disabled: locked, "aria-describedby": engine === "auto" ? engineHint : undefined })
       .children(
         h.legend.class(`${LABEL} mb-1.5`).children("Download with"),
+        option(
+          h,
+          "engine",
+          "auto",
+          "Auto",
+          engine === "auto",
+          AddFormMessage.ChoseEngine({ engine: "auto" }),
+        ),
         option(
           h,
           "engine",
@@ -263,6 +295,15 @@ const choices = (h: Html.H<AddFormMessage>, model: typeof AddModel.Type) => {
           engine === "ytdlp",
           AddFormMessage.ChoseEngine({ engine: "ytdlp" }),
         ),
+        engine !== "auto"
+          ? null
+          : h.p
+              .key("engine-hint")
+              .class(`text-xs ${HINT}`)
+              .attr("id", engineHint)
+              .children(
+                "Hoard looks the address up as the download starts: a video page takes the best video with its sound, anything else is fetched as a file.",
+              ),
       ),
     engine !== "ytdlp"
       ? null
@@ -383,7 +424,7 @@ export const AddFormNoDeps = Html.component({
   },
   view: (h, model) => {
     const { fields } = AddValidation.validate(model.form);
-    const specs = model.choice.engine === "ytdlp" ? STREAMING_FIELDS : FIELDS;
+    const specs = FIELDS_OF[model.choice.engine];
     /** One text field of the form. */
     const textField = ({ name, label, hint, attrs }: FieldSpec) =>
       field(h, {

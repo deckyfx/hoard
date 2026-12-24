@@ -65,7 +65,8 @@ reviews:
         migrations or for code that supports the old and the new release at once, and do
         not ask for documentation of where rollback stops working or of what a restored
         backup brings back. This holds for every migration, 0004 (jobs' engine and media)
-        included, and for an aria2-only install alike.
+        included, and for an aria2-only install alike, and for jobs stored with engine
+        `auto` or with subtitles in `media`, which an older release does not know.
 
         The extension and the server are released together. An extension installed from an
         older build must be reloaded with the server's update: do not report that a changed
@@ -392,6 +393,62 @@ reviews:
         stated Content-Length, drops any later bytes, and tells both sides `Connection: close`.
         Chunked request bodies, https in absolute form and URLs with credentials get 400. Do not
         report these.
+    - path: "src/server/engines/lookup.ts"
+      instructions: >-
+        The format lookup (`POST /api/jobs/resolve`) runs `yt-dlp -J --no-playlist --flat-playlist`
+        with the same safety options, fds and guard proxy as a download. By design: at most 2
+        lookups run at once for all callers together, and one more is refused at once with 429
+        LookupBusy (no queue, the caller tries again); each is killed (SIGKILL, its process group)
+        after 45 s, or when its answer passes 16 MB, as a lookup keeps nothing; every lookup gets
+        a private folder in `<cache>/hoard-lookups`, removed afterwards (and that folder is
+        emptied when the server starts, as only it uses it). Only picked fields leave the server,
+        each bounded (title 300, thumbnail an http(s) address of 2048 once normalized, 20
+        heights, 100 subtitles,
+        language codes matching SUBTITLE_LANG, never `all`); yt-dlp's JSON never does. An
+        automatic subtitle track is offered only for a language without the site's own track,
+        as yt-dlp takes the site's own one whenever a language has both. `aria2` means yt-dlp's
+        generic extractor returned the address itself as `direct` with at most one format. A
+        playlist (`_type` playlist or multi_video) is refused with a reason, and live streams and
+        clips with a download's own `--break-match-filters` and words. The answer is parsed
+        field by field like the engine's Readout, as yt-dlp's JSON is not a fixed schema. Do not
+        report these.
+    - path: "src/server/jobs/service.ts"
+      instructions: >-
+        An `auto` job is settled when it starts: its address is looked up, then it is stored as
+        `ytdlp` with the default choice (DEFAULT_MEDIA) or as `aria2`, and runs on that engine.
+        By design: "Unsupported URL" and a yt-dlp that cannot start mean aria2, as before there
+        was a choice; any other lookup failure fails the job with its reason; a busy lookup is
+        waited for, not failed; the engine is stored, so pause, resume and restart never look the
+        job up again. An auto job not yet settled has no files, so `discard` and `completed` skip
+        the engine for it. An engine's `ResumableFailure` is handled like a refused publish: the
+        job is paused with the reason as its error, its staged files and cookies kept, and Resume
+        continues from them. yt-dlp raises it when it fails in post-processing (after the media
+        arrived: merge, tags, subtitles), and when a page is refused (live, clip) on a resume or
+        recovery while an earlier attempt's files are staged; a first attempt refused with nothing
+        staged, and any transfer failure, still fail the job. Do not report these.
+    - path: "src/server/engines/ytdlp.ts"
+      instructions: >-
+        Subtitles (`media.subtitles`, video only, at most 20 language codes matching
+        SUBTITLE_LANG, so never a yt-dlp pattern or option) become `--write-subs` /
+        `--write-auto-subs`, `--sub-langs`, `--sub-format ass/srt/best`, `--embed-subs` and
+        `--compat-options no-keep-subs`, so only the video lands in `out`. yt-dlp counts the
+        subtitle format when it picks a container and picks MKV for the WebVTT sites serve;
+        with a height cap of 1080 or below, `--remux-video mkv>mp4` keeps the owner's MP4-first
+        rule (H.264/AAC there), and the subtitles become mov_text, checked with the real ffmpeg
+        in the tests. With Best or a taller cap the MKV stays. Do not report these.
+    - path: "src/extension/**"
+      instructions: >-
+        Owner decision, binding: the popup's pause switch stops only automatic capture (sniffing
+        and taking over downloads, which do not exist yet). It never blocks a manual send:
+        "Download with Hoard", "Send page to Hoard" (page and frame) and the popup's "Send this
+        page" always work, so none of them reads the switch. "Send this page" reads the current
+        tab through `activeTab`, which warns about nothing; no other permission is added.
+        Cookies go with a page's lookup and job only under the existing opt-in "Send cookies"
+        switch plus Chrome's grant for all sites, read at the last moment and never stored; there
+        is no YouTube-only cookie switch. Accepted: sending a page runs the server's lookup with
+        the page's cookies when "Send cookies" is on, before the user confirms the download; the
+        switch is opt-in, and the user asked to send that page. The confirm window loads the lookup's thumbnail from
+        its site with no referrer. Do not report these.
     - path: "src/scripts/e2e/**"
       instructions: >-
         This is an end-to-end test harness, not production code. It intentionally spawns the

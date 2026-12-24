@@ -1,12 +1,13 @@
-import { Layer, Option, Schema } from "effect";
+import { Effect, Layer, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Component, UiSchema } from "effect/ui";
+import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { button } from "../../../ui/IconButton.ts";
 import { Notice } from "../../../ui/Notice.ts";
 import { toggleSwitch } from "../../../ui/Switch.ts";
 import { CARD, HINT } from "../../../ui/tokens.ts";
+import { ActiveTab } from "../../shared/Browser.ts";
 import { GetPaused, SetPaused } from "../../shared/capture.ts";
 import { OpenDashboard, OpenSettings } from "../../shared/commands.ts";
 import {
@@ -23,8 +24,38 @@ import { versionNote } from "../../shared/versions.ts";
 export const PopupMessage = UiSchema.TaggedEnum({
   ClickedOpenDashboard: {},
   ClickedOpenSettings: {},
+  ClickedSendPage: {},
+  SentPage: {},
+  FailedSendPage: { reason: Schema.String },
   ToggledPaused: {},
 });
+
+/**
+ * Hands the tab's page to the download window, which looks it up and asks
+ * what to take. Sent by hand, so the pause switch does not apply.
+ */
+export class SendThisPage extends Command.Service<SendThisPage>()("extension/SendThisPage", {
+  success: PopupMessage,
+}) {
+  /** Runs over {@link ActiveTab}. */
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const tab = yield* ActiveTab;
+      return () =>
+        tab.sendPage.pipe(
+          Effect.match({
+            onSuccess: (sent) =>
+              sent
+                ? PopupMessage.SentPage()
+                : PopupMessage.FailedSendPage({
+                    reason: "This tab has no web page to send. Open the page, then try again.",
+                  }),
+            onFailure: ({ reason }) => PopupMessage.FailedSendPage({ reason }),
+          }),
+        );
+    }),
+  );
+}
 
 type H = Html.H<typeof PopupMessage.Type>;
 
@@ -70,7 +101,9 @@ const details = (h: H, connection: Connection, extensionVersion: string, hintId:
         .class("space-y-2")
         .children(
           address,
-          line("Right-click a link, image or video and choose Download with Hoard."),
+          line(
+            "Send this page to look it up and pick what to take, or right-click a link, image or video and choose Download with Hoard.",
+          ),
           note === null ? null : Notice(h, "warning").children(note),
         );
     },
@@ -81,7 +114,10 @@ const details = (h: H, connection: Connection, extensionVersion: string, hintId:
 export const PopupNoDeps = Html.component({
   name: "Popup",
   props: Schema.Struct({ extensionVersion: Schema.String }),
-  model: Schema.Struct({}),
+  model: Schema.Struct({
+    /** Why the page could not be sent; `null` until it fails. */
+    sendError: Schema.NullOr(Schema.String),
+  }),
   message: PopupMessage,
   queries: {
     connection: { query: GetConnection, args: () => ({}) },
@@ -89,8 +125,12 @@ export const PopupNoDeps = Html.component({
     paused: { query: GetPaused, args: () => ({}) },
   },
 }).make({
-  init: () => ({}),
+  init: () => ({ sendError: null }),
   update: {
+    ClickedSendPage: ($) => $.evolve({ sendError: () => null }).run(SendThisPage.make()),
+    // The window opens, and Chrome closes the popup.
+    SentPage: ($) => $.model,
+    FailedSendPage: ($, { reason }) => $.evolve({ sendError: () => reason }),
     ClickedOpenDashboard: ($) => $.run(OpenDashboard.make()),
     ClickedOpenSettings: ($) => $.run(OpenSettings.make()),
     // The switch shows the stored state, so the new one is its opposite.
@@ -102,7 +142,7 @@ export const PopupNoDeps = Html.component({
           paused === null ? $.model : $.run(SetPaused.make({ paused: !paused })),
       }),
   },
-  view: (h) => {
+  view: (h, model) => {
     const connection = AsyncResult.isSuccess(h.queries.connection)
       ? h.queries.connection.value
       : null;
@@ -166,8 +206,8 @@ export const PopupNoDeps = Html.component({
                   paused === null
                     ? "Chrome could not read this switch. Reopen this popup to try again."
                     : paused === true
-                      ? "Paused: Hoard catches nothing on its own, so another download manager can. Right-click Download with Hoard still works."
-                      : "Turn off to leave downloads to another download manager. Right-click Download with Hoard always works. Nothing is caught automatically yet.",
+                      ? "Paused: Hoard catches nothing on its own, so another download manager can. Send this page and the right-click items still work."
+                      : "Turn off to leave downloads to another download manager. Send this page and the right-click items always work. Nothing is caught automatically yet.",
                 ),
             ),
             toggleSwitch(h, {
@@ -178,6 +218,26 @@ export const PopupNoDeps = Html.component({
               onChange: PopupMessage.ToggledPaused(),
             }),
           ),
+        h.div.class("space-y-2").children(
+          button(h, {
+            kind: "icon-text",
+            label: "Send this page",
+            busyLabel: "Sending…",
+            icon: "link",
+            className: "w-full",
+            busy: h.isRunning(SendThisPage),
+            // Still focusable without a server, so the hint that says why is read with it.
+            softDisabled: typeof dashboard !== "string",
+            attrs: { "aria-describedby": dashboard === null ? hintId : undefined },
+            onClick: PopupMessage.ClickedSendPage(),
+          }),
+          // Always in the popup, so the reason is announced when it appears.
+          h.div
+            .attr("role", "alert")
+            .children(
+              model.sendError === null ? null : Notice(h, "danger").children(model.sendError),
+            ),
+        ),
         // Drawn afresh once the settings are read, so `autofocus` lands on the next step.
         h.div
           .key(dashboard === undefined ? "waiting" : "ready")
@@ -217,6 +277,7 @@ export const Popup = PopupNoDeps.pipe(
       SetPaused.layer,
       OpenDashboard.layer,
       OpenSettings.layer,
+      SendThisPage.layer,
     ),
   ),
 );
