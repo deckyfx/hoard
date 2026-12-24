@@ -2,7 +2,7 @@ import { Context, Effect, Layer, Option, Redacted, Schema } from "effect";
 
 import type { Cookie } from "../../domain/Job.ts";
 import { selectCookies } from "./cookies.ts";
-import { pendingKey, SETTINGS_KEY } from "./keys.ts";
+import { PAUSED_KEY, pendingKey, SETTINGS_KEY } from "./keys.ts";
 import { type PartitionKey, PendingDownload, type Settings } from "./Settings.ts";
 
 /** A browser API call that failed. `reason` never contains cookies or keys. */
@@ -61,11 +61,35 @@ export class SettingsStore extends Context.Service<
   });
 }
 
+/**
+ * The popup's pause switch for automatic capture: catching streams and taking
+ * over Chrome's downloads, which later features add and must check. It never
+ * stops a download the user sends by hand, such as Download with Hoard.
+ */
+export class CaptureSwitch extends Context.Service<
+  CaptureSwitch,
+  {
+    /** `false` until the switch is first turned off. */
+    readonly paused: Effect.Effect<boolean, BrowserError>;
+    setPaused(paused: boolean): Effect.Effect<void, BrowserError>;
+  }
+>()("extension/CaptureSwitch") {
+  /** Implementation over `chrome.storage.local`, which the service worker watches. */
+  static readonly layer = Layer.succeed(CaptureSwitch, {
+    paused: call(() => chrome.storage.local.get(PAUSED_KEY)).pipe(
+      Effect.map((items) => items[PAUSED_KEY] === true),
+    ),
+    setPaused: (paused) => call(() => chrome.storage.local.set({ [PAUSED_KEY]: paused })),
+  });
+}
+
 /** Host permissions the user has granted. */
 export class HostAccess extends Context.Service<
   HostAccess,
   {
     has(origins: ReadonlyArray<string>): Effect.Effect<boolean, BrowserError>;
+    /** Every site pattern the extension holds access to, as Chrome lists them. */
+    readonly granted: Effect.Effect<ReadonlyArray<string>, BrowserError>;
     /**
      * Asks the user. Chrome only allows this shortly after a click, so run it
      * before anything slow.
@@ -78,6 +102,9 @@ export class HostAccess extends Context.Service<
   /** Implementation over `chrome.permissions`. */
   static readonly layer = Layer.succeed(HostAccess, {
     has: (origins) => call(() => chrome.permissions.contains({ origins: [...origins] })),
+    granted: call(() => chrome.permissions.getAll()).pipe(
+      Effect.map((permissions) => permissions.origins ?? []),
+    ),
     request: (origins) => call(() => chrome.permissions.request({ origins: [...origins] })),
     remove: (origins) => call(() => chrome.permissions.remove({ origins: [...origins] })),
   });

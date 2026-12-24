@@ -1,11 +1,13 @@
-import { Layer, Schema } from "effect";
+import { Layer, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { button } from "../../../ui/IconButton.ts";
 import { Notice } from "../../../ui/Notice.ts";
+import { toggleSwitch } from "../../../ui/Switch.ts";
 import { CARD, HINT } from "../../../ui/tokens.ts";
+import { GetPaused, SetPaused } from "../../shared/capture.ts";
 import { OpenDashboard, OpenSettings } from "../../shared/commands.ts";
 import {
   Connection,
@@ -21,6 +23,7 @@ import { versionNote } from "../../shared/versions.ts";
 export const PopupMessage = UiSchema.TaggedEnum({
   ClickedOpenDashboard: {},
   ClickedOpenSettings: {},
+  ToggledPaused: {},
 });
 
 type H = Html.H<typeof PopupMessage.Type>;
@@ -83,12 +86,21 @@ export const PopupNoDeps = Html.component({
   queries: {
     connection: { query: GetConnection, args: () => ({}) },
     dashboard: { query: GetDashboard, args: () => ({}) },
+    paused: { query: GetPaused, args: () => ({}) },
   },
 }).make({
   init: () => ({}),
   update: {
     ClickedOpenDashboard: ($) => $.run(OpenDashboard.make()),
     ClickedOpenSettings: ($) => $.run(OpenSettings.make()),
+    // The switch shows the stored state, so the new one is its opposite.
+    ToggledPaused: ($) =>
+      Option.match(AsyncResult.value($.queries.paused), {
+        onNone: () => $.model,
+        onSome: (paused) =>
+          // Unreadable: the switch is disabled, and a write would guess the state.
+          paused === null ? $.model : $.run(SetPaused.make({ paused: !paused })),
+      }),
   },
   view: (h) => {
     const connection = AsyncResult.isSuccess(h.queries.connection)
@@ -100,6 +112,10 @@ export const PopupNoDeps = Html.component({
       ? h.queries.dashboard.value
       : undefined;
     const hintId = h.id("hint");
+    // `undefined` while storage is read; the switch waits for the stored answer.
+    const paused = AsyncResult.isSuccess(h.queries.paused) ? h.queries.paused.value : undefined;
+    const switchId = h.id("active");
+    const switchHint = h.id("active-hint");
     return h.main
       .class(
         "space-y-3 bg-linear-to-br from-emerald-50 via-white to-slate-100 p-4 dark:from-emerald-950/50 dark:via-slate-950 dark:to-slate-900",
@@ -133,6 +149,34 @@ export const PopupNoDeps = Html.component({
             connection === null
               ? h.p.class(HINT).children("Asking the server…")
               : details(h, connection, h.props.extensionVersion, hintId),
+          ),
+        h.section
+          .class(`${CARD} flex items-start gap-3 p-4`)
+          .attr("aria-label", "Automatic capture")
+          .children(
+            h.div.class("min-w-0 flex-1").children(
+              h.label
+                .class("text-sm font-medium")
+                .attr("for", switchId)
+                .children("Catch downloads automatically"),
+              h.p
+                .class(`mt-0.5 ${HINT}`)
+                .attr("id", switchHint)
+                .children(
+                  paused === null
+                    ? "Chrome could not read this switch. Reopen this popup to try again."
+                    : paused === true
+                      ? "Paused: Hoard catches nothing on its own, so another download manager can. Right-click Download with Hoard still works."
+                      : "Turn off to leave downloads to another download manager. Right-click Download with Hoard always works. Nothing is caught automatically yet.",
+                ),
+            ),
+            toggleSwitch(h, {
+              id: switchId,
+              checked: paused === false,
+              disabled: paused === undefined || paused === null || h.isRunning(SetPaused),
+              describedBy: switchHint,
+              onChange: PopupMessage.ToggledPaused(),
+            }),
           ),
         // Drawn afresh once the settings are read, so `autofocus` lands on the next step.
         h.div
@@ -169,6 +213,8 @@ export const Popup = PopupNoDeps.pipe(
     Layer.mergeAll(
       GetConnection.layer,
       GetDashboard.layer,
+      GetPaused.layer,
+      SetPaused.layer,
       OpenDashboard.layer,
       OpenSettings.layer,
     ),

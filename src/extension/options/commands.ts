@@ -109,10 +109,11 @@ export class TestConnection extends Command.Service<TestConnection>()("extension
 }
 
 /**
- * Back to first use: gives back Chrome's access to the server and to all
- * sites, then forgets the server, the key and the cookie choice. The access
- * goes first, and must be gone by Chrome's own account, so that a failure
- * keeps the settings and a retry still knows the server's origin.
+ * Back to first use: gives back every site access Chrome lists for the
+ * extension (the server, all sites, and any host Test connection was granted),
+ * then forgets the server, the key and the cookie choice. The access goes
+ * first, and must be gone by Chrome's own account, so that a failure keeps the
+ * settings.
  */
 export class ResetSettings extends Command.Service<ResetSettings>()("extension/ResetSettings", {
   success: OptionsMessage,
@@ -125,23 +126,14 @@ export class ResetSettings extends Command.Service<ResetSettings>()("extension/R
       const store = yield* SettingsStore;
       return () =>
         Effect.gen(function* () {
-          const previous = yield* store.load;
-          const server = Option.getOrNull(
-            Option.flatMapNullishOr(previous, (settings) => originPattern(settings.server)),
-          );
-          const removedServer = server === null || (yield* access.remove([server]));
-          const removedSites = yield* access.remove(ALL_SITES);
-          // Chrome may report success and keep a grant, so ask it after both.
-          // Asked last, as access to all sites also covers the server.
-          const kept =
-            !removedServer ||
-            !removedSites ||
-            (yield* access.has(ALL_SITES)) ||
-            (server !== null && (yield* access.has([server])));
-          if (kept) {
+          const origins = yield* access.granted;
+          const removed = origins.length === 0 || (yield* access.remove(origins));
+          // Chrome may report success and keep a grant, so ask it again.
+          const kept = yield* access.granted;
+          if (!removed || kept.length > 0) {
             return OptionsMessage.FailedAction({
               reason:
-                "Not reset: Chrome kept its access to the server or to all sites, so the settings were kept. Try again, or remove the access on the extension's page in Chrome.",
+                "Not reset: Chrome kept its access to some sites, so the settings were kept. Try again, or remove the access on the extension's page in Chrome.",
             });
           }
           yield* store.clear;

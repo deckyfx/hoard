@@ -10,6 +10,7 @@ const role = HtmlLocator.role;
 const status = role("status");
 const dashboard = role("button", { name: "Open Dashboard" });
 const settings = role("button", { name: "Settings" });
+const active = role("switch", { name: "Catch downloads automatically" });
 
 /** Runs a test over a fake browser and the real server app in memory. */
 const play = <E>(
@@ -121,6 +122,68 @@ describe("Popup", () => {
         yield* popup.expect(dashboard).toHaveAttribute("title", false);
         yield* popup.expect(Locator.inside(dashboard, Locator.tag("svg"))).toExist();
         yield* popup.expect(settings).toHaveAttribute("title", "Settings");
+      }),
+    ));
+
+  test("pauses automatic capture with its switch, and turns it back on", () =>
+    play({}, ({ state }) =>
+      Effect.gen(function* () {
+        const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
+        yield* popup.expect(status).toHaveText(`Connected · v${VERSION}`);
+        yield* popup.expect(active).toBeChecked();
+        yield* popup
+          .expect(Locator.text("Turn off to leave downloads to another", { exact: false }))
+          .toExist();
+
+        yield* popup.click(active);
+        yield* popup.expect(active).toBeChecked(false);
+        expect(state.paused).toBe(true);
+        yield* popup
+          .expect(Locator.text("Paused: Hoard catches nothing on its own", { exact: false }))
+          .toExist();
+        // Sending by hand is not paused: the popup still says how.
+        yield* popup
+          .expect(
+            Locator.text("Right-click a link, image or video and choose Download with Hoard."),
+          )
+          .toExist();
+
+        yield* popup.click(active);
+        yield* popup.expect(active).toBeChecked();
+        expect(state.paused).toBe(false);
+      }),
+    ));
+
+  test("opens paused when it was left paused", () =>
+    play({ paused: true }, () =>
+      Effect.gen(function* () {
+        const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
+        yield* popup.expect(active).toBeChecked(false);
+      }),
+    ));
+
+  test("shows the stored state when Chrome refuses to write the switch", () =>
+    play({ pauseFails: true }, ({ state }) =>
+      Effect.gen(function* () {
+        const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
+        yield* popup.expect(active).toBeChecked();
+        yield* popup.click(active);
+        yield* popup.expect(active).toBeChecked();
+        expect(state.paused).toBe(false);
+      }),
+    ));
+
+  test("says the switch could not be read, and keeps it off limits, when Chrome cannot read it", () =>
+    play({ pauseUnreadable: true }, ({ state }) =>
+      Effect.gen(function* () {
+        const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
+        yield* popup
+          .expect(Locator.text("Chrome could not read this switch", { exact: false }))
+          .toExist();
+        // Neither on nor off is known, so it shows neither as a choice.
+        yield* popup.expect(active).toBeChecked(false);
+        yield* popup.expect(active).toBeDisabled();
+        expect(state.paused).toBe(false);
       }),
     ));
 });
