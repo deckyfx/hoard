@@ -104,6 +104,22 @@ describe("a version command", () => {
     expect(performance.now() - started).toBeLessThan(5_000);
   });
 
+  test("runs the program with the environment downloads get, certificate settings included", async () => {
+    const saved = Bun.env["SSL_CERT_FILE"];
+    Bun.env["SSL_CERT_FILE"] = "/etc/hoard-test/ca.pem";
+    try {
+      // A launcher that answers only when it is given its certificate setting.
+      const picky = script(
+        "picky",
+        '[ "$SSL_CERT_FILE" = /etc/hoard-test/ca.pem ] || exit 4; echo "aria2 version 1.37.0"',
+      );
+      expect(await probeVersion(ARIA2, picky)).toEqual({ status: "ok", version: "1.37.0" });
+    } finally {
+      if (saved === undefined) delete Bun.env["SSL_CERT_FILE"];
+      else Bun.env["SSL_CERT_FILE"] = saved;
+    }
+  });
+
   test("gives up on time when the program exits and leaves its output held open, and stops what it left", async () => {
     // A wrapper that answers, then leaves a background child holding its output.
     const pidFile = join(root, "holder.pid");
@@ -128,9 +144,14 @@ describe("a version command", () => {
       } catch {
         return false;
       }
-      if (!existsSync(`/proc/${pid}/stat`)) return true;
-      const state = readFileSync(`/proc/${pid}/stat`, "utf8").replace(/^.*\) /s, "")[0];
-      return state !== "Z";
+      if (!existsSync("/proc")) return true;
+      try {
+        const state = readFileSync(`/proc/${pid}/stat`, "utf8").replace(/^.*\) /s, "")[0];
+        return state !== "Z";
+      } catch {
+        // Reaped between the two looks: gone.
+        return false;
+      }
     };
     for (let tries = 0; tries < 50 && alive(); tries += 1) await Bun.sleep(20);
     expect(alive()).toBe(false);

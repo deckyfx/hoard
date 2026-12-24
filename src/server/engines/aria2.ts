@@ -53,8 +53,11 @@ const EXIT_REASONS: Readonly<Record<number, string>> = {
   29: "The server is temporarily unavailable",
 };
 
-/** Only what aria2 needs; in particular not the server's secret. */
-const childEnvironment = (): Record<string, string> => {
+/**
+ * Only what aria2 needs; in particular not the server's secret. The Tools
+ * page's version check uses it too, so it runs aria2c as downloads do.
+ */
+export const childEnvironment = (): Record<string, string> => {
   const names = ["PATH", "LD_LIBRARY_PATH", "SSL_CERT_FILE", "SSL_CERT_DIR"];
   return Object.fromEntries(
     names.flatMap((name) => {

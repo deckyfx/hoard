@@ -55,4 +55,12 @@ describe("ARIA2C", () => {
     delete Bun.env["ARIA2C_PATH"];
     expect(envConfig.ARIA2C).toEqual({ path: "aria2c", source: "path" });
   });
+
+  test("falls back to the PATH when the image's entry is a folder", () => {
+    const folder = toolsFolder("none");
+    mkdirSync(join(folder, "aria2", "aria2c"), { recursive: true });
+    Bun.env["TOOLS_IMAGE_DIR"] = folder;
+    delete Bun.env["ARIA2C_PATH"];
+    expect(envConfig.ARIA2C).toEqual({ path: "aria2c", source: "path" });
+  });
 });

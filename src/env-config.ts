@@ -1,4 +1,4 @@
-import { accessSync, constants } from "node:fs";
+import { accessSync, constants, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 /** Reads a positive whole number, or fails naming the variable. */
@@ -11,9 +11,13 @@ const positiveInteger = (name: string, fallback: number, max: number): number =>
   return number;
 };
 
-/** Whether a file is there and may be run; a broken link or a plain file is not. */
+/**
+ * Whether a regular file is there, through links, and may be run; a broken
+ * link, a folder or a file without the execute bit is not.
+ */
 const runnable = (path: string): boolean => {
   try {
+    if (!statSync(path).isFile()) return false;
     accessSync(path, constants.X_OK);
     return true;
   } catch {

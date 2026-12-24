@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { Effect } from "effect";
 
 import type { ToolInfo, ToolSource } from "../../domain/Tools.ts";
+import { childEnvironment } from "../engines/aria2.ts";
 import type { ToolSpec } from "./specs.ts";
 
 /** How long a version command may take before it counts as broken. */
@@ -26,15 +27,6 @@ export interface ToolLocation {
 export type Probe =
   | { readonly status: "ok"; readonly version: string }
   | { readonly status: "missing" | "broken"; readonly reason: string };
-
-/** Only what a version command needs; in particular not the server's secret. */
-const childEnvironment = (): Record<string, string> =>
-  Object.fromEntries(
-    ["PATH", "LD_LIBRARY_PATH"].flatMap((name) => {
-      const value = Bun.env[name];
-      return value === undefined ? [] : [[name, value]];
-    }),
-  );
 
 /** Reads at most {@link MAX_OUTPUT_BYTES} from a reader, then stops reading. */
 const readCapped = async (reader: ReadableStreamDefaultReader<Uint8Array>): Promise<string> => {
