@@ -226,11 +226,12 @@ export const ToolsPageNoDeps = Html.component({
           })
         : null;
     // Each keeps the programs it started with. Plain files are left out: aria2 uses none of
-    // the programs updated here, so they are not restarted either.
+    // the programs updated here, so they are not restarted either. So are those of unknown
+    // kind: they are being looked up, and their download starts with the new version.
     // `null` while the list is not known, which is not the same as none.
     const running = Option.match(AsyncResult.value(h.queries.jobs), {
       onNone: () => null,
-      onSome: (jobs) => jobs.filter((job) => isRunning(job.state) && job.engine !== "aria2").length,
+      onSome: (jobs) => jobs.filter((job) => isRunning(job.state) && job.engine === "ytdlp").length,
     });
     const confirming = model.confirming;
     const updating =

@@ -336,7 +336,7 @@ const fakeJobs = Layer.sync(Jobs, () => {
       Effect.sync(
         () =>
           [...jobs.values()].filter(
-            (job) => isRunning(job.state) && (which === "all" || job.engine !== "aria2"),
+            (job) => isRunning(job.state) && (which === "all" || job.engine === "ytdlp"),
           ).length,
       ),
     // Emits the current job and ends.

@@ -164,7 +164,7 @@ const seededJobs = (seed: ReadonlyArray<Job>, missing: ReadonlySet<string>) =>
         Effect.sync(
           () =>
             [...jobs.values()].filter(
-              (one) => one.state === "downloading" && (which === "all" || one.engine !== "aria2"),
+              (one) => one.state === "downloading" && (which === "all" || one.engine === "ytdlp"),
             ).length,
         ),
       watch: (id) => Stream.fromEffect(get(id)),

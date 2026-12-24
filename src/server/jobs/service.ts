@@ -537,10 +537,13 @@ export const jobCoreLayer = (
           ),
         );
 
-      /** Whether a running job is yt-dlp's or still being looked up by it; no when it cannot be read. */
+      /**
+       * Whether a running job is yt-dlp's; no when it cannot be read. One of unknown kind is
+       * only being looked up: its download starts later, with the programs in use then.
+       */
       const usesYtDlp = (id: string) =>
         repository.find(id).pipe(
-          Effect.map((record) => Option.isSome(record) && record.value.engine !== "aria2"),
+          Effect.map((record) => Option.isSome(record) && record.value.engine === "ytdlp"),
           Effect.catchCause((cause) =>
             Effect.logError(
               `Job ${id}: could not be read (${defectKind(Cause.squash(cause))}); it is not restarted`,

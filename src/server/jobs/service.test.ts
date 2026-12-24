@@ -904,6 +904,17 @@ describe("speed limit", () => {
     expect(engine.started.map((job) => job.jobId)).toEqual([file.id, video.id, video.id]);
   });
 
+  test("a restart for yt-dlp leaves a job that is only being looked up alone", async () => {
+    const { pages, repository, start, create } = setup({ lookup: () => Effect.never });
+    const jobs = start();
+    const job = await create(jobs, "page", { engine: "auto" });
+    await eventually(() => pages.asked.length === 1);
+    expect(await jobs.run((service) => service.restartRunning("ytdlp"))).toBe(0);
+    await Bun.sleep(30);
+    expect(pages.asked).toHaveLength(1);
+    expect(repository.records.get(job.id)?.state).toBe("resolving");
+  });
+
   test("a restart that fails after the stop queues the job again, and it runs", async () => {
     const { repository, engine, start, create } = setup();
     const jobs = start();

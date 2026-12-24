@@ -150,10 +150,12 @@ describe("Tools: updating", () => {
         const running = [
           job({ id: "a", state: "downloading", engine: "ytdlp" }),
           job({ id: "b", state: "post-processing", engine: "ytdlp" }),
-          job({ id: "d", state: "resolving", engine: "auto" }),
+          job({ id: "d", state: "resolving", engine: "ytdlp" }),
           job({ id: "c", state: "paused", engine: "ytdlp" }),
           // A plain file uses none of these programs.
           job({ id: "e", state: "downloading", engine: "aria2" }),
+          // Only being looked up yet: its download starts with the new version.
+          job({ id: "f", state: "resolving", engine: "auto" }),
         ];
         const s = yield* page(running);
         const dialog = role("dialog", { name: "Update yt-dlp to 2026.12.24.000101?" });

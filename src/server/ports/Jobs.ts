@@ -55,7 +55,8 @@ export class Jobs extends Context.Service<
      *
      * @param which - `ytdlp` leaves out plain files: aria2 uses none of the
      *   programs updated from the Tools page, and a file whose server cannot
-     *   resume would start over for nothing.
+     *   resume would start over for nothing. It leaves out jobs of unknown kind
+     *   too: they are being looked up, and their download starts later.
      */
     restartRunning(which: "all" | "ytdlp"): Effect.Effect<number>;
     /** The job now, then every change. Ends once the job is finished or removed. */
