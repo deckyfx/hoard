@@ -151,7 +151,10 @@ describe("yt-dlp's options", () => {
       expect(args).toContain(option);
     }
     const filters = args.indexOf("--break-match-filters");
-    expect(args.slice(filters, filters + 2)).toEqual(["--break-match-filters", "!is_live"]);
+    expect(args.slice(filters, filters + 2)).toEqual([
+      "--break-match-filters",
+      "!is_live & !section_start & !section_end",
+    ]);
     expect(args).not.toContain("--cookies");
     const runtimes = args.indexOf("--no-js-runtimes");
     expect(args.slice(runtimes, runtimes + 3)).toEqual([
@@ -537,7 +540,10 @@ describe.skipIf(!REAL)("yt-dlp downloads", () => {
   test("a live stream is refused before anything is fetched", async () => {
     const { jobs } = setup();
     const { job } = await download(jobs, address("/live.m3u8"));
-    expect(job).toMatchObject({ state: "failed", error: "Live streams can't be downloaded yet" });
+    expect(job).toMatchObject({
+      state: "failed",
+      error: "Live streams and clips can't be downloaded yet",
+    });
     expect(seen.some((request) => request.path.endsWith(".ts"))).toBe(false);
   });
 
@@ -546,6 +552,39 @@ describe.skipIf(!REAL)("yt-dlp downloads", () => {
     const { job } = await download(jobs, address("/missing.mp4"));
     expect(job.state).toBe("failed");
     expect(job.error).toContain("404");
+  });
+
+  test("no cookie, referer or user agent is on any command line while it downloads", async () => {
+    const { jobs } = setup(50_000);
+    const secrets = ["sid-value-on-no-command-line", "http://b.test/", "Agent-On-No-Command-Line"];
+    const created = await jobs.run((service) =>
+      service.create(
+        request(address("/long.mp4"), {
+          engine: "ytdlp",
+          cookies: [cookie("a.test", "sid", secrets[0] ?? "")],
+          referer: "http://b.test/page",
+          userAgent: secrets[2],
+        }),
+        CREATOR,
+      ),
+    );
+    await jobs.until(created.id, (next) => next.doneBytes > 0);
+    const commandLines = readdirSync("/proc")
+      .filter((pid) => /^\d+$/.test(pid))
+      .flatMap((pid) => {
+        try {
+          return [readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ")];
+        } catch {
+          return [];
+        }
+      });
+    // yt-dlp and what it starts name the test's folder; other processes are not this test's.
+    const ours = commandLines.filter((line) => line.includes(root));
+    expect(ours.some((line) => line.includes("yt-dlp"))).toBe(true);
+    for (const secret of secrets) {
+      expect([secret, ours.some((line) => line.includes(secret))]).toEqual([secret, false]);
+    }
+    await jobs.run((service) => service.remove(created.id, { deleteFile: false }));
   });
 
   test("a pause keeps the partial download and a resume continues it", async () => {
@@ -602,7 +641,8 @@ test("what yt-dlp started does not outlive it, nor hold its job open", async () 
   writeFileSync(fake, '#!/bin/sh\nsleep 301.5 &\necho "ERROR: broke" >&2\nexit 1\n');
   chmodSync(fake, 0o755);
   const { jobs } = setup(null, fake);
-  const { job } = await download(jobs, address("/clip.mp4"));
+  // Never fetched: the stand-in fails at once, with or without the media server.
+  const { job } = await download(jobs, "http://a.test/clip.mp4");
   expect(job).toMatchObject({ state: "failed", error: "broke" });
   await Bun.sleep(100);
   expect(Bun.spawnSync(["pgrep", "-f", "sleep 301.5"]).exitCode).toBe(1);

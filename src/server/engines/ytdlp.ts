@@ -38,11 +38,19 @@ export interface YtdlpOptions {
 /** How long yt-dlp gets to stop, keeping its partial files, before it is killed. */
 const STOP_TIMEOUT_MS = 10_000;
 
-/** yt-dlp's exit status when `--break-match-filters` refused the page: here, a live stream. */
+/** yt-dlp's exit status when `--break-match-filters` refused the page: a live stream or a clip. */
 const EXIT_FILTERED = 101;
 
-/** Why a live stream is refused. */
-const LIVE_REFUSED = "Live streams can't be downloaded yet";
+/** Why such a page is refused. */
+const FILTER_REFUSED = "Live streams and clips can't be downloaded yet";
+
+/**
+ * Pages yt-dlp would hand to ffmpeg whatever `--downloader` says, with the
+ * cookies and request headers on ffmpeg's command line: live streams, and
+ * clips (a section of a video, such as YouTube's). They are refused before
+ * anything is fetched.
+ */
+export const REFUSED_PAGES = "!is_live & !section_start & !section_end";
 
 /** Longest failure reason kept from yt-dlp's own output. */
 const MAX_REASON = 300;
@@ -133,17 +141,15 @@ export const ytdlpArguments = (
     "/dev/fd/4",
     ...(hasCookies ? ["--cookies", "/dev/fd/3"] : []),
     "--no-playlist",
-    // A live stream would be fetched by ffmpeg, not yt-dlp, with the cookies on
-    // its command line; it is refused before anything is fetched.
     "--break-match-filters",
-    "!is_live",
+    REFUSED_PAGES,
     "--color",
     "never",
     "--newline",
     "--no-mtime",
     // yt-dlp's own downloader for every protocol it has one for (http, HLS,
     // DASH), so those transfers go through the proxy and keep the cookies off
-    // any command line; live streams, which it would hand to ffmpeg, are refused above.
+    // any command line; the pages it would hand to ffmpeg are refused above.
     "--downloader",
     "native",
     "--abort-on-unavailable-fragments",
@@ -388,7 +394,7 @@ const launch = (
     const refusal = session.refusal();
     if (status === 0 && refusal === null) return { failure: null, signalled: false };
     if (status === EXIT_FILTERED && refusal === null) {
-      return { failure: LIVE_REFUSED, signalled: false };
+      return { failure: FILTER_REFUSED, signalled: false };
     }
     return {
       failure:
