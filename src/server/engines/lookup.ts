@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 import { Effect, Predicate } from "effect";
 
-import { SUBTITLE_LANG, UrlRefused } from "../../domain/Job.ts";
+import { LIMITS, SUBTITLE_LANG, UrlRefused } from "../../domain/Job.ts";
 import {
   LOOKUP_LIMITS,
   LookupBusy,
@@ -153,6 +153,57 @@ const isAac = (codec: string | null) => codec !== null && /^(mp4a|aac)/.test(cod
 const hasSound = (format: Readonly<Record<string, unknown>>) => format["acodec"] !== "none";
 
 /**
+ * How far a video codec is from the engine's `vcodec:h264`, as yt-dlp sorts
+ * it: H.264, then what is below it, then the ones above it from the nearest.
+ */
+const codecRank = (codec: string | null): number => {
+  if (isH264(codec)) return 0;
+  if (codec === null) return 6;
+  if (/^av0?1/.test(codec)) return 5;
+  if (/^vp0?9\.0?2/.test(codec)) return 4;
+  if (/^vp0?9/.test(codec)) return 3;
+  if (/^([hx]265|he?vc?)/.test(codec)) return 2;
+  return 1;
+};
+
+/** A format's own file extension, or `null` when yt-dlp does not say. */
+const extOf = (format: Readonly<Record<string, unknown>>): string | null =>
+  Predicate.isString(format["ext"]) ? format["ext"].toLowerCase() : null;
+
+/** Codecs yt-dlp merges into MP4 by name (its `get_compatible_ext`). */
+const MP4_VIDEO = /^(avc|h264|hevc|av0?1)/;
+const MP4_SOUND = /^(mp4a|aac|ac-4|ec-3)/;
+/** Extensions of parts it merges into MP4 whatever their codecs. */
+const MP4_PARTS = new Set(["mp4", "m4a", "m4v", "mov", "mp3"]);
+
+/**
+ * The container yt-dlp saves the parts in, with the engine's
+ * `--merge-output-format mp4/mkv`. One format alone is not merged and keeps
+ * its own; `null` when that is neither, or when yt-dlp does not say enough.
+ */
+const containerFor = (
+  video: Readonly<Record<string, unknown>>,
+  sound: Readonly<Record<string, unknown>> | null,
+): ResolvedQuality["container"] => {
+  const videoExt = extOf(video);
+  if (sound === null && videoExt !== null) {
+    return videoExt === "mp4" || videoExt === "mkv" ? videoExt : null;
+  }
+  const videoCodec = codecOf(video["vcodec"]);
+  const heard = sound ?? video;
+  const silent = !hasSound(heard);
+  const soundCodec = codecOf(heard["acodec"]);
+  const soundExt = sound === null ? null : extOf(sound);
+  if (videoExt !== null && soundExt !== null) {
+    if (MP4_PARTS.has(videoExt) && MP4_PARTS.has(soundExt)) return "mp4";
+  }
+  if (videoCodec === null || (soundCodec === null && !silent)) return null;
+  return MP4_VIDEO.test(videoCodec) && (soundCodec === null || MP4_SOUND.test(soundCodec))
+    ? "mp4"
+    : "mkv";
+};
+
+/**
  * The format yt-dlp would rank first once resolution and codec are equal:
  * the largest known size (its default sort puts `size` before the bitrate),
  * then the highest bitrate. `null` for none.
@@ -177,7 +228,7 @@ const soundOnly = (formats: ReadonlyArray<Readonly<Record<string, unknown>>>) =>
 /**
  * What a video download capped at `height` would most likely take, as
  * `-f bv*+ba/b -S res:H,vcodec:h264,acodec:aac` picks it: of the formats of
- * that height, H.264 first, then the highest bitrate, with the best sound
+ * that height, H.264 first, else the nearest to it, then the largest, with the best sound
  * (AAC first) unless the format has its own. Its size is the formats' sizes
  * added up, or `null` when one is unknown.
  */
@@ -186,26 +237,20 @@ const qualityAt = (
   height: number,
 ): ResolvedQuality => {
   const atHeight = formats.filter((format) => heightOf(format) === height);
-  const h264 = atHeight.filter((format) => isH264(codecOf(format["vcodec"])));
-  const video = top(h264.length > 0 ? h264 : atHeight);
+  const rankOf = (format: Readonly<Record<string, unknown>>) =>
+    codecRank(codecOf(format["vcodec"]));
+  const nearest = Math.min(...atHeight.map(rankOf));
+  const video = top(atHeight.filter((format) => rankOf(format) === nearest));
   if (video === null) return { height, bytes: null, container: null };
   const sounds = soundOnly(formats);
   const aac = sounds.filter((format) => isAac(codecOf(format["acodec"])));
   const sound = hasSound(video) ? null : top(aac.length > 0 ? aac : sounds);
-  const videoCodec = codecOf(video["vcodec"]);
-  const soundCodec = codecOf((sound ?? video)["acodec"]);
   const parts = sound === null ? [video] : [video, sound];
   const sizes = parts.map(sizeOf);
-  const container =
-    videoCodec === null
-      ? null
-      : isH264(videoCodec) && (soundCodec === null || isAac(soundCodec))
-        ? "mp4"
-        : "mkv";
   return {
     height,
     bytes: sizes.every((size) => size !== null) ? sizes.reduce((sum, size) => sum + size, 0) : null,
-    container,
+    container: containerFor(video, sound),
   };
 };
 
@@ -213,7 +258,8 @@ const qualityAt = (
 const audioOf = (formats: ReadonlyArray<Readonly<Record<string, unknown>>>): ResolvedAudio => {
   const sounds = soundOnly(formats);
   const m4a = sounds.filter((format) => format["ext"] === "m4a");
-  const sound = top(m4a.length > 0 ? m4a : sounds) ?? top(formats.filter(hasSound));
+  const alone = top(m4a.length > 0 ? m4a : sounds);
+  const sound = alone ?? top(formats.filter(hasSound));
   if (sound === null) return { bytes: null, ext: null };
   const codec = codecOf(sound["acodec"]);
   const ext =
@@ -224,7 +270,8 @@ const audioOf = (formats: ReadonlyArray<Readonly<Record<string, unknown>>>): Res
         : codec === "mp3"
           ? "mp3"
           : null;
-  return { bytes: sizeOf(sound), ext };
+  // Taken out of a video, the sound is smaller than that video by an unknown amount.
+  return { bytes: alone === null ? null : sizeOf(alone), ext };
 };
 
 /** The last part of an address's path, decoded, whatever it looks like; empty when there is none. */
@@ -268,6 +315,7 @@ export const summarize = (info: unknown, url: string): Resolved | LookupFailed =
   const named =
     title !== "" && known !== null ? `${title}.${known}` : direct ? fileNameIn(url) : title;
   const duration = page["duration"];
+  const category = shownText(list(page["categories"])[0], LIMITS.tagLength);
   const hasAudio = formats.length === 0 || formats.some(hasSound);
   const uploader =
     shownText(page["channel"], LOOKUP_LIMITS.uploaderLength) ??
@@ -288,6 +336,7 @@ export const summarize = (info: unknown, url: string): Resolved | LookupFailed =
     audio: direct || !hasAudio ? null : audioOf(formats),
     subtitles: offeredSubtitles(page).slice(0, LOOKUP_LIMITS.subtitles),
     suggestedName: (named === "" ? null : sanitizeFileName(named)) ?? "",
+    suggestedTags: direct || category === null ? [] : [category.toLowerCase()],
     file: null,
   };
 };
@@ -317,6 +366,7 @@ export const fileAnswer = (url: string, probed: Probed, fallbackName = ""): Reso
     audio: null,
     subtitles: [],
     suggestedName: name,
+    suggestedTags: [],
     file: probed.file,
   };
 };
@@ -613,8 +663,8 @@ export const makePageLookup = (
       ),
     inspect: (request) =>
       lookUp(request).pipe(
-        Effect.flatMap(({ input, answer }) =>
-          Effect.scoped(slot.pipe(Effect.andThen(answer))).pipe(
+        Effect.flatMap(({ input, answer }) => {
+          const whole = answer.pipe(
             Effect.flatMap((found) => probedFile(found, input)),
             // Not a page yt-dlp knows, or no yt-dlp: a file, as an `auto` job takes it.
             Effect.catchTag("LookupFailed", (failure) =>
@@ -622,8 +672,10 @@ export const makePageLookup = (
                 ? probe(input).pipe(Effect.map((probed) => fileAnswer(input.url, probed)))
                 : Effect.fail(failure),
             ),
-          ),
-        ),
+          );
+          // The slot is held until the probe is over too: it is part of the preview.
+          return Effect.scoped(slot.pipe(Effect.andThen(whole)));
+        }),
       ),
   };
 };

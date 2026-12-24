@@ -96,3 +96,11 @@ export class SaveEjs extends Command.Service<SaveEjs>()("tools/SaveEjs", {
     }),
   );
 }
+
+/** Asks for the saved EJS choice again, after it could not be read. */
+export class RecheckEjs extends Command.Service<RecheckEjs>()("tools/RecheckEjs", {
+  invalidates: () => [GetEjs],
+}) {
+  /** Nothing to run: the invalidation is the work. */
+  static readonly layer = this.toLayer(() => Effect.void);
+}

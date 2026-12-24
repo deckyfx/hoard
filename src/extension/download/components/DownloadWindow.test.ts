@@ -13,8 +13,8 @@ import { fakeLookup } from "../../../server/jobs/testKit.testing.ts";
 
 const role = HtmlLocator.role;
 const name = role("textbox", { name: "File name" });
-const tags = role("textbox", { name: "Tags" });
-const download = role("button", { name: "Download" });
+const tags = role("textbox", { name: "Tags (optional)" });
+const download = role("button", { name: "Start download" });
 const status = role("status");
 
 /** The window's title, as the host would write it into the document. */
@@ -94,7 +94,7 @@ describe("DownloadWindow", () => {
     play({}, ({ state }) =>
       Effect.gen(function* () {
         const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
-        yield* window.expect(name).toHaveValue("report.pdf");
+        yield* window.expect(name).toHaveValue("file.bin");
         yield* window.type(name, "q3.pdf");
         yield* window.type(tags, "work, pdf");
         yield* window.click(download);
@@ -125,7 +125,10 @@ describe("DownloadWindow", () => {
     play({ settings: null }, ({ state }) =>
       Effect.gen(function* () {
         const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
-        yield* window.expect(Locator.text("in the settings first")).toExist();
+        yield* window.expect(role("alert")).toHaveText(/in the settings first/);
+        // Without a lookup, the name in the address is the one offered.
+        yield* window.click(role("button", { name: "Download as a file" }));
+        yield* window.expect(name).toHaveValue("report.pdf");
         yield* window.click(download);
         yield* window.expect(role("alert")).toHaveText(/in the settings first/);
         yield* window.expect(name).toExist();
@@ -162,7 +165,8 @@ describe("DownloadWindow", () => {
         const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
         yield* window.click(download);
         yield* window.expect(status).toHaveText("Queued");
-        expect(state.cookieReads).toBe(1);
+        // For the lookup, then for the job.
+        expect(state.cookieReads).toBe(2);
       }),
     ));
 
@@ -207,7 +211,7 @@ describe("DownloadWindow", () => {
     play({}, ({ runtime }) =>
       Effect.gen(function* () {
         const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
-        yield* window.expect(name).toHaveValue("report.pdf");
+        yield* window.expect(name).toHaveValue("file.bin");
         expect(titleOf(window)).toBe("Download with Hoard");
         yield* window.click(download);
         yield* window.expect(status).toHaveText("Queued");

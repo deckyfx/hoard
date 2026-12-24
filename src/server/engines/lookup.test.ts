@@ -117,8 +117,62 @@ describe("what a lookup answers", () => {
         { lang: "de", name: "German", auto: true },
       ],
       suggestedName: "A song  (live).webm",
+      suggestedTags: [],
       file: null,
     });
+  });
+
+  test("a container is what yt-dlp would save: by codec, by the parts' files, or a lone format's own", () => {
+    const aac = { vcodec: "none", acodec: "mp4a.40.2", ext: "m4a", filesize: 1 };
+    const container = (...formats: ReadonlyArray<Record<string, unknown>>) => {
+      const answer = summarize(
+        { _type: "video", extractor_key: "X", title: "T", categories: ["Music"], formats },
+        "https://x.example/v",
+      );
+      return "qualities" in answer ? answer.qualities[0]?.container : undefined;
+    };
+    const video = (vcodec: string, ext: string, acodec: string | null = "none") => ({
+      vcodec,
+      acodec,
+      ext,
+      height: 720,
+    });
+    expect(container(video("avc1.64", "mp4"), aac)).toBe("mp4");
+    expect(container(video("vp9", "webm"), aac)).toBe("mkv");
+    expect(container(video("av01.0.05M.08", "webm"), aac)).toBe("mp4");
+    // Parts that are MP4's own files merge into MP4 whatever they hold.
+    expect(container(video("vp09.00.31.08", "mp4"), aac)).toBe("mp4");
+    // Nothing to merge: the file as the site has it.
+    expect(container(video("vp9", "webm", "opus"))).toBeNull();
+    expect(container(video("avc1", "mp4", "mp4a.40.2"))).toBe("mp4");
+    // Silent for sure is MP4; a sound yt-dlp cannot name is unknown.
+    expect(container({ vcodec: "avc1", acodec: "none", height: 720 })).toBe("mp4");
+    expect(container({ vcodec: "avc1", height: 720 })).toBeNull();
+    // With no H.264, VP9 is taken before AV1, however large.
+    expect(
+      container(
+        { ...video("av01", "webm"), filesize: 9 },
+        { ...video("vp9", "webm"), filesize: 1 },
+        aac,
+      ),
+    ).toBe("mkv");
+  });
+
+  test("sound that only comes inside a video has no size of its own; a category is a tag", () => {
+    expect(
+      summarize(
+        {
+          _type: "video",
+          extractor_key: "X",
+          title: "T",
+          categories: ["Music"],
+          formats: [
+            { vcodec: "avc1", acodec: "mp4a.40.2", ext: "mp4", height: 360, filesize: 9000 },
+          ],
+        },
+        "https://x.example/v",
+      ),
+    ).toMatchObject({ audio: { bytes: null, ext: "m4a" }, suggestedTags: ["music"] });
   });
 
   test("each height's size is what the download would pick: H.264 first, with the best AAC", () => {
@@ -331,6 +385,13 @@ beforeAll(() => {
               },
             })
           : new Promise<Response>(() => {});
+      }
+      // A file whose first byte takes a while, for the probe.
+      if (url.pathname === "/lazy.bin") {
+        const answer = () => new Response("x".repeat(100));
+        return incoming.headers.get("range") === "bytes=0-0"
+          ? Bun.sleep(1500).then(answer)
+          : answer();
       }
       // Never answers, so the lookup's time runs out.
       if (url.pathname === "/stall.html") return new Promise<Response>(() => {});
@@ -558,6 +619,23 @@ describe.skipIf(!REAL)("lookups with the real yt-dlp", () => {
     await first;
     // Its slot is free again.
     expect(await inspect(address("/concert.html"))).toMatchObject({ success: { engine: "ytdlp" } });
+    await close();
+  });
+
+  test("a preview holds its slot until the file's probe is over too", async () => {
+    const { inspect, close } = await lookupWith({
+      timeoutSeconds: 45,
+      concurrent: 1,
+      outputBytes: 1 << 20,
+    });
+    seen.length = 0;
+    const first = inspect(address("/lazy.bin"));
+    // The second request for it is the probe's, which is answered after a while.
+    while (seen.filter(({ path }) => path === "/lazy.bin").length < 2) await Bun.sleep(20);
+    expect(await inspect(address("/concert.html"))).toMatchObject({
+      failure: { _tag: "LookupBusy" },
+    });
+    expect(await first).toMatchObject({ success: { engine: "aria2" } });
     await close();
   });
 

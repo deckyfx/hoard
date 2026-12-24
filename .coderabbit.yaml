@@ -373,6 +373,9 @@ reviews:
         at start. Do not report these.
     - path: "src/server/tools/{github,install,archive,service}.ts"
       instructions: >-
+        Accepted: "Restarted N running downloads" after an update counts the downloads started
+        again, as the speed limit's apply does; one that then fails says so in the list, as any
+        restarted download does, and the admin opts in to the restart.
         Updates from the Tools page (admin only) use the same trust model as `yt-dlp -U`,
         accepted by the owner: the release is found through GitHub's API for a fixed
         repository, its tag checked by pattern and its asset picked by exact name, downloaded
@@ -479,9 +482,11 @@ reviews:
         tab through `activeTab`, which warns about nothing; no other permission is added.
         Cookies go with a page's lookup and job only under the existing opt-in "Send cookies"
         switch plus Chrome's grant for all sites, read at the last moment and never stored; there
-        is no YouTube-only cookie switch. Accepted: sending a page runs the server's lookup with
-        the page's cookies when "Send cookies" is on, before the user confirms the download; the
-        switch is opt-in, and the user asked to send that page. The confirm window loads the lookup's thumbnail from
+        is no YouTube-only cookie switch. Accepted: sending a page
+        or a link ("Download with Hoard") runs the server's lookup with its cookies when "Send
+        cookies" is on, before the user confirms the download; the switch is opt-in, and the user
+        asked to send it. The lookup may request a link's file before the download does, as the
+        dashboard's Add URL does. A link whose lookup fails may still be sent as a file. The confirm window loads the lookup's thumbnail from
         its site with no referrer. Do not report these.
     - path: "src/scripts/e2e/**"
       instructions: >-

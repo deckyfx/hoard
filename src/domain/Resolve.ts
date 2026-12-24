@@ -35,7 +35,7 @@ export const ResolvedQuality = Schema.Struct({
   height: Schema.Finite,
   /** Bytes, from yt-dlp's `filesize` or `filesize_approx`; never guessed from a bitrate. */
   bytes: Schema.NullOr(Schema.Finite),
-  /** `mp4` for H.264 with AAC (or no sound), else `mkv`; `null` when the codecs are unknown. */
+  /** What yt-dlp merges into: `mp4` or `mkv`; `null` when the codecs are unknown. */
   container: Schema.NullOr(Schema.Literals(["mp4", "mkv"])),
 });
 
@@ -81,6 +81,9 @@ export const ResolvedSubtitle = Schema.Struct({
 /** Decoded form of {@link ResolvedSubtitle}. */
 export type ResolvedSubtitle = typeof ResolvedSubtitle.Type;
 
+/** The most tags a lookup suggests. */
+export const RESOLVE_TAGS = 8;
+
 /** What a lookup found. */
 export const Resolved = Schema.Struct({
   /**
@@ -108,6 +111,11 @@ export const Resolved = Schema.Struct({
   subtitles: Schema.Array(ResolvedSubtitle),
   /** A file name for it, with the extension it would be saved with; empty when there is none. */
   suggestedName: Schema.String,
+  /**
+   * Tags to offer, at most {@link RESOLVE_TAGS}: the page's category and, from
+   * `POST /api/jobs/resolve`, its site's name and tags used before.
+   */
+  suggestedTags: Schema.Array(Schema.String),
   /**
    * For a direct file (`engine` `aria2`) from `POST /api/jobs/resolve`: what a
    * probe of it found. `null` for a page, and when settling an `auto` job.

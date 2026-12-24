@@ -12,7 +12,7 @@ export const openWindow = (query: string) =>
     url: chrome.runtime.getURL(`download/index.html${query}`),
     type: "popup",
     width: 560,
-    height: 600,
+    height: 720,
   });
 
 /** The cookie store of a tab, which differs in incognito windows. */

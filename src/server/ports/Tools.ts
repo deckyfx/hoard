@@ -43,7 +43,9 @@ export class Tools extends Context.Service<
      * (Deno is removed). Its folder is deleted at a later start, as a running
      * download may still use it. Choosing Deno for EJS falls back to QuickJS-NG.
      */
-    removeUpdate(id: ToolId): Effect.Effect<ToolInfo, ToolNotUpdatable | ToolBusy>;
+    removeUpdate(
+      id: ToolId,
+    ): Effect.Effect<ToolInfo, ToolNotUpdatable | ToolBusy | ToolUpdateFailed>;
     /** Which runtime yt-dlp is to run YouTube's challenge code in. */
     readonly ejs: Effect.Effect<EjsSetting>;
     /** Chooses the EJS runtime; Deno only while it is installed and runs. */

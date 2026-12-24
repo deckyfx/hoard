@@ -13,7 +13,7 @@ import { JobsApi } from "../../downloads/services/JobsApi.ts";
 import { waiting } from "../../shared/parts.ts";
 import { isSignedOut } from "../../shared/request.ts";
 import { panel, topBar, viewHeader } from "../../shell/Panel.ts";
-import { CheckTool, RemoveUpdate, SaveEjs, UpdateTool } from "../commands.ts";
+import { CheckTool, RecheckEjs, RemoveUpdate, SaveEjs, UpdateTool } from "../commands.ts";
 import { GetEjs } from "../queries/GetEjs.ts";
 import { ListTools } from "../queries/ListTools.ts";
 import { ToolsApi } from "../services/ToolsApi.ts";
@@ -188,6 +188,7 @@ export const ToolsPageNoDeps = Html.component({
             working: (working) => done(working, id),
             notices: (notices) => said(notices, { id, tone: "danger", text: reason }),
           }),
+    ClickedRetryEjs: ($) => $.run(RecheckEjs.make()),
     ChoseEjs: ($, { engine }) => $.evolve({ ejsDraft: engine, ejsNotice: () => EjsNotice.Idle() }),
     SubmittedEjs: ($) =>
       $.model.ejsDraft === null
@@ -216,10 +217,20 @@ export const ToolsPageNoDeps = Html.component({
       onNone: () => undefined,
       onSome: (setting) => setting.engine,
     });
+    // Without a saved choice the card cannot be used, so it says why.
+    const ejsProblem =
+      saved === undefined && AsyncResult.isFailure(h.queries.ejs)
+        ? Option.match(AsyncResult.error(h.queries.ejs), {
+            onNone: () => "Can't read the saved choice.",
+            onSome: ({ reason }) => reason,
+          })
+        : null;
     // Resolving, downloading or post-processing: each keeps the programs it started with.
-    const running = Option.getOrElse(AsyncResult.value(h.queries.jobs), () => []).filter((job) =>
-      isRunning(job.state),
-    ).length;
+    // `null` while the list is not known, which is not the same as none.
+    const running = Option.match(AsyncResult.value(h.queries.jobs), {
+      onNone: () => null,
+      onSome: (jobs) => jobs.filter((job) => isRunning(job.state)).length,
+    });
     const confirming = model.confirming;
     const updating =
       confirming === null ? undefined : all.find((tool) => tool.id === confirming.id);
@@ -259,6 +270,8 @@ export const ToolsPageNoDeps = Html.component({
                           saved,
                           denoReady: deno?.installed === true && deno.status === "ok",
                           saving: h.isRunning(SaveEjs),
+                          problem: ejsProblem,
+                          retrying: h.isRunning(RecheckEjs),
                         }),
                         cardOf(tool),
                       ]
@@ -282,6 +295,7 @@ export const ToolsPage = ToolsPageNoDeps.pipe(
       UpdateTool.layer,
       RemoveUpdate.layer,
       SaveEjs.layer,
+      RecheckEjs.layer,
     ).pipe(
       Layer.provide(ToolsApi.layer),
       Layer.merge(ListJobs.layer.pipe(Layer.provide(JobsApi.layer))),

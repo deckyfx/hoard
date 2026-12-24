@@ -15,6 +15,7 @@ import {
   UrlRefused,
 } from "../../domain/Job.ts";
 import type { ResolveRequest } from "../../domain/Resolve.ts";
+import { suggestTags } from "../jobs/suggestTags.ts";
 import { Jobs } from "../ports/Jobs.ts";
 import { PageLookup } from "../ports/PageLookup.ts";
 import { type Access, callerId, InvalidQuery, type Who } from "./access.ts";
@@ -140,7 +141,7 @@ const jobEvents = (changes: Stream.Stream<Job, JobNotFound>) => {
  *
  * `POST /api/jobs/resolve` looks an address up without adding a job and
  * answers `Resolved` (a file probed for its size and type; an address yt-dlp
- * does not know is answered as a file): 400 `UrlRefused` for an address Hoard
+ * does not know is answered as a file), with tags to offer: 400 `UrlRefused` for an address Hoard
  * will not fetch, 422 `LookupFailed` when the lookup fails (a playlist among them), 429
  * `LookupBusy` when as many lookups as allowed (`LOOKUP_LIMITS`) are running already.
  *
@@ -173,6 +174,14 @@ export const jobRoutes = (access: Access) =>
         const result = await access.authorize({ request, set }, "caller", () =>
           cookiesFit(input.cookies).pipe(
             Effect.andThen(PageLookup.use((lookup) => lookup.inspect(input))),
+            Effect.flatMap((found) =>
+              Jobs.use((jobs) => jobs.list).pipe(
+                Effect.map((all) => ({
+                  ...found,
+                  suggestedTags: suggestTags(input.url, found.suggestedTags, all),
+                })),
+              ),
+            ),
           ),
         );
         return result.ok ? result.value : status(result.code, result.body);

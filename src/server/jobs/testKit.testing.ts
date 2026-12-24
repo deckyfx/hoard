@@ -133,6 +133,7 @@ export const TEST_PAGE: Resolved = {
     { lang: "de", name: "German", auto: true },
   ],
   suggestedName: "A concert.webm",
+  suggestedTags: ["music"],
   file: null,
 };
 
@@ -149,6 +150,7 @@ export const TEST_FILE: Resolved = {
   audio: null,
   subtitles: [],
   suggestedName: "file.bin",
+  suggestedTags: [],
   file: {
     host: "files.example",
     sizeBytes: 5_000_000,
@@ -190,7 +192,9 @@ export const fakeLookup = (
     inspect: (request) =>
       ask(request).pipe(
         Effect.map((found) =>
-          found.engine === "aria2" ? { ...TEST_FILE, suggestedName: found.suggestedName } : found,
+          found.engine === "aria2" && found.file === null
+            ? { ...TEST_FILE, suggestedName: found.suggestedName }
+            : found,
         ),
         Effect.catchTag("LookupFailed", (failure) =>
           failure.kind === "unsupported" || failure.kind === "unavailable"
@@ -275,7 +279,10 @@ export const memorySettings = (initial: ServerSettings = DEFAULT_SETTINGS) => {
       return control.current;
     }),
     set: (next) => Effect.sync(() => (control.current = next)),
-    ejsEngine: Effect.sync(() => control.ejsEngine),
+    ejsEngine: Effect.sync(() => {
+      if (control.fails) throw new Error("Storage is unavailable");
+      return control.ejsEngine;
+    }),
     setEjsEngine: (engine) => Effect.sync(() => (control.ejsEngine = engine)),
   });
   return { control, layer };

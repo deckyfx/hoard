@@ -279,7 +279,8 @@ describe("looking an address up", () => {
     const app = createApp(testRuntime());
     const page = await resolve(app, { url: "https://www.youtube.com/watch?v=abc" });
     expect(page.status).toBe(200);
-    expect(await page.json()).toEqual(TEST_PAGE);
+    // The page's category, and its site's name.
+    expect(await page.json()).toEqual({ ...TEST_PAGE, suggestedTags: ["music", "youtube"] });
     const admin = await resolve(
       app,
       { url: "https://files.example/a.zip" },

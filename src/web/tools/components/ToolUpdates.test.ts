@@ -1,13 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, type Layer, type Scope } from "effect";
+import { Component } from "effect/ui";
 import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
+import { ApiError } from "../../../domain/ApiError.ts";
 import type { Job } from "../../../domain/Job.ts";
 import type { ToolInfo } from "../../../domain/Tools.ts";
 import { TEST_LATEST, TEST_TOOLS } from "../../../server/testing.ts";
 import { eventually, job, type ServerSetup, testServer } from "../../testing.ts";
-import { CheckTool, RemoveUpdate, SaveEjs, UpdateTool } from "../commands.ts";
+import { CheckTool, RecheckEjs, RemoveUpdate, SaveEjs, UpdateTool } from "../commands.ts";
 import { ToolsMessage } from "./model.ts";
 import { ToolsPage, ToolsPageNoDeps } from "./ToolsPage.ts";
 
@@ -105,6 +107,38 @@ describe("Tools: checking for updates", () => {
           )
           .expect(inCard(YTDLP, role("status")))
           .toHaveText("GitHub answered 500.");
+      }),
+    ));
+});
+
+describe("Tools: what could not be read", () => {
+  test("downloads not known yet are not none: the update says so and still offers the restart", () =>
+    scene(
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ToolsPageNoDeps, {});
+        s.loaded("ejs", { engine: "quickjs" })
+          .loadFailed("jobs", new ApiError({ status: 500, reason: "Down." }))
+          .loaded("tools", [checked])
+          .click(inCard(YTDLP, button("Update to 2026.12.24.000101")))
+          .expect(Locator.text("Hoard can't tell right now", { exact: false }))
+          .toExist()
+          .expect(role("checkbox", { name: "Restart running downloads after the update" }))
+          .toExist();
+      }),
+    ));
+
+  test("a saved EJS choice that cannot be read says why, and can be asked for again", () =>
+    scene(
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ToolsPageNoDeps, {});
+        s.loaded("jobs", [])
+          .loaded("tools", [quickjs, deno])
+          .loadFailed("ejs", new ApiError({ status: 500, reason: "Storage is unavailable." }))
+          .expect(Locator.text("Storage is unavailable."))
+          .toExist()
+          .click(button("Try again"))
+          .expectExact(RecheckEjs.make())
+          .resolve(RecheckEjs, Component.noop);
       }),
     ));
 });

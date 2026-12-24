@@ -5,17 +5,16 @@ import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
 import { LookupFailed } from "../../../domain/Resolve.ts";
-import { fakeLookup, TEST_PAGE } from "../../../server/jobs/testKit.testing.ts";
+import { fakeLookup, TEST_FILE, TEST_PAGE } from "../../../server/jobs/testKit.testing.ts";
 import { Jobs } from "../../../server/ports/Jobs.ts";
 import { testRuntime } from "../../../server/testing.ts";
 import { COOKIE, PAGE, type Setup, testBrowser } from "../../testing.ts";
-import { chosenMedia, formatDuration, isMusicSite } from "./ConfirmPage.ts";
 import { DownloadWindow } from "./DownloadWindow.ts";
 
 const role = HtmlLocator.role;
-const download = role("button", { name: "Download" });
+const download = role("button", { name: /^(Download|Start)/ });
 const status = role("status");
-const radio = (name: string) => role("radio", { name });
+const radio = (name: string | RegExp) => role("radio", { name });
 
 /** Runs a test of a page waiting under `p1`, over a fake browser and the real server app in memory. */
 const play = <E>(
@@ -63,16 +62,18 @@ describe("ConfirmPage", () => {
         yield* window
           .expect(Locator.inside(Locator.tag("form"), Locator.tag("img")))
           .toHaveAttribute("src", "https://i.example/concert.jpg");
-        yield* window.expect(radio("Video with sound")).toBeChecked();
-        // Best and five heights: a list box, Best first.
-        const quality = role("combobox", { name: "Highest quality" });
-        yield* window.expect(quality).toHaveValue("best");
+        yield* window.expect(radio("Video")).toBeChecked();
+        // As the dashboard offers it: the tallest MP4 first, each height with its size.
+        yield* window.expect(radio(/^1080p/)).toBeChecked();
+        yield* window.expect(radio("2160p MKV · ~1.8 GB")).toExist();
+        yield* window.expect(role("button", { name: "Download 1080p MP4" })).toExist();
         yield* window.expect(Locator.text("1440p and above may be saved as MKV")).toExist();
-        yield* window.change(quality, "720");
+        yield* window.click(radio(/^720p/));
         yield* window.click(role("checkbox", { name: "English" }));
         yield* window.click(role("checkbox", { name: "German (auto-generated)" }));
-        yield* window.expect(role("textbox", { name: "File name" })).toHaveValue("A concert.webm");
-        yield* window.type(role("textbox", { name: "Tags" }), "music, live");
+        yield* window.expect(role("textbox", { name: "File name" })).toHaveValue("A concert");
+        yield* window.type(role("textbox", { name: "Tags (optional)" }), "live");
+        yield* window.click(role("button", { name: "music" }));
         yield* window.click(download);
 
         yield* window.expect(status).toHaveText("Queued");
@@ -87,8 +88,8 @@ describe("ConfirmPage", () => {
               { lang: "de", auto: true },
             ],
           },
-          fileName: "A concert.webm",
-          tags: ["music", "live"],
+          fileName: "A concert",
+          tags: ["live", "music"],
         });
         // The lookup went with what reaches the site, cookies too: "Send cookies" is on.
         expect(lookup.asked).toEqual([
@@ -128,8 +129,8 @@ describe("ConfirmPage", () => {
     play({}, ({ runtime }) =>
       Effect.gen(function* () {
         const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
-        yield* window.click(radio("Sound only"));
-        yield* window.expect(role("combobox", { name: "Highest quality" })).toBeAbsent();
+        yield* window.click(radio("Audio only"));
+        yield* window.expect(radio(/^1080p/)).toBeAbsent();
         yield* window.expect(role("checkbox", { name: "English" })).toBeAbsent();
         yield* window.click(download);
         yield* window.expect(status).toHaveText("Queued");
@@ -137,7 +138,7 @@ describe("ConfirmPage", () => {
       }),
     ));
 
-  test("YouTube Music starts at Sound only", () =>
+  test("YouTube Music starts at Audio only", () =>
     play(
       {
         pending: {
@@ -151,22 +152,19 @@ describe("ConfirmPage", () => {
       () =>
         Effect.gen(function* () {
           const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
-          yield* window.expect(radio("Sound only")).toBeChecked();
+          yield* window.expect(radio("Audio only")).toBeChecked();
         }),
     ));
 
-  test("a few heights are radios, Best first", () =>
+  test("without subtitles there is no such choice", () =>
     play(
       {
-        lookup: fakeLookup(() =>
-          Effect.succeed({ ...TEST_PAGE, heights: [720, 480], subtitles: [] }),
-        ),
+        lookup: fakeLookup(() => Effect.succeed({ ...TEST_PAGE, subtitles: [] })),
       },
       ({ runtime }) =>
         Effect.gen(function* () {
           const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
-          yield* window.expect(radio("Best")).toBeChecked();
-          yield* window.click(radio("480p"));
+          yield* window.click(radio(/^480p/));
           yield* window.expect(role("group", { name: "Subtitles" })).toBeAbsent();
           yield* window.click(download);
           yield* window.expect(status).toHaveText("Queued");
@@ -188,8 +186,8 @@ describe("ConfirmPage", () => {
       ({ runtime }) =>
         Effect.gen(function* () {
           const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
-          yield* window.expect(Locator.text("This address is a file")).toExist();
-          yield* window.expect(radio("Video with sound")).toBeAbsent();
+          yield* window.expect(Locator.text("Resumable")).toExist();
+          yield* window.expect(radio("Video")).toBeAbsent();
           yield* window.expect(role("textbox", { name: "File name" })).toHaveValue("file.bin");
           yield* window.click(download);
           yield* window.expect(status).toHaveText("Queued");
@@ -214,6 +212,9 @@ describe("ConfirmPage", () => {
           const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
           yield* window.expect(role("alert")).toHaveText(/is a playlist/);
           yield* window.expect(download).toBeAbsent();
+          // Only a link may be taken as a file instead.
+          yield* window.expect(role("button", { name: "Download as a file" })).toBeAbsent();
+          yield* window.expect(role("button", { name: "Try again" })).toExist();
         }),
     ));
 
@@ -221,41 +222,57 @@ describe("ConfirmPage", () => {
     play({ granted: [] }, ({ state }, lookup) =>
       Effect.gen(function* () {
         const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
-        yield* window.expect(radio("Video with sound")).toExist();
+        yield* window.expect(radio("Video")).toExist();
         yield* window.expect(Locator.text("may not read this site's cookies")).toExist();
         expect(lookup.asked[0]?.cookies).toEqual([]);
         expect(state.cookieReads).toBe(0);
       }),
     ));
-});
 
-describe("the page's choices", () => {
-  const model = {
-    kind: null,
-    maxHeight: null,
-    subtitles: [],
-    fileName: null,
-    tags: "",
-    error: null,
-  };
-
-  test("drop what the lookup does not offer", () => {
-    expect(
-      chosenMedia(
-        { ...model, maxHeight: 360, subtitles: [{ lang: "fr", auto: false }] },
-        TEST_PAGE,
-        PAGE.url,
-      ),
-    ).toEqual({ kind: "video", maxHeight: null });
-    expect(
-      chosenMedia({ ...model, kind: "audio" }, { ...TEST_PAGE, hasAudio: false }, PAGE.url),
-    ).toEqual({ kind: "video", maxHeight: null });
+  test("a link is looked up too: a video's page gets the choices, one that fails can be a file", () => {
+    let broken = true;
+    const link = { ...PAGE, kind: "link" as const, url: "https://video.example/watch/clip" };
+    return play(
+      {
+        pending: { p1: link },
+        lookup: fakeLookup(() =>
+          broken
+            ? Effect.fail(new LookupFailed({ kind: "failed", reason: "The site was too slow." }))
+            : Effect.succeed(TEST_PAGE),
+        ),
+      },
+      ({ runtime }) =>
+        Effect.gen(function* () {
+          const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+          yield* window.expect(role("alert")).toHaveText(/too slow/);
+          yield* window.expect(role("button", { name: "Download as a file" })).toExist();
+          broken = false;
+          yield* window.click(role("button", { name: "Try again" }));
+          yield* window.expect(radio(/^1080p/)).toBeChecked();
+          yield* window.click(download);
+          yield* window.expect(status).toHaveText("Queued");
+          expect(yield* sent(runtime)).toMatchObject({
+            engine: "ytdlp",
+            media: { maxHeight: 1080 },
+          });
+        }),
+    );
   });
 
-  test("know YouTube Music and lengths", () => {
-    expect(isMusicSite("https://music.youtube.com/watch?v=1")).toBe(true);
-    expect(isMusicSite("https://www.youtube.com/watch?v=1")).toBe(false);
-    expect(formatDuration(65)).toBe("1:05");
-    expect(formatDuration(3725)).toBe("1:02:05");
-  });
+  test("an address that is only a web page says what would be saved", () =>
+    play(
+      {
+        lookup: fakeLookup(() =>
+          Effect.succeed({
+            ...TEST_FILE,
+            file: { host: "a.example", sizeBytes: null, contentType: "text/html", resumable: null },
+          }),
+        ),
+      },
+      () =>
+        Effect.gen(function* () {
+          const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+          yield* window.expect(Locator.text("This is a web page", { exact: false })).toExist();
+        }),
+    ));
 });

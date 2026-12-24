@@ -38,6 +38,8 @@ export const ToolsMessage = UiSchema.TaggedEnum({
   ClickedRemoveUpdate: { id: ToolId },
   SucceededRemoveUpdate: { tool: ToolInfo },
   FailedRemoveUpdate: { id: ToolId, status: Schema.Finite, reason: Schema.String },
+  /** The saved EJS choice could not be read; asks again. */
+  ClickedRetryEjs: {},
   ChoseEjs: { engine: EjsEngine },
   SubmittedEjs: {},
   SucceededSaveEjs: { setting: EjsSetting },

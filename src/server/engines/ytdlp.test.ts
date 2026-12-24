@@ -138,6 +138,9 @@ describe("yt-dlp's options", () => {
   test("the name is the user's, without its extension, or the page's title", () => {
     expect(outputTemplate(null)).toBe("./%(title).180B.%(ext)s");
     expect(outputTemplate("Concert 2026.mp4")).toBe("./Concert 2026.%(ext)s");
+    // Only a media extension is one: a version is part of the name.
+    expect(outputTemplate("release.v1")).toBe("./release.v1.%(ext)s");
+    expect(outputTemplate("release.v1.mp4")).toBe("./release.v1.%(ext)s");
     expect(outputTemplate("100% live")).toBe("./100%% live.%(ext)s");
     expect(outputTemplate(".hidden")).toBe("./.hidden.%(ext)s");
     // Not yt-dlp's `thumbnail:` prefix, which would name the thumbnail instead.

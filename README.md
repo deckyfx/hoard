@@ -89,9 +89,11 @@ streams close, at once when the dashboard deletes it, within 5 s from the comman
   start) is answered as a file, as an `auto` job treats it. A playlist is refused (422). At most
   2 of these lookups run at once; another gets 429. An `auto` job's own lookup is not one of
   them: the download slots bound those. Each is stopped after 45 s, the file's request after 10 s.
-  An `auto` job whose lookup runs out of time still downloads the address as a file, unless it
-  turns out to be a web page. The dashboard's Add URL, and the extension's "Send this page" and "Send page to Hoard",
-  use it to offer the choices.
+  An `auto` job whose lookup runs out of time still downloads the address, but only when its
+  Content-Type shows a file; a web page, or an address that does not say, fails the job.
+  `suggestedTags` offers up to 8 tags: those used for the same site, the page's category, the
+  site's name, then the most used ones. The dashboard's Add URL and everything the extension
+  sends ("Download with Hoard", "Send this page", "Send page to Hoard") show the same form from it.
 - Remove a job, in any state: `DELETE /api/jobs/<id>`, with any key or as the admin. An
   unfinished job is stopped and its partial files are deleted. A finished job's file is kept
   unless you add `?deleteFile=true`. See "Removing jobs" below.

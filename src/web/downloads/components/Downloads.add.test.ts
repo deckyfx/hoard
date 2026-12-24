@@ -50,9 +50,10 @@ describe("Downloads: adding a link", () => {
         yield* page.expect(Locator.attr("data-size")).toHaveText("5.0 MB");
         yield* page.expect(fileName).toHaveValue("file.bin");
         yield* page.type(fileName, "renamed.iso");
-        // Tags wait folded under More options (see AddForm.test.ts, which opens it).
-        yield* page.expect(Locator.text("More options")).toExist();
-        yield* page.expect(tags).toBeAbsent();
+        // A tag is suggested from the site, and a click types it.
+        yield* page.click(button("example"));
+        yield* page.expect(tags).toHaveValue("example");
+        yield* page.expect(button("example")).toHaveAttribute("aria-pressed", "true");
         yield* page.click(button("Start download"));
         yield* eventually(page.expect(addDialog).toBeAbsent());
         yield* eventually(page.expect(row("renamed.iso")).toExist());

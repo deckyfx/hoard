@@ -232,6 +232,23 @@ export const toolsLayer = (
           );
         });
 
+      /** The EJS choice last read, used when storage cannot be read as a download starts. */
+      let lastEjs = yield* settings.ejsEngine;
+      /**
+       * The EJS choice as it is now. A storage hiccup must not fail the
+       * download, which would delete its partial files: the last one read is
+       * used, as for the speed limit, and the next start reads again.
+       */
+      const currentEjs = settings.ejsEngine.pipe(
+        Effect.map((engine) => (lastEjs = engine)),
+        // Storage failures are defects (see the Settings port).
+        Effect.catchDefect(() =>
+          Effect.logWarning("The EJS choice could not be read; the last one read is used").pipe(
+            Effect.map(() => lastEjs),
+          ),
+        ),
+      );
+
       const ejs: Effect.Effect<EjsSetting> = settings.ejsEngine.pipe(
         Effect.map((engine) => ({ engine })),
       );
@@ -262,7 +279,8 @@ export const toolsLayer = (
                         now,
                       }),
                     catch: (error) => new ToolUpdateFailed({ id, reason: inWords(error) }),
-                  });
+                    // It can fail after the switch, so what is in use is read again either way.
+                  }).pipe(Effect.tapError(() => refresh(id)));
                   return yield* refresh(id);
                 }),
               ),
@@ -274,13 +292,17 @@ export const toolsLayer = (
               locked(
                 id,
                 Effect.gen(function* () {
-                  yield* Effect.sync(() => removeCurrent(spec, options.toolsDir));
-                  const info = yield* refresh(id);
-                  // Deno gone: the challenge code goes back to QuickJS-NG.
+                  // Deno going: the challenge code goes back to QuickJS-NG first, so a stop
+                  // in between never leaves a removed Deno chosen for a later install.
                   if (id === "deno" && (yield* settings.ejsEngine) === "deno") {
-                    yield* settings.setEjsEngine("quickjs");
+                    lastEjs = yield* settings.setEjsEngine("quickjs");
                   }
-                  return info;
+                  yield* Effect.try({
+                    try: () => removeCurrent(spec, options.toolsDir),
+                    catch: (error) => new ToolUpdateFailed({ id, reason: inWords(error) }),
+                    // As for an update: it can fail after the link is gone.
+                  }).pipe(Effect.tapError(() => refresh(id)));
+                  return yield* refresh(id);
                 }),
               ),
             ),
@@ -291,13 +313,15 @@ export const toolsLayer = (
             if (engine === "deno" && entries.get("deno")?.info.status !== "ok") {
               return Effect.fail(new EjsEngineUnavailable({ engine }));
             }
-            return settings.setEjsEngine(engine).pipe(Effect.map((stored) => ({ engine: stored })));
+            return settings
+              .setEjsEngine(engine)
+              .pipe(Effect.map((stored) => ({ engine: (lastEjs = stored) })));
           }),
       });
 
       const paths = ToolPaths.of({
         path: (id) => Effect.sync(() => entryOf(id).location.path),
-        jsRuntime: settings.ejsEngine.pipe(
+        jsRuntime: currentEjs.pipe(
           Effect.map((engine) => {
             const deno = entries.get("deno");
             return engine === "deno" && deno?.info.status === "ok"

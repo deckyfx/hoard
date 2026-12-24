@@ -4,18 +4,21 @@ import { Notice } from "../../../ui/Notice.ts";
 import { plural } from "../../downloads/list.ts";
 import { type H, ToolsMessage, type ToolsModel } from "../components/model.ts";
 
-/** What an update leaves running on the old version, or `null` when nothing runs. */
-export const keepsOldVersion = (running: number): string | null =>
-  running > 0
-    ? `${plural(running, "running download")} ${running === 1 ? "keeps" : "keep"} the old version until ${running === 1 ? "it restarts" : "they restart"}.`
-    : null;
+/** What an update leaves running on the old version; `null` when nothing runs. */
+export const keepsOldVersion = (running: number | null): string | null =>
+  running === null
+    ? "Hoard can't tell right now whether downloads are running. Those that are keep the old version until they restart."
+    : running > 0
+      ? `${plural(running, "running download")} ${running === 1 ? "keeps" : "keep"} the old version until ${running === 1 ? "it restarts" : "they restart"}.`
+      : null;
 
 /** The dialog; it stays in the page, closed, while no update waits for a yes. */
 export const updateDialog = (
   h: H,
   confirming: ToolsModel["confirming"],
   name: string | null,
-  running: number,
+  /** `null` while the downloads are not known. */
+  running: number | null,
 ) => {
   const warning = keepsOldVersion(running);
   const restartId = h.id("update-restart");

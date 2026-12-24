@@ -8,30 +8,28 @@
  * opens it and hears when it closes or adds.
  */
 import { Effect, Layer, Option, Schema } from "effect";
-import { Command, Component } from "effect/ui";
+import { Command, Component, type Validation } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { FormFocusInvalid } from "effect/ui/kit";
 
-import { JobEngine, Media, MEDIA_LIMITS } from "../../../domain/Job.ts";
+import { JobEngine, Media } from "../../../domain/Job.ts";
 import { dialogActions, dialogTitle, modalDialog } from "../../../ui/Dialog.ts";
 import { field, firstError } from "../../../ui/form.ts";
 import { button } from "../../../ui/IconButton.ts";
 import { liveRegion, Notice } from "../../../ui/Notice.ts";
+import { takeForm } from "../../../ui/TakeForm.ts";
+import {
+  downloadLabel,
+  mediaOf,
+  NO_CHOICES,
+  suggestedNameOf,
+  toggleSubtitle,
+} from "../../../ui/takeModel.ts";
 import { HINT, INPUT } from "../../../ui/tokens.ts";
 import { parseTags } from "../list.ts";
 import { ListJobs } from "../queries/ListJobs.ts";
 import { JobsApi } from "../services/JobsApi.ts";
-import { fileDetails, videoDetails } from "../views/AddDetails.ts";
-import {
-  AddFormEvents,
-  AddFormMessage,
-  AddModel,
-  AddNotice,
-  AddValidation,
-  downloadLabel,
-  mediaOf,
-  stemOf,
-} from "./addModel.ts";
+import { AddFormEvents, AddFormMessage, AddModel, AddNotice, AddValidation } from "./addModel.ts";
 
 export { AddFormEvents, AddFormMessage, AddModel, AddNotice, AddValidation } from "./addModel.ts";
 
@@ -93,10 +91,7 @@ const fresh: AddModel = {
   step: "address",
   looking: false,
   resolved: null,
-  kind: null,
-  height: null,
-  subtitles: [],
-  moreOpen: false,
+  ...NO_CHOICES,
   adding: false,
   notice: AddNotice.Idle(),
 };
@@ -134,6 +129,14 @@ const addressField = (h: Html.H<AddFormMessage>, model: AddModel) => {
         .on("blur", AddFormMessage.LeftField({ name: "url" })),
   });
 };
+
+/** A checked field of step 2, for the shared form. */
+const checkedField = <A extends string>(name: "fileName" | "tags", state: Validation.Field<A>) => ({
+  value: state.value,
+  error: firstError(state),
+  onInput: (value: string) => AddFormMessage.ChangedField({ name, value }),
+  onBlur: AddFormMessage.LeftField({ name }),
+});
 
 /** The dialog's title on each step. */
 const titleOf = (model: AddModel): string =>
@@ -174,21 +177,18 @@ export const AddFormNoDeps = Html.component({
     SubmittedAddress: ($) => {
       if ($.model.looking) return $.model;
       const form = AddValidation.submit($.model.form);
-      return Option.match(AddValidation.validate(form).value, {
-        onNone: () =>
-          $.evolve({ form: () => form }).run(FormFocusInvalid.make({ ref: AddFormRef })),
-        onSome: ({ url }) =>
-          $.evolve({ form: () => form, looking: true, notice: () => AddNotice.Idle() }).run(
-            LookUpAddress.make({ url: url.trim() }),
-          ),
-      });
+      const { url } = AddValidation.validate(form).fields;
+      // Only what this step shows counts: a kept tag that breaks a rule is for step 2 to say.
+      return url._tag === "Invalid"
+        ? $.evolve({ form: () => form }).run(FormFocusInvalid.make({ ref: AddFormRef }))
+        : $.evolve({ form: () => form, looking: true, notice: () => AddNotice.Idle() }).run(
+            LookUpAddress.make({ url: url.value.trim() }),
+          );
     },
     // The answer fills the name with what the server suggests; what was chosen before goes,
     // as the address may be another one now.
     SucceededLookup: ($, { url, resolved }) => {
       const { fields } = AddValidation.validate($.model.form);
-      const suggested =
-        resolved.engine === "aria2" ? resolved.suggestedName : stemOf(resolved.suggestedName);
       return $.evolve({
         looking: false,
         step: "details",
@@ -196,8 +196,8 @@ export const AddFormNoDeps = Html.component({
         kind: () => null,
         height: () => null,
         subtitles: () => [],
-        moreOpen: fields.tags.value.trim() !== "",
-        form: () => AddValidation.init({ url, fileName: suggested, tags: fields.tags.value }),
+        form: () =>
+          AddValidation.init({ url, fileName: suggestedNameOf(resolved), tags: fields.tags.value }),
       });
     },
     FailedLookup: ($, { status, reason }) =>
@@ -209,16 +209,10 @@ export const AddFormNoDeps = Html.component({
         ? $.model
         : $.evolve({ step: "address", resolved: () => null, notice: () => AddNotice.Idle() }),
     ChoseKind: ($, { kind }) => $.evolve({ kind: () => kind }),
-    ToggledMore: ($, { open }) => $.evolve({ moreOpen: open }),
     ChoseHeight: ($, { height }) => $.evolve({ height: () => height }),
     ToggledSubtitle: ($, { lang, auto }) =>
       $.evolve({
-        subtitles: (chosen) =>
-          chosen.some((one) => one.lang === lang && one.auto === auto)
-            ? chosen.filter((one) => one.lang !== lang || one.auto !== auto)
-            : chosen.length >= MEDIA_LIMITS.subtitles
-              ? chosen
-              : [...chosen, { lang, auto }],
+        subtitles: (chosen) => toggleSubtitle(chosen, { lang, auto }),
       }),
     SubmittedForm: ($) => {
       const resolved = $.model.resolved;
@@ -248,7 +242,6 @@ export const AddFormNoDeps = Html.component({
         kind: () => null,
         height: () => null,
         subtitles: () => [],
-        moreOpen: false,
         adding: false,
         notice: () => AddNotice.Idle(),
       }).emit(AddFormEvents.Added({ job })),
@@ -293,9 +286,17 @@ export const AddFormNoDeps = Html.component({
           h.div.class("add-body @container space-y-4").children(
             resolved === null
               ? addressField(h, model)
-              : resolved.engine === "aria2"
-                ? fileDetails(h, model, resolved, url)
-                : videoDetails(h, model, resolved, url),
+              : takeForm(h, {
+                  resolved,
+                  url,
+                  media: mediaOf(model, resolved, url),
+                  fileName: checkedField("fileName", fields.fileName),
+                  tags: checkedField("tags", fields.tags),
+                  disabled: model.adding,
+                  onKind: (kind) => AddFormMessage.ChoseKind({ kind }),
+                  onHeight: (height) => AddFormMessage.ChoseHeight({ height }),
+                  onSubtitle: (subtitle) => AddFormMessage.ToggledSubtitle(subtitle),
+                }),
             // Always in the dialog, so screen readers hear what appears in it.
             liveRegion(h, "status").children(
               AddNotice.match(model.notice, {
@@ -339,10 +340,7 @@ export const AddFormNoDeps = Html.component({
                   tone: "primary",
                   type: "submit",
                   key: "download",
-                  label:
-                    resolved.engine === "aria2"
-                      ? "Start download"
-                      : downloadLabel(mediaOf(model, resolved, url), resolved),
+                  label: downloadLabel(mediaOf(model, resolved, url), resolved),
                   busyLabel: "Adding…",
                   icon: "download",
                   busy: model.adding,

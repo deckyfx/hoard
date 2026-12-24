@@ -3,14 +3,13 @@ import { Effect, type Scope } from "effect";
 import { Story } from "effect/ui/testing";
 
 import { TEST_FILE, TEST_PAGE } from "../../../server/jobs/testKit.testing.ts";
-import { AddFormMessage, AddJob, AddFormNoDeps, LookUpAddress } from "./AddForm.ts";
-import { defaultHeight, downloadLabel, stemOf } from "./addModel.ts";
+import { AddFormMessage, AddJob, AddFormNoDeps, AddValidation, LookUpAddress } from "./AddForm.ts";
 
 const story = <E>(program: Effect.Effect<void, E, Scope.Scope>) =>
   Effect.runPromise(Effect.scoped(program));
 
 describe("Add dialog: the steps", () => {
-  test("Continue looks the address up; the answer's name fills the form, tags under More options", () =>
+  test("Continue looks the address up; the answer's name fills the form, tags typed are kept", () =>
     story(
       Effect.gen(function* () {
         const s = yield* Story.make(AddFormNoDeps, { open: true });
@@ -26,9 +25,7 @@ describe("Add dialog: the steps", () => {
           }),
         );
         expect(s.model.step).toBe("details");
-        expect(s.model.moreOpen).toBe(false);
-        s.send(AddFormMessage.ToggledMore({ open: true }))
-          .send(AddFormMessage.ChangedField({ name: "tags", value: "linux, iso" }))
+        s.send(AddFormMessage.ChangedField({ name: "tags", value: "linux, iso" }))
           .send(AddFormMessage.SubmittedForm())
           .expectExact(
             AddJob.make({
@@ -40,7 +37,7 @@ describe("Add dialog: the steps", () => {
             }),
           )
           .resolve(AddJob, AddFormMessage.FailedAddJob({ status: 500, reason: "Down" }));
-        // Back keeps the address and the tags; the next answer opens More options to show them.
+        // Back keeps the address and the tags.
         s.send(AddFormMessage.ClickedBack()).send(AddFormMessage.SubmittedAddress());
         expect(s.model.step).toBe("address");
         s.resolve(
@@ -50,7 +47,7 @@ describe("Add dialog: the steps", () => {
             resolved: TEST_FILE,
           }),
         );
-        expect(s.model.moreOpen).toBe(true);
+        expect(AddValidation.validate(s.model.form).fields.tags.value).toBe("linux, iso");
       }),
     ));
 
@@ -83,33 +80,16 @@ describe("Add dialog: the steps", () => {
           .resolve(AddJob, AddFormMessage.FailedAddJob({ status: 500, reason: "Down" }));
       }),
     ));
-});
 
-describe("Add dialog: what it offers", () => {
-  test("the tallest MP4 height first, else the tallest, else the best", () => {
-    expect(defaultHeight(TEST_PAGE)).toBe(1080);
-    expect(defaultHeight({ ...TEST_PAGE, heights: [2160, 1440] })).toBe(2160);
-    expect(defaultHeight({ ...TEST_PAGE, heights: [] })).toBeNull();
-  });
-
-  test("the button says what is saved, in plainer words when the page does not say", () => {
-    expect(downloadLabel({ kind: "video", maxHeight: 1080 }, TEST_PAGE)).toBe("Download 1080p MP4");
-    // Subtitles at 1080p or below are remuxed to MP4, whatever the formats.
-    expect(
-      downloadLabel(
-        { kind: "video", maxHeight: 720, subtitles: [{ lang: "en", auto: false }] },
-        { ...TEST_PAGE, qualities: [] },
-      ),
-    ).toBe("Download 720p MP4");
-    expect(downloadLabel({ kind: "video", maxHeight: 2160 }, TEST_PAGE)).toBe("Download 2160p MKV");
-    expect(downloadLabel({ kind: "video", maxHeight: null }, { ...TEST_PAGE, qualities: [] })).toBe(
-      "Download video",
-    );
-    expect(downloadLabel({ kind: "audio", maxHeight: null }, TEST_PAGE)).toBe("Download M4A");
-    expect(downloadLabel({ kind: "audio", maxHeight: null }, { ...TEST_PAGE, audio: null })).toBe(
-      "Download audio",
-    );
-    expect(stemOf("A concert.webm")).toBe("A concert");
-    expect(stemOf(".hidden")).toBe(".hidden");
-  });
+  test("a kept tag that breaks a rule does not hold up Continue, which does not show tags", () =>
+    story(
+      Effect.gen(function* () {
+        const s = yield* Story.make(AddFormNoDeps, { open: true });
+        s.send(AddFormMessage.ChangedField({ name: "url", value: "https://files.example/a.bin" }))
+          .send(AddFormMessage.ChangedField({ name: "tags", value: "x".repeat(500) }))
+          .send(AddFormMessage.SubmittedAddress())
+          .expectExact(LookUpAddress.make({ url: "https://files.example/a.bin" }))
+          .resolve(LookUpAddress, AddFormMessage.FailedLookup({ status: 422, reason: "No." }));
+      }),
+    ));
 });

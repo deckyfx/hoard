@@ -17,6 +17,9 @@ export interface EjsChoiceState {
   /** Whether Deno is installed and runs, so it may be chosen. */
   readonly denoReady: boolean;
   readonly saving: boolean;
+  /** Why the saved runtime could not be read, or `null`. */
+  readonly problem: string | null;
+  readonly retrying: boolean;
 }
 
 /** One radio and its label, after it. */
@@ -67,6 +70,19 @@ export const ejsChoice = (h: H, model: ToolsModel, state: EjsChoiceState) => {
     .attrs({ "aria-labelledby": headingId, "data-ejs": "" })
     .children(
       h.h2.class("text-base font-semibold").attr("id", headingId).children("EJS engine in use"),
+      state.problem === null
+        ? null
+        : h.div.class("mt-4 space-y-3").children(
+            Notice(h, "danger", { announce: true }).children(state.problem),
+            button(h, {
+              kind: "icon-text",
+              label: "Try again",
+              busyLabel: "Trying…",
+              icon: "retry",
+              busy: state.retrying,
+              onClick: ToolsMessage.ClickedRetryEjs(),
+            }),
+          ),
       h.form
         .class("mt-4 space-y-4")
         .attrs({ novalidate: "", "aria-labelledby": headingId })

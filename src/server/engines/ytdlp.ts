@@ -5,6 +5,7 @@ import { basename, join, resolve } from "node:path";
 import { Effect, Queue, Stream } from "effect";
 
 import { DEFAULT_MEDIA, type Media } from "../../domain/Job.ts";
+import { withoutMediaExtension } from "../../domain/mediaName.ts";
 import { sanitizeFileName } from "../jobs/fileName.ts";
 import type { JsRuntime, ToolPaths } from "../ports/ToolPaths.ts";
 import {
@@ -160,15 +161,14 @@ export const formatArguments = (media: Media): ReadonlyArray<string> =>
       ];
 
 /**
- * The output template: the user's name without its extension, or the page's
- * title, then the extension yt-dlp ends with. `%` is yt-dlp's field marker,
+ * The output template: the user's name without its media extension, or the
+ * page's title, then the extension yt-dlp ends with. `%` is yt-dlp's field marker,
  * and a leading `./` keeps a name such as `thumbnail:x` from reading as
  * yt-dlp's `TYPE:` prefix, which would set another file's template instead.
  */
 export const outputTemplate = (fileName: string | null): string => {
   if (fileName === null) return "./%(title).180B.%(ext)s";
-  const stem = fileName.replace(/\.[^.]{1,8}$/, "") || fileName;
-  return `./${stem.replaceAll("%", "%%")}.%(ext)s`;
+  return `./${withoutMediaExtension(fileName).replaceAll("%", "%%")}.%(ext)s`;
 };
 
 /** A value for yt-dlp's config file, quoted as its shell-like parser reads it. */

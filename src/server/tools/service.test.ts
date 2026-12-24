@@ -283,6 +283,30 @@ describe("Deno and the EJS choice", () => {
     await service.runtime.dispose();
   });
 
+  test("a choice that cannot be read right now is the last one read, so no download fails", async () => {
+    const service = start("deno-storage");
+    await service.tools((tools) => tools.update("deno", undefined));
+    await service.tools((tools) => tools.setEjs("deno"));
+    service.settings.control.fails = true;
+    expect(await service.paths((paths) => paths.jsRuntime)).toMatchObject({ engine: "deno" });
+    await service.runtime.dispose();
+  });
+
+  test("a removal that cannot be written says why, and the list says what is in use", async () => {
+    const service = start("deno-locked");
+    await service.tools((tools) => tools.update("deno", undefined));
+    const folder = join(service.toolsDir, "deno");
+    chmodSync(folder, 0o555);
+    const removed = await service.tools((tools) => tools.removeUpdate("deno"));
+    chmodSync(folder, 0o755);
+    // Root writes anywhere, so there the removal works.
+    if (process.getuid?.() !== 0) {
+      expect(failure(removed)).toMatchObject({ _tag: "ToolUpdateFailed", id: "deno" });
+      expect(await service.info("deno")).toMatchObject({ status: "ok" });
+    }
+    await service.runtime.dispose();
+  });
+
   test("a chosen Deno that does not run falls back to QuickJS-NG", async () => {
     const service = start("deno-broken");
     service.settings.control.ejsEngine = "deno";
