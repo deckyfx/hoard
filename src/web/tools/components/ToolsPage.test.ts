@@ -15,7 +15,7 @@ import { ToolsEvents, ToolsPage, ToolsPageNoDeps } from "./ToolsPage.ts";
 
 const role = HtmlLocator.role;
 const link = (name: string) => role("link", { name });
-const card = role("region", { name: "aria2" });
+const card = role("region", { name: "Direct downloads & torrents: aria2" });
 const inCard = (locator: Locator.Locator) => Locator.inside(card, locator);
 
 /** aria2 as the image has it, working. */
@@ -77,9 +77,9 @@ describe("Tools: the page", () => {
         s.loaded("tools", [OK])
           .expect(Locator.text("Loading tools…"))
           .toBeAbsent()
-          .expect(inCard(role("heading", { name: "aria2", level: 2 })))
+          .expect(inCard(role("heading", { name: "Direct downloads & torrents: aria2", level: 2 })))
           .toExist()
-          .expect(inCard(Locator.text("Direct links")))
+          .expect(inCard(Locator.text("Direct downloads & torrents")))
           .toExist()
           .expect(inCard(Locator.attr("data-version")))
           .toHaveText("1.37.0")
@@ -102,7 +102,13 @@ describe("Tools: the page", () => {
       reason: "Nothing found at /opt/hoard/tools/yt-dlp/yt-dlp.",
       release: null,
     };
-    const cardOf = (name: string) => role("region", { name });
+    const PURPOSE: Readonly<Record<string, string>> = {
+      aria2: "Direct downloads & torrents",
+      "yt-dlp": "Streaming sites",
+      ffmpeg: "Audio & video tools",
+      "QuickJS-NG": "EJS engine",
+    };
+    const cardOf = (name: string) => role("region", { name: `${PURPOSE[name]}: ${name}` });
     const within = (name: string, locator: Locator.Locator) =>
       Locator.inside(cardOf(name), locator);
     return scene(
@@ -111,13 +117,13 @@ describe("Tools: the page", () => {
         s.loaded("tools", [TEST_TOOLS[0]!, ytdlpMissing, TEST_TOOLS[2]!, TEST_TOOLS[3]!])
           .expect(role("heading", { level: 2 }))
           .toHaveCount(4)
-          .expect(within("ffmpeg", Locator.text("Merging video and audio, subtitles")))
+          .expect(within("ffmpeg", Locator.text("Audio & video tools")))
           .toExist()
           .expect(within("ffmpeg", Locator.attr("data-version")))
           .toHaveText("N-130592-g2f9b44c128-20261223")
           .expect(within("ffmpeg", Locator.attr("data-release")))
           .toHaveText("autobuild-2026-12-23-12-40, published 2026-12-23")
-          .expect(within("QuickJS-NG", Locator.text("Runs YouTube's challenge code for yt-dlp")))
+          .expect(within("QuickJS-NG", Locator.text("EJS engine")))
           .toExist()
           .expect(within("QuickJS-NG", Locator.attr("data-release")))
           .toHaveText("v0.19.0, published 2026-12-23")
@@ -125,7 +131,7 @@ describe("Tools: the page", () => {
           .toExist()
           .expect(within("QuickJS-NG", Locator.text("Working")))
           .toExist()
-          .expect(within("yt-dlp", Locator.text("YouTube and other sites")))
+          .expect(within("yt-dlp", Locator.text("Streaming sites")))
           .toExist()
           .expect(within("yt-dlp", Locator.text("Missing")))
           .toExist()
@@ -138,10 +144,14 @@ describe("Tools: the page", () => {
           .toExist()
           .expect(within("yt-dlp", Locator.attr("data-release")))
           .toBeAbsent()
+          .expect(within("yt-dlp", Locator.text("None recorded")))
+          .toExist()
           // aria2 has no release of its own (apt) and follows the image; the others say nothing
           // about updates yet.
           .expect(within("aria2", Locator.attr("data-release")))
           .toBeAbsent()
+          .expect(within("aria2", Locator.text("Debian package")))
+          .toExist()
           .expect(Locator.text("Updated with the Hoard image."))
           .toHaveCount(1)
           .expect(within("aria2", Locator.text("Updated with the Hoard image.")))

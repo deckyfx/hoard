@@ -56,7 +56,7 @@ export const ToolInfo = Schema.Struct({
   id: ToolId,
   /** Its own name, such as `aria2`. */
   name: Schema.String,
-  /** What Hoard uses it for, such as `Direct links`. */
+  /** What it is for, such as `Direct downloads & torrents`: the card's heading. */
   role: Schema.String,
   /** Such as `1.37.0`; `null` unless {@link status} is `ok`. */
   version: Schema.NullOr(Schema.String),

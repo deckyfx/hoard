@@ -1,4 +1,4 @@
-/** One program's card on the Tools page: what it does, its version, where it comes from and whether it runs. */
+/** One card of the Tools page: what it is for, the program that does it, its version, where it comes from and whether it runs. */
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
@@ -45,6 +45,13 @@ const releaseView = <M>(h: Html.H<M>, release: ToolRelease) =>
       h.time.attr("datetime", release.publishedAt).children(release.publishedAt.slice(0, 10)),
     );
 
+/**
+ * What the Release fact says when no `tool.json` names one: the image's aria2
+ * is Debian's package; any other copy has no release Hoard knows of.
+ */
+export const noRelease = (tool: ToolInfo): string =>
+  tool.id === "aria2" && tool.source === "image" ? "Debian package" : "None recorded";
+
 /** The card of one program. */
 export const toolCard = <M>(h: Html.H<M>, tool: ToolInfo) => {
   const headingId = h.id("tool-heading", tool.id);
@@ -53,13 +60,22 @@ export const toolCard = <M>(h: Html.H<M>, tool: ToolInfo) => {
     .class(`${CARD} h-fit p-5`)
     .attrs({ "aria-labelledby": headingId, "data-tool": tool.id })
     .children(
-      h.div
-        .class("flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1")
+      // What it is for first, then the program that does it: "Streaming sites: yt-dlp".
+      h.h2
+        .class("flex flex-wrap items-center gap-x-2 gap-y-1 text-base font-semibold")
+        .attr("id", headingId)
         .children(
-          h.h2.class("text-base font-semibold").attr("id", headingId).children(tool.name),
-          h.p.class(HINT).children(tool.role),
+          tool.role,
+          h.span.class("sr-only").children(": "),
+          h.span
+            .class(
+              "rounded-md bg-slate-100 px-2 py-0.5 font-mono text-sm font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300",
+            )
+            .attr("data-tool-name", "")
+            .children(tool.name),
         ),
-      h.dl.class("mt-4 grid grid-cols-[repeat(auto-fit,minmax(12rem,1fr))] gap-4").children(
+      // The same four columns on every card, so the facts line up from card to card.
+      h.dl.class("mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4").children(
         fact(
           h,
           "Version",
@@ -69,7 +85,7 @@ export const toolCard = <M>(h: Html.H<M>, tool: ToolInfo) => {
             .children(tool.version ?? "Unknown"),
         ),
         fact(h, "Source", sourceText(tool)),
-        tool.release === null ? null : fact(h, "Release", releaseView(h, tool.release)),
+        fact(h, "Release", tool.release === null ? noRelease(tool) : releaseView(h, tool.release)),
         fact(
           h,
           "Status",

@@ -42,6 +42,11 @@ export const readRelease = (folder: string): ToolRelease | null => {
   const file = join(folder, "tool.json");
   let text: string;
   try {
+    // Only a regular file is read: a pipe or a device there could hold the start.
+    if (!statSync(file).isFile()) {
+      console.warn(`${file} is not a file; its release is not shown.`);
+      return null;
+    }
     text = readFileSync(file, "utf8");
   } catch (error) {
     const code = error instanceof Error && "code" in error ? error.code : undefined;

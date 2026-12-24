@@ -71,7 +71,7 @@ export const TEST_TOOLS: ToolList = [
   {
     id: "aria2",
     name: "aria2",
-    role: "Direct links",
+    role: "Direct downloads & torrents",
     version: "1.37.0",
     status: "ok",
     reason: null,
@@ -82,7 +82,7 @@ export const TEST_TOOLS: ToolList = [
   {
     id: "ytdlp",
     name: "yt-dlp",
-    role: "YouTube and other sites",
+    role: "Streaming sites",
     version: "2026.12.22.232701",
     status: "ok",
     reason: null,
@@ -93,7 +93,7 @@ export const TEST_TOOLS: ToolList = [
   {
     id: "ffmpeg",
     name: "ffmpeg",
-    role: "Merging video and audio, subtitles",
+    role: "Audio & video tools",
     version: "N-130592-g2f9b44c128-20261223",
     status: "ok",
     reason: null,
@@ -104,7 +104,7 @@ export const TEST_TOOLS: ToolList = [
   {
     id: "quickjs",
     name: "QuickJS-NG",
-    role: "Runs YouTube's challenge code for yt-dlp",
+    role: "EJS engine",
     version: "0.19.0",
     status: "ok",
     reason: null,

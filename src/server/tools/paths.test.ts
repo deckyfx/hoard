@@ -39,6 +39,20 @@ describe("a tool.json", () => {
     warn.mockRestore();
   });
 
+  test.skipIf(Bun.which("mkfifo") === null)(
+    "that is a pipe is not read, so it cannot hold the start",
+    () => {
+      const warn = spyOn(console, "warn").mockImplementation(() => {});
+      const path = folder("pipe");
+      Bun.spawnSync(["mkfifo", join(path, "tool.json")]);
+      expect(readRelease(path)).toBeNull();
+      expect(warn).toHaveBeenLastCalledWith(
+        `${join(path, "tool.json")} is not a file; its release is not shown.`,
+      );
+      warn.mockRestore();
+    },
+  );
+
   test("that is not valid gives no release, with a warning", () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     for (const [name, text] of [

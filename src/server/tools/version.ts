@@ -1,4 +1,5 @@
 /** Runs a program's version command and says what it found, in plain words. */
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { Effect } from "effect";
@@ -70,6 +71,14 @@ const quotable = (line: string): string => {
 
 /** Why a program could not be started, from the spawn error's code. */
 const notStarted = (path: string, code: string | undefined): Probe => {
+  // The file is there, so what was not found is what it needs to start: the
+  // interpreter of its #! line, or its dynamic loader.
+  if (code === "ENOENT" && path.includes("/") && existsSync(path)) {
+    return {
+      status: "broken",
+      reason: `${path} could not be started: its interpreter or loader is missing.`,
+    };
+  }
   if (code === "ENOENT") {
     return {
       status: "missing",
@@ -91,7 +100,7 @@ const notStarted = (path: string, code: string | undefined): Probe => {
  * @param timeoutMs - How long it may take.
  */
 export const probeVersion = async (
-  spec: ToolSpec,
+  spec: Pick<ToolSpec, "versionArgs" | "parseVersion">,
   path: string,
   timeoutMs: number = VERSION_TIMEOUT_MS,
 ): Promise<Probe> => {

@@ -18,7 +18,8 @@ const checkWithCompanions = (
 ): Effect.Effect<ToolInfo> =>
   Effect.promise(async () => {
     const probe = await probeVersion(spec, location.path, timeoutMs);
-    const companions = probe.status === "ok" ? checkCompanions(spec, location.path) : null;
+    const companions =
+      probe.status === "ok" ? await checkCompanions(spec, location.path, timeoutMs) : null;
     return toolInfo(spec, location, companions ?? probe);
   });
 

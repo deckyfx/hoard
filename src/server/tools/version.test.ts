@@ -276,13 +276,13 @@ describe("a version command", () => {
       const probe = await probeVersion(spec, path ?? "");
       expect(probe.status).toBe("ok");
       expect(probe.status === "ok" ? probe.version : "").toMatch(shape);
-      expect(checkCompanions(spec, path ?? "")).toBeNull();
+      expect(await checkCompanions(spec, path ?? "")).toBeNull();
     });
   }
 });
 
 describe("ffprobe beside ffmpeg", () => {
-  test("is needed: missing, not executable, then there", async () => {
+  test("is needed: missing, a folder, not executable, not starting, then there", async () => {
     const folder = join(root, "ffmpeg-only");
     mkdirSync(folder);
     const ffmpeg = script("ffmpeg-only/ffmpeg", `printf '${FFMPEG_OUTPUT}'`);
@@ -290,24 +290,47 @@ describe("ffprobe beside ffmpeg", () => {
       status: "ok",
       version: "N-130592-g2f9b44c128-20261223",
     });
-    expect(checkCompanions(FFMPEG, ffmpeg)).toEqual({
+    const ffprobe = join(folder, "ffprobe");
+    expect(await checkCompanions(FFMPEG, ffmpeg)).toEqual({
       status: "missing",
-      reason: `ffprobe was not found beside ffmpeg: nothing at ${join(folder, "ffprobe")}.`,
+      reason: `ffprobe was not found beside ffmpeg: nothing at ${ffprobe}.`,
     });
 
-    writeFileSync(join(folder, "ffprobe"), "");
-    expect(checkCompanions(FFMPEG, ffmpeg)).toEqual({
+    // A folder may have the execute bit; it is still not a program.
+    mkdirSync(ffprobe, { mode: 0o755 });
+    expect(await checkCompanions(FFMPEG, ffmpeg)).toEqual({
       status: "broken",
-      reason: `${join(folder, "ffprobe")} could not be started: permission denied.`,
+      reason: `${ffprobe} is not a file.`,
+    });
+    rmSync(ffprobe, { recursive: true });
+
+    writeFileSync(ffprobe, "");
+    expect(await checkCompanions(FFMPEG, ffmpeg)).toEqual({
+      status: "broken",
+      reason: `${ffprobe} could not be started: permission denied.`,
+    });
+
+    // Executable, but its interpreter is not there: it does not start.
+    writeFileSync(ffprobe, "#!/hoard/no-such-interpreter\n");
+    chmodSync(ffprobe, 0o755);
+    expect(await checkCompanions(FFMPEG, ffmpeg)).toEqual({
+      status: "broken",
+      reason: `${ffprobe} could not be started: its interpreter or loader is missing.`,
+    });
+
+    script("ffmpeg-only/ffprobe", "exit 1");
+    expect(await checkCompanions(FFMPEG, ffmpeg)).toEqual({
+      status: "broken",
+      reason: `${ffprobe} exited with status 1.`,
     });
 
     script("ffmpeg-only/ffprobe", `printf '${FFPROBE_OUTPUT}'`);
-    expect(checkCompanions(FFMPEG, ffmpeg)).toBeNull();
+    expect(await checkCompanions(FFMPEG, ffmpeg)).toBeNull();
   });
 
-  test("is not asked of the others, nor of an ffmpeg that is not there", () => {
-    expect(checkCompanions(QUICKJS, join(root, "nothing-here"))).toBeNull();
-    expect(checkCompanions(FFMPEG, "hoard-no-such-program")).toBeNull();
+  test("is not asked of the others, nor of an ffmpeg that is not there", async () => {
+    expect(await checkCompanions(QUICKJS, join(root, "nothing-here"))).toBeNull();
+    expect(await checkCompanions(FFMPEG, "hoard-no-such-program")).toBeNull();
   });
 
   test("missing makes the Tools page list ffmpeg as missing, with the reason", async () => {
@@ -355,7 +378,7 @@ describe("toolsLayer", () => {
     const counted = (name: string, line: string) =>
       script(name, `echo ${name} >> "${calls}"; echo "${line}"`);
     mkdirSync(join(root, "counted-ffmpeg"));
-    script("counted-ffmpeg/ffprobe", "exit 0");
+    script("counted-ffmpeg/ffprobe", "echo 'ffprobe version N-1-gabc Copyright'");
     const locations = everyAt(
       {
         aria2: counted("counted-aria2", "aria2 version 1.37.0"),
@@ -380,7 +403,7 @@ describe("toolsLayer", () => {
     expect(listed[0]?.[0]).toEqual({
       id: "aria2",
       name: "aria2",
-      role: "Direct links",
+      role: "Direct downloads & torrents",
       version: "1.37.0",
       status: "ok",
       reason: null,
@@ -420,7 +443,7 @@ describe("toolsLayer", () => {
     expect(listed[3]).toEqual({
       id: "quickjs",
       name: "QuickJS-NG",
-      role: "Runs YouTube's challenge code for yt-dlp",
+      role: "EJS engine",
       version: null,
       status: "missing",
       reason: `Nothing found at ${join(gone, "qjs")}.`,

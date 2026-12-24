@@ -1,12 +1,22 @@
 /** What Hoard knows about each program it runs: its names, where the image keeps it and how to ask its version. */
 import type { ToolId } from "../../domain/Tools.ts";
 
+/** A program that must sit beside another, and how to ask its version, to know it starts. */
+export interface Companion {
+  /** The executable's file name, such as `ffprobe`. */
+  readonly program: string;
+  /** Arguments that make it print its version and exit 0. */
+  readonly versionArgs: ReadonlyArray<string>;
+  /** Reads the version from what it printed; `null` when the output is not recognised. */
+  readonly parseVersion: (output: string) => string | null;
+}
+
 /** One program Hoard runs. */
 export interface ToolSpec {
   readonly id: ToolId;
   /** Its own name, as the Tools page shows it. */
   readonly name: string;
-  /** What Hoard uses it for. */
+  /** What it is for, the card's heading on the Tools page, such as `Streaming sites`. */
   readonly role: string;
   /** The executable's file name, such as `qjs`. */
   readonly program: string;
@@ -26,10 +36,10 @@ export interface ToolSpec {
    */
   readonly pathFallback: boolean;
   /**
-   * Programs that must sit beside it, such as `ffprobe` beside `ffmpeg`. A tool
-   * with companions may be set by the folder that holds them all.
+   * Programs that must sit beside it and start, such as `ffprobe` beside
+   * `ffmpeg`. A tool with companions may be set by the folder that holds them all.
    */
-  readonly companions: ReadonlyArray<string>;
+  readonly companions: ReadonlyArray<Companion>;
   /** Arguments that make it print its version and exit 0. */
   readonly versionArgs: ReadonlyArray<string>;
   /** Reads the version from what it printed; `null` when the output is not recognised. */
@@ -54,7 +64,7 @@ const fromFirstLine =
 export const ARIA2: ToolSpec = {
   id: "aria2",
   name: "aria2",
-  role: "Direct links",
+  role: "Direct downloads & torrents",
   program: "aria2c",
   imageFolder: "aria2",
   inFolder: "aria2c",
@@ -74,7 +84,7 @@ export const ARIA2: ToolSpec = {
 export const YTDLP: ToolSpec = {
   id: "ytdlp",
   name: "yt-dlp",
-  role: "YouTube and other sites",
+  role: "Streaming sites",
   program: "yt-dlp",
   imageFolder: "yt-dlp",
   inFolder: "yt-dlp",
@@ -96,12 +106,18 @@ export const YTDLP: ToolSpec = {
 export const FFMPEG: ToolSpec = {
   id: "ffmpeg",
   name: "ffmpeg",
-  role: "Merging video and audio, subtitles",
+  role: "Audio & video tools",
   program: "ffmpeg",
   imageFolder: "ffmpeg",
   inFolder: "bin/ffmpeg",
   pathFallback: false,
-  companions: ["ffprobe"],
+  companions: [
+    {
+      program: "ffprobe",
+      versionArgs: ["-version"],
+      parseVersion: fromFirstLine(/^ffprobe version (\S+)(?: |$)/),
+    },
+  ],
   versionArgs: ["-version"],
   parseVersion: fromFirstLine(/^ffmpeg version (\S+)(?: |$)/),
   updatable: false,
@@ -115,7 +131,7 @@ export const FFMPEG: ToolSpec = {
 export const QUICKJS: ToolSpec = {
   id: "quickjs",
   name: "QuickJS-NG",
-  role: "Runs YouTube's challenge code for yt-dlp",
+  role: "EJS engine",
   program: "qjs",
   imageFolder: "quickjs",
   inFolder: "qjs",
