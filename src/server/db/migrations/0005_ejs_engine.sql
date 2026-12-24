@@ -1,0 +1,1 @@
+ALTER TABLE `settings` ADD `ejs_engine` text DEFAULT 'quickjs' NOT NULL;

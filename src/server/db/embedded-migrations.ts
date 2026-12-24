@@ -5,6 +5,7 @@ import sql1 from "./migrations/0001_auth.sql" with { type: "text" };
 import sql2 from "./migrations/0002_keys_deleted_settings.sql" with { type: "text" };
 import sql3 from "./migrations/0003_no_cancelled_jobs.sql" with { type: "text" };
 import sql4 from "./migrations/0004_job_engine_media.sql" with { type: "text" };
+import sql5 from "./migrations/0005_ejs_engine.sql" with { type: "text" };
 
 /** Drizzle's journal, in the order migrations apply. */
 export const embeddedJournal = journal;
@@ -16,4 +17,5 @@ export const embeddedSql: Readonly<Record<string, string>> = {
   "0002_keys_deleted_settings": sql2,
   "0003_no_cancelled_jobs": sql3,
   "0004_job_engine_media": sql4,
+  "0005_ejs_engine": sql5,
 };
