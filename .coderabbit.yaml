@@ -367,8 +367,20 @@ reviews:
         runnable file but fails its version check is not passed over for the PATH (the start
         stops and names it; ARIA2C_PATH chooses another), and a version check still running
         when the start fails elsewhere is left to the process supervisor, as Hoard runs in
-        Docker. Startup makes one lookup and gives it to both the engine and the Tools page.
-        Do not report these.
+        Docker. aria2 is never updated from the Tools page, so its engine keeps the path found
+        at start. Do not report these.
+    - path: "src/server/tools/{github,install,archive,service}.ts"
+      instructions: >-
+        Updates from the Tools page (admin only) use the same trust model as `yt-dlp -U`,
+        accepted by the owner: the release is found through GitHub's API for a fixed
+        repository, its tag checked by pattern and its asset picked by exact name, downloaded
+        over HTTPS from github.com with redirects only to *.githubusercontent.com, and checked
+        against the SHA-256 from the same release (its checksum file, or the API's asset
+        digest). This guards against broken or truncated downloads, not a compromised release
+        or GitHub account; signatures are deliberately not checked. Unauthenticated API calls
+        (60 an hour) are accepted, with answers kept 10 minutes. Old update folders are kept
+        while Hoard runs (a running download may use them) and pruned only at start. Do not
+        report these.
     - path: "src/server/engines/{ytdlp,index,guardProxy}.ts"
       instructions: >-
         The yt-dlp engine runs one yt-dlp per job in its own process group, stopped with SIGINT and

@@ -22,6 +22,7 @@ import {
   type ResolveRequest,
 } from "../../domain/Resolve.ts";
 import { DEFAULT_SETTINGS, type ServerSettings } from "../../domain/Settings.ts";
+import type { EjsEngine } from "../../domain/Tools.ts";
 import { type JobRecord, JobRepository } from "../ports/JobRepository.ts";
 import { Jobs } from "../ports/Jobs.ts";
 import { PageLookup } from "../ports/PageLookup.ts";
@@ -227,13 +228,19 @@ export const memoryRepository = () => {
  * `Effect.sync`, a defect, as the SQLite store does on a read or decode error.
  */
 export const memorySettings = (initial: ServerSettings = DEFAULT_SETTINGS) => {
-  const control = { current: initial, fails: false };
+  const control: { current: ServerSettings; fails: boolean; ejsEngine: EjsEngine } = {
+    current: initial,
+    fails: false,
+    ejsEngine: "quickjs",
+  };
   const layer = Layer.succeed(Settings, {
     get: Effect.sync(() => {
       if (control.fails) throw new Error("Storage is unavailable");
       return control.current;
     }),
     set: (next) => Effect.sync(() => (control.current = next)),
+    ejsEngine: Effect.sync(() => control.ejsEngine),
+    setEjsEngine: (engine) => Effect.sync(() => (control.ejsEngine = engine)),
   });
   return { control, layer };
 };

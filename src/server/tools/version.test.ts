@@ -11,13 +11,15 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 
 import { Tools } from "../ports/Tools.ts";
 import { checkCompanions } from "./companions.ts";
 import { type ToolLocations, toolLocation } from "./paths.ts";
 import { toolsLayer } from "./service.ts";
-import { ARIA2, FFMPEG, QUICKJS, YTDLP } from "./specs.ts";
+import { ARIA2, FFMPEG, QUICKJS, type ToolSpec, YTDLP } from "./specs.ts";
+import { memorySettings } from "../jobs/testKit.testing.ts";
+import { located } from "./tools.testing.ts";
 import { probeVersion } from "./version.ts";
 
 const root = mkdtempSync(join(tmpdir(), "hoard-tools-"));
@@ -358,7 +360,7 @@ describe("ffprobe beside ffmpeg", () => {
     const listed = await Effect.runPromise(
       Tools.use((tools) => tools.list).pipe(
         Effect.provide(
-          toolsLayer(everyAt({ aria2: ok, ytdlp: ok, ffmpeg, quickjs: ok }, "image"), [
+          layerAt(everyAt({ aria2: ok, ytdlp: ok, ffmpeg, quickjs: ok }, "image"), [
             FFMPEG,
             QUICKJS,
           ]),
@@ -380,14 +382,23 @@ describe("ffprobe beside ffmpeg", () => {
 
 /** Every program at `path` with `source`, without a release, for {@link toolsLayer}. */
 const everyAt = (
-  paths: Readonly<Record<keyof ToolLocations, string>>,
+  paths: Readonly<Record<Exclude<keyof ToolLocations, "deno">, string>>,
   source: "image" | "env",
 ): ToolLocations => ({
-  aria2: { path: paths.aria2, source, release: null },
-  ytdlp: { path: paths.ytdlp, source, release: null },
-  ffmpeg: { path: paths.ffmpeg, source, release: null },
-  quickjs: { path: paths.quickjs, source, release: null },
+  aria2: located(paths.aria2, source, null),
+  ytdlp: located(paths.ytdlp, source, null),
+  ffmpeg: located(paths.ffmpeg, source, null),
+  quickjs: located(paths.quickjs, source, null),
+  deno: { ...located(join(root, "no-deno"), "data", null), installed: false },
 });
+
+/** {@link toolsLayer} over fixed places, with settings in memory and no tools folder of use. */
+const layerAt = (locations: ToolLocations, specs?: ReadonlyArray<ToolSpec>) =>
+  toolsLayer({
+    toolsDir: join(root, "no-tools-dir"),
+    locate: (spec) => locations[spec.id],
+    ...(specs === undefined ? {} : { specs }),
+  }).pipe(Layer.provide(memorySettings().layer));
 
 describe("toolsLayer", () => {
   test("runs each version command once, as it is built, and answers from that", async () => {
@@ -409,13 +420,15 @@ describe("toolsLayer", () => {
       Effect.gen(function* () {
         const tools = yield* Tools;
         return [yield* tools.list, yield* tools.list];
-      }).pipe(Effect.provide(toolsLayer(locations))),
+      }).pipe(Effect.provide(layerAt(locations))),
     );
     expect(listed[0]?.map((tool) => [tool.id, tool.name, tool.version, tool.status])).toEqual([
       ["aria2", "aria2", "1.37.0", "ok"],
       ["ytdlp", "yt-dlp", "2026.12.22.232701", "ok"],
       ["ffmpeg", "ffmpeg", "N-1-gabc", "ok"],
       ["quickjs", "QuickJS-NG", "0.19.0", "ok"],
+      // Not installed, so not run.
+      ["deno", "Deno", null, "missing"],
     ]);
     expect(listed[0]?.[0]).toEqual({
       id: "aria2",
@@ -426,7 +439,13 @@ describe("toolsLayer", () => {
       reason: null,
       source: "env",
       release: null,
+      // Set by its variable: the operator's copy, which the Tools page does not update.
       updatable: false,
+      onDemand: false,
+      installed: true,
+      updatedAt: null,
+      unusedUpdate: null,
+      latest: null,
     });
     expect(listed[1]).toEqual(listed[0]);
     expect(readFileSync(calls, "utf8").trim().split("\n").sort()).toEqual([
@@ -451,12 +470,21 @@ describe("toolsLayer", () => {
         },
         "image",
       ),
-      quickjs: { path: join(gone, "qjs"), source: "image", release },
+      quickjs: located(join(gone, "qjs"), "image", release),
     };
     const listed = await Effect.runPromise(
-      Tools.use((tools) => tools.list).pipe(Effect.provide(toolsLayer(locations))),
+      Tools.use((tools) => tools.list).pipe(Effect.provide(layerAt(locations))),
     );
-    expect(listed.map((tool) => tool.status)).toEqual(["missing", "missing", "missing", "missing"]);
+    // Deno is not installed: missing, but no warning, as nothing is wrong.
+    expect(listed.map((tool) => tool.status)).toEqual([
+      "missing",
+      "missing",
+      "missing",
+      "missing",
+      "missing",
+    ]);
+    expect(listed[4]?.reason).toBe("Not installed. Install it from this page to use it.");
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("Deno"));
     expect(listed[3]).toEqual({
       id: "quickjs",
       name: "QuickJS-NG",
@@ -466,7 +494,12 @@ describe("toolsLayer", () => {
       reason: `Nothing found at ${join(gone, "qjs")}.`,
       source: "image",
       release,
-      updatable: false,
+      updatable: true,
+      onDemand: false,
+      installed: true,
+      updatedAt: null,
+      unusedUpdate: null,
+      latest: null,
     });
     expect(warn).toHaveBeenCalledWith(
       `aria2 is missing: Nothing found at ${join(gone, "aria2c")}.`,

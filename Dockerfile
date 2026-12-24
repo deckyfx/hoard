@@ -44,9 +44,10 @@ RUN fetch-tools.sh --dest /opt/hoard/tools --arch "${TARGETARCH:-$(uname -m)}" y
 
 FROM debian:trixie-slim
 # /data and /downloads belong to uid 1000: a new named volume copies that ownership on first use,
-# so the container can write to it with nothing prepared on the host.
+# so the container can write to it with nothing prepared on the host. xz-utils unpacks ffmpeg's
+# archive when it is updated from the Tools page, into /data/tools (TOOLS_DIR).
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends aria2 ca-certificates \
+  && apt-get install -y --no-install-recommends aria2 ca-certificates xz-utils \
   && rm -rf /var/lib/apt/lists/* \
   && install -d -o 1000 -g 1000 /data /downloads
 # Root-owned and read-only for uid 1000; the Tools page reads each tool.json.
@@ -54,8 +55,9 @@ COPY --from=tools /opt/hoard/tools /opt/hoard/tools
 # aria2 is reached through the tools folder too, as the image's own copy.
 RUN install -d /opt/hoard/tools/aria2 && ln -s /usr/bin/aria2c /opt/hoard/tools/aria2/aria2c
 COPY --from=build /app/dist/hoard /usr/local/bin/hoard
-# Every program is found under /opt/hoard/tools (TOOLS_IMAGE_DIR). ARIA2C_PATH, YTDLP_PATH,
-# FFMPEG_PATH and QJS_PATH stay unset: setting one means "use my own", and the Tools page says so.
+# Every program is found under /opt/hoard/tools (TOOLS_IMAGE_DIR), or as an update from the Tools
+# page under /data/tools. ARIA2C_PATH, YTDLP_PATH, FFMPEG_PATH, QJS_PATH and DENO_PATH stay unset:
+# setting one means "use my own", and the Tools page says so. Deno is never in the image.
 ENV SERVER_HOST=0.0.0.0 \
     SERVER_PORT=3000 \
     DOWNLOAD_DIR=/downloads \

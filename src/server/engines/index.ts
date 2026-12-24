@@ -7,7 +7,7 @@ import { DownloadEngine } from "../ports/DownloadEngine.ts";
 import { PageLookup } from "../ports/PageLookup.ts";
 import { type Aria2Options, makeAria2Engine, scopedGuardProxy } from "./aria2.ts";
 import { makePageLookup } from "./lookup.ts";
-import { makeYtdlpEngine, type YtdlpOptions } from "./ytdlp.ts";
+import { makeYtdlpEngine, type YtdlpSource } from "./ytdlp.ts";
 
 /** One {@link DownloadEngine} that passes every call to the engine of the request's job. */
 export const routedEngine = (
@@ -26,7 +26,7 @@ export const routedEngine = (
  */
 export const enginesLayer = (
   aria2: Aria2Options,
-  ytdlp: YtdlpOptions,
+  ytdlp: YtdlpSource,
 ): Layer.Layer<DownloadEngine | PageLookup, never, HostGuard> =>
   Layer.effectContext(
     Effect.gen(function* () {

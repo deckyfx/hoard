@@ -53,7 +53,7 @@ const { YTDLP, FFMPEG, QJS, FFPROBE, REAL } = MEDIA_TOOLS;
 const OPTIONS: YtdlpOptions = {
   ytdlpPath: "/opt/hoard/tools/yt-dlp/yt-dlp",
   ffmpegPath: "/opt/hoard/tools/ffmpeg/bin/ffmpeg",
-  quickjsPath: "/opt/hoard/tools/quickjs/qjs",
+  jsRuntime: { engine: "quickjs", path: "/opt/hoard/tools/quickjs/qjs" },
   cacheDir: "/data/cache/yt-dlp",
 };
 
@@ -191,7 +191,7 @@ describe("yt-dlp's options", () => {
       "native",
     ]);
     expect(
-      ytdlpArguments({ ...OPTIONS, quickjsPath: null }, engineRequest(), "/s", false),
+      ytdlpArguments({ ...OPTIONS, jsRuntime: null }, engineRequest(), "/s", false),
     ).not.toContain("--js-runtimes");
   });
 });
@@ -460,7 +460,7 @@ const setup = (
         ytdlp: {
           ytdlpPath,
           ffmpegPath: shared.ffmpegPath ?? FFMPEG ?? "ffmpeg",
-          quickjsPath: QJS,
+          jsRuntime: QJS === null ? null : { engine: "quickjs", path: QJS },
           cacheDir: join(root, "cache"),
         },
         allowedHosts: ALLOWED,

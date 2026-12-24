@@ -29,7 +29,7 @@ const { YTDLP, FFMPEG, QJS, REAL } = MEDIA_TOOLS;
 const OPTIONS: YtdlpOptions = {
   ytdlpPath: "/opt/hoard/tools/yt-dlp/yt-dlp",
   ffmpegPath: "/opt/hoard/tools/ffmpeg/bin/ffmpeg",
-  quickjsPath: "/opt/hoard/tools/quickjs/qjs",
+  jsRuntime: { engine: "quickjs", path: "/opt/hoard/tools/quickjs/qjs" },
   cacheDir: "/data/cache/yt-dlp",
 };
 
@@ -304,7 +304,7 @@ const lookupWith = async (
     {
       ytdlpPath: YTDLP ?? "yt-dlp",
       ffmpegPath: FFMPEG ?? "ffmpeg",
-      quickjsPath: QJS,
+      jsRuntime: QJS === null ? null : { engine: "quickjs", path: QJS },
       cacheDir: join(root, "cache"),
     },
     proxy,
@@ -460,7 +460,7 @@ describe.skipIf(!REAL)("lookups with the real yt-dlp", () => {
       {
         ytdlpPath: join(root, "no-yt-dlp"),
         ffmpegPath: "ffmpeg",
-        quickjsPath: null,
+        jsRuntime: null,
         cacheDir: join(root, "cache-of-a-missing-yt-dlp"),
       },
       proxy,

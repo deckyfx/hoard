@@ -208,7 +208,7 @@ download from a server that cannot resume starts over from the first byte.
 ## Tools
 
 The image holds the programs Hoard runs; Settings, Tools in the dashboard lists each one with its
-version and whether it works, read once as Hoard starts.
+version and whether it works, read as Hoard starts and again after each update.
 
 - aria2, for direct links, from Debian's packages (linked as `/opt/hoard/tools/aria2/aria2c`):
   it updates with the image.
@@ -217,13 +217,31 @@ version and whether it works, read once as Hoard starts.
   runs YouTube's challenge code in), under `/opt/hoard/tools`, each with a `tool.json` naming
   its release. They come from fixed official
   GitHub releases, pinned with their SHA-256 sums as `ARG` lines in the `Dockerfile`; the build
-  fails if a download does not match. Updating them from the Tools page comes later.
+  fails if a download does not match.
   yt-dlp keeps its cache (site player code, solved challenges) in `/data/cache/yt-dlp`, beside
   the database, shared by all jobs. A missing or broken yt-dlp fails only the jobs that need it.
 
+Check for updates on a card asks GitHub for the newest release (yt-dlp nightly, ffmpeg's newest
+dated autobuild, QuickJS-NG's latest), kept 10 minutes as GitHub allows 60 unauthenticated calls
+an hour. Update downloads it over HTTPS from github.com, checks it against the SHA-256 of the same
+release (as `yt-dlp -U` does: this catches a broken download, not a compromised release), runs its
+version command and only then uses it, from the next download that starts, with no restart.
+Running downloads keep the copy they started with; the dialog can restart them. Updates live on
+the data volume in `TOOLS_DIR` (`/data/tools` unless set: `<tool>/<release>/` with a `tool.json`,
+and a `current` link), so they outlive the image; the folder must allow running programs, so a
+volume mounted `noexec` needs another `TOOLS_DIR`. The copy in use is the variable's, else the
+update when it was published no earlier than the image's copy, else the image's: a newer image
+quietly wins over an older update. "Use the image's version" goes back. The update in use and
+the one before it are kept; older ones are deleted when Hoard starts.
+
+Deno is never in the image. Its card's Install fetches it from `denoland/deno` onto the data
+volume the same way; once it runs, the choice between QuickJS-NG's and Deno's cards picks the
+runtime for YouTube's challenge code (QuickJS-NG unless chosen). Remove takes it away and goes
+back to QuickJS-NG.
+
 To use your own copy instead, set `ARIA2C_PATH`, `YTDLP_PATH`, `FFMPEG_PATH` (the ffmpeg program,
-or the folder holding ffmpeg and ffprobe, directly or in `bin/`) or `QJS_PATH`; the Tools page
-then says "Set by …". A missing or broken yt-dlp, ffmpeg or qjs is listed with the reason and does
+or the folder holding ffmpeg and ffprobe, directly or in `bin/`), `QJS_PATH` or `DENO_PATH`; the
+Tools page then says "Set by …" and does not update it. A missing or broken yt-dlp, ffmpeg or qjs is listed with the reason and does
 not stop Hoard; a missing aria2 does. For development, `src/scripts/fetch-tools.sh` fetches the same releases,
 checked the same way, into `.tools/`.
 

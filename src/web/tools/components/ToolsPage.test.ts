@@ -5,6 +5,7 @@ import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
 import { Locator, Story } from "effect/ui/testing";
 
 import { ApiError } from "../../../domain/ApiError.ts";
+import type { Job } from "../../../domain/Job.ts";
 import type { ToolInfo } from "../../../domain/Tools.ts";
 import { TEST_TOOLS } from "../../../server/testing.ts";
 import { App } from "../../App.ts";
@@ -41,11 +42,17 @@ const BROKEN: ToolInfo = {
 const scene = <E>(program: Effect.Effect<void, E, Scope.Scope>) =>
   Effect.runPromise(Effect.scoped(program));
 
+/** The page with the EJS choice saved as QuickJS-NG and `jobs` as the downloads. */
+const page = (jobs: ReadonlyArray<Job> = []) =>
+  HtmlScene.make(ToolsPageNoDeps, {}).pipe(
+    Effect.map((s) => s.loaded("ejs", { engine: "quickjs" }).loaded("jobs", jobs)),
+  );
+
 describe("Tools: the page", () => {
   test("says it is loading until the list arrives", () =>
     scene(
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(ToolsPageNoDeps, {});
+        const s = yield* page();
         s.expect(role("heading", { name: "Tools", level: 1 }))
           .toExist()
           .expect(Locator.text("Loading tools…"))
@@ -59,7 +66,7 @@ describe("Tools: the page", () => {
   test("says a program found on the PATH is not the image's, nor updated with it", () =>
     scene(
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(ToolsPageNoDeps, {});
+        const s = yield* page();
         s.loaded("tools", [{ ...OK, source: "path" }])
           .expect(inCard(Locator.text("Found on the PATH")))
           .toExist()
@@ -73,7 +80,7 @@ describe("Tools: the page", () => {
   test("shows a working program's role, version and source, and how it is updated", () =>
     scene(
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(ToolsPageNoDeps, {});
+        const s = yield* page();
         s.loaded("tools", [OK])
           .expect(Locator.text("Loading tools…"))
           .toBeAbsent()
@@ -113,7 +120,7 @@ describe("Tools: the page", () => {
       Locator.inside(cardOf(name), locator);
     return scene(
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(ToolsPageNoDeps, {});
+        const s = yield* page();
         s.loaded("tools", [TEST_TOOLS[0]!, ytdlpMissing, TEST_TOOLS[2]!, TEST_TOOLS[3]!])
           .expect(role("heading", { level: 2 }))
           .toHaveCount(4)
@@ -163,7 +170,7 @@ describe("Tools: the page", () => {
   test("a missing program says why, and names the variable that set its path", () =>
     scene(
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(ToolsPageNoDeps, {});
+        const s = yield* page();
         s.loaded("tools", [MISSING])
           .expect(inCard(Locator.attr("data-version")))
           .toHaveText("Unknown")
@@ -184,7 +191,7 @@ describe("Tools: the page", () => {
   test("aria2 found on the PATH says so, and not that it updates with the image", () =>
     scene(
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(ToolsPageNoDeps, {});
+        const s = yield* page();
         s.loaded("tools", [{ ...OK, source: "path" }])
           .expect(inCard(Locator.text("Found on the PATH")))
           .toExist()
@@ -198,7 +205,7 @@ describe("Tools: the page", () => {
   test("a broken program says why", () =>
     scene(
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(ToolsPageNoDeps, {});
+        const s = yield* page();
         s.loaded("tools", [BROKEN])
           .expect(inCard(Locator.text("Broken")))
           .toExist()
@@ -218,7 +225,7 @@ describe("Tools: the page", () => {
   test("a list that fails says so in plain words", () =>
     scene(
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(ToolsPageNoDeps, {});
+        const s = yield* page();
         s.loadFailed("tools", new ApiError({ status: 500, reason: "The server hit an error." }))
           .expect(role("alert"))
           .toHaveText("The server hit an error.")

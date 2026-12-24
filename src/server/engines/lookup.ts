@@ -31,8 +31,10 @@ import {
   errorReason,
   EXIT_FILTERED,
   FILTER_REFUSED,
+  currentOptions,
   signalGroup,
   type YtdlpOptions,
+  type YtdlpSource,
 } from "./ytdlp.ts";
 
 /** Everything yt-dlp is run with for a lookup; the config, cookies and address come on other streams. */
@@ -331,15 +333,23 @@ export interface LookupBounds {
  * {@link LOOKUP_LIMITS} run at once; each is stopped after its time.
  */
 export const makePageLookup = (
-  options: YtdlpOptions,
+  options: YtdlpSource,
   proxy: GuardProxy,
   guard: HostGuard["Service"],
   bounds: LookupBounds = LOOKUP_LIMITS,
 ): PageLookup["Service"] => {
-  const settings = absoluteOptions(options);
-  // Only this server's lookups use it: what a stopped server left there is of no use.
-  // Made again by the first lookup, so a server that looks nothing up adds no folder.
-  rmSync(lookupsFolder(settings), { recursive: true, force: true });
+  const settings = currentOptions(options).pipe(Effect.map(absoluteOptions));
+  let swept = false;
+
+  /**
+   * Only this server's lookups use their folder: what a stopped server left
+   * there is of no use. Removed before the first lookup, when the options are known.
+   */
+  const sweep = (current: YtdlpOptions) => {
+    if (swept) return;
+    swept = true;
+    rmSync(lookupsFolder(current), { recursive: true, force: true });
+  };
   let running = 0;
 
   /** Holds one of the lookup slots, or fails at once when none is free. */
@@ -356,14 +366,22 @@ export const makePageLookup = (
 
   const run = (input: LookupInput) =>
     Effect.acquireUseRelease(
-      Effect.try({
-        try: () => start(settings, proxy, input, bounds.outputBytes),
-        catch: () =>
-          new LookupFailed({
-            kind: "unavailable",
-            reason: "yt-dlp could not be started; the Tools page says why",
+      // The programs as they are now, as for a download.
+      settings.pipe(
+        Effect.flatMap((current) =>
+          Effect.try({
+            try: () => {
+              sweep(current);
+              return start(current, proxy, input, bounds.outputBytes);
+            },
+            catch: () =>
+              new LookupFailed({
+                kind: "unavailable",
+                reason: "yt-dlp could not be started; the Tools page says why",
+              }),
           }),
-      }),
+        ),
+      ),
       (lookup) => Effect.promise(() => lookup.done),
       (lookup) => Effect.promise(() => lookup.stop()),
     ).pipe(

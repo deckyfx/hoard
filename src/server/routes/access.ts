@@ -21,6 +21,14 @@ import {
 } from "../../domain/Auth.ts";
 import type { FileRefused, InvalidJobState, JobNotFound, UrlRefused } from "../../domain/Job.ts";
 import type { LookupBusy, LookupFailed } from "../../domain/Resolve.ts";
+import type {
+  EjsEngineUnavailable,
+  ToolBusy,
+  ToolNotFound,
+  ToolNotUpdatable,
+  ToolUpdateFailed,
+  ToolVersionChanged,
+} from "../../domain/Tools.ts";
 import { Admins, type AdminSession } from "../ports/Admins.ts";
 import { ApiKeys } from "../ports/ApiKeys.ts";
 import type { Jobs } from "../ports/Jobs.ts";
@@ -65,7 +73,13 @@ export type Failure =
   | SetupDone
   | SetupKeyWrong
   | InvalidUsername
-  | InvalidPassword;
+  | InvalidPassword
+  | ToolNotFound
+  | ToolNotUpdatable
+  | ToolBusy
+  | ToolVersionChanged
+  | ToolUpdateFailed
+  | EjsEngineUnavailable;
 
 const STATUS = {
   UrlRefused: 400,
@@ -75,19 +89,25 @@ const STATUS = {
   SetupKeyWrong: 403,
   JobNotFound: 404,
   ApiKeyNotFound: 404,
+  ToolNotFound: 404,
   InvalidJobState: 409,
   FileRefused: 409,
   ApiKeyExists: 409,
   SetupDone: 409,
+  ToolBusy: 409,
+  ToolVersionChanged: 409,
+  EjsEngineUnavailable: 409,
   InvalidUsername: 422,
   InvalidPassword: 422,
   InvalidQuery: 422,
   LookupFailed: 422,
+  ToolNotUpdatable: 422,
   TooManyStreams: 429,
   // Busy, as for sign-ins: the caller may try again shortly.
   LookupBusy: 429,
   LoginThrottled: 429,
   LoginBusy: 429,
+  ToolUpdateFailed: 502,
 } as const;
 
 /** A status a failed request can get. */
@@ -138,6 +158,17 @@ const describe = (failure: Failure): string => {
       return `Not possible while the job is ${failure.state}`;
     case "FileRefused":
       return failure.reason;
+    case "ToolNotFound":
+      return "No such tool";
+    case "ToolNotUpdatable":
+    case "ToolUpdateFailed":
+      return failure.reason;
+    case "ToolBusy":
+      return "Another check, update or removal of this tool is running";
+    case "ToolVersionChanged":
+      return `The newest release is now ${failure.latest}; check again`;
+    case "EjsEngineUnavailable":
+      return "Deno is not installed, or does not run";
   }
 };
 

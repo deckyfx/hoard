@@ -115,7 +115,7 @@ const setup = (options: { lookup?: Lookup; aria2cPath?: string; concurrency?: nu
           ytdlp: {
             ytdlpPath: "/nonexistent/yt-dlp",
             ffmpegPath: "/nonexistent/ffmpeg",
-            quickjsPath: null,
+            jsRuntime: null,
             cacheDir: join(downloadDir, ".cache"),
           },
           allowedHosts: ALLOWED,
