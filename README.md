@@ -75,7 +75,9 @@ streams close, at once when the dashboard deletes it, within 5 s from the comman
   with a video goes to yt-dlp with the best video and its sound, anything else to aria2. The
   dashboard's Add URL starts at Auto. `media` may also name subtitles to embed in a video:
   `"subtitles":[{"lang":"en","auto":false}]` (at most 20; `auto` for the site's automatic
-  captions). With subtitles, a cap of 1080p or below keeps MP4, Best or a taller cap gives MKV.
+  captions; where a language has both, yt-dlp takes the site's own track, so a lookup offers
+  automatic ones only for other languages). With subtitles, a cap of 1080p or below keeps MP4,
+  Best or a taller cap gives MKV.
 - Look an address up without adding a job: `POST /api/jobs/resolve` with `url` (and the optional
   `referer`, `userAgent` and `cookies`) answers its title, length, thumbnail, heights, whether it
   has sound, its subtitles and a file name, and `engine`: `aria2` for a file, `ytdlp` for a page.

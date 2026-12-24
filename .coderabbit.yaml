@@ -65,7 +65,8 @@ reviews:
         migrations or for code that supports the old and the new release at once, and do
         not ask for documentation of where rollback stops working or of what a restored
         backup brings back. This holds for every migration, 0004 (jobs' engine and media)
-        included, and for an aria2-only install alike.
+        included, and for an aria2-only install alike, and for jobs stored with engine
+        `auto` or with subtitles in `media`, which an older release does not know.
 
         The extension and the server are released together. An extension installed from an
         older build must be reloaded with the server's update: do not report that a changed
@@ -399,9 +400,13 @@ reviews:
         lookups run at once for all callers together, and one more is refused at once with 429
         LookupBusy (no queue, the caller tries again); each is killed (SIGKILL, its process group)
         after 45 s, or when its answer passes 16 MB, as a lookup keeps nothing; every lookup gets
-        a private temporary folder, removed afterwards. Only picked fields leave the server, each
-        bounded (title 300, thumbnail an http(s) address of 2048, 20 heights, 100 subtitles,
-        language codes matching SUBTITLE_LANG); yt-dlp's JSON never does. `aria2` means yt-dlp's
+        a private folder in `<cache>/hoard-lookups`, removed afterwards (and that folder is
+        emptied when the server starts, as only it uses it). Only picked fields leave the server,
+        each bounded (title 300, thumbnail an http(s) address of 2048 once normalized, 20
+        heights, 100 subtitles,
+        language codes matching SUBTITLE_LANG, never `all`); yt-dlp's JSON never does. An
+        automatic subtitle track is offered only for a language without the site's own track,
+        as yt-dlp takes the site's own one whenever a language has both. `aria2` means yt-dlp's
         generic extractor returned the address itself as `direct` with at most one format. A
         playlist (`_type` playlist or multi_video) is refused with a reason, and live streams and
         clips with a download's own `--break-match-filters` and words. The answer is parsed
@@ -440,7 +445,9 @@ reviews:
         tab through `activeTab`, which warns about nothing; no other permission is added.
         Cookies go with a page's lookup and job only under the existing opt-in "Send cookies"
         switch plus Chrome's grant for all sites, read at the last moment and never stored; there
-        is no YouTube-only cookie switch. The confirm window loads the lookup's thumbnail from
+        is no YouTube-only cookie switch. Accepted: sending a page runs the server's lookup with
+        the page's cookies when "Send cookies" is on, before the user confirms the download; the
+        switch is opt-in, and the user asked to send that page. The confirm window loads the lookup's thumbnail from
         its site with no referrer. Do not report these.
     - path: "src/scripts/e2e/**"
       instructions: >-

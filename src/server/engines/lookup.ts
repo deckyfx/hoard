@@ -2,8 +2,7 @@
  * The format lookup: `yt-dlp -J` on an address, behind the guard proxy, read
  * into a small, bounded answer. yt-dlp's own output never leaves this module.
  */
-import { closeSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { closeSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import { Effect, Predicate } from "effect";
@@ -90,6 +89,20 @@ const subtitlesOf = (tracks: unknown, auto: boolean): ReadonlyArray<ResolvedSubt
     .map(([lang, found]) => ({ lang, name: subtitleName(lang, found), auto }));
 
 /**
+ * The subtitles to offer: the site's own, then its automatic ones only for
+ * languages it has no track of its own for. yt-dlp takes a language's own
+ * track whenever there is one, so an automatic one beside it could not be had.
+ */
+const offeredSubtitles = (page: Readonly<Record<string, unknown>>) => {
+  const given = subtitlesOf(page["subtitles"], false);
+  const langs = new Set(given.map(({ lang }) => lang));
+  return [
+    ...given,
+    ...subtitlesOf(page["automatic_captions"], true).filter(({ lang }) => !langs.has(lang)),
+  ];
+};
+
+/**
  * A video height to offer: the smaller side, as sites name a quality (a
  * portrait 1080×1920 video is 1080p), within what `Media` takes.
  */
@@ -101,11 +114,13 @@ const heightOf = (format: Readonly<Record<string, unknown>>): number | null => {
   return side !== null && side <= 8640 ? side : null;
 };
 
-/** An http(s) address no longer than `max`, or `null`. */
+/** An http(s) address no longer than `max`, as it is sent on (normalized), or `null`. */
 const webAddress = (value: unknown, max: number): string | null => {
   if (!Predicate.isString(value) || value.length > max) return null;
   const url = URL.parse(value);
-  return url && (url.protocol === "https:" || url.protocol === "http:") ? url.href : null;
+  if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) return null;
+  // Normalizing can lengthen it, by escaping what it holds.
+  return url.href.length <= max ? url.href : null;
 };
 
 /** The last part of an address's path, decoded, when it looks like a file name. */
@@ -160,10 +175,7 @@ export const summarize = (info: unknown, url: string): Resolved | LookupFailed =
     heights,
     // yt-dlp says `none` for a format without sound; a format it knows nothing about may have it.
     hasAudio: formats.length === 0 || formats.some((format) => format["acodec"] !== "none"),
-    subtitles: [
-      ...subtitlesOf(page["subtitles"], false),
-      ...subtitlesOf(page["automatic_captions"], true),
-    ].slice(0, LOOKUP_LIMITS.subtitles),
+    subtitles: offeredSubtitles(page).slice(0, LOOKUP_LIMITS.subtitles),
     suggestedName: (named === "" ? null : sanitizeFileName(named)) ?? "",
   };
 };
@@ -206,6 +218,14 @@ const readCapped = async (
   return Buffer.concat(chunks).toString("utf8");
 };
 
+/**
+ * Where lookups keep their own folders: in yt-dlp's cache, under the data
+ * folder, so every lookup belongs to its server (and a test run to its folder).
+ * yt-dlp names its own entries there by site; this name is not one of them.
+ */
+export const lookupsFolder = (options: YtdlpOptions): string =>
+  join(options.cacheDir, "hoard-lookups");
+
 /** Starts yt-dlp for one lookup, in a folder of its own that `stop` removes. */
 const start = (
   options: YtdlpOptions,
@@ -213,7 +233,8 @@ const start = (
   request: LookupInput,
   maxOutput: number,
 ): Running => {
-  const folder = mkdtempSync(join(tmpdir(), "hoard-lookup-"));
+  mkdirSync(lookupsFolder(options), { recursive: true, mode: 0o700 });
+  const folder = mkdtempSync(join(lookupsFolder(options), "lookup-"));
   let killGroup = () => {};
   const session = proxy.open(() => killGroup());
   const proxyUrl = new URL(session.url);
@@ -316,6 +337,9 @@ export const makePageLookup = (
   bounds: LookupBounds = LOOKUP_LIMITS,
 ): PageLookup["Service"] => {
   const settings = absoluteOptions(options);
+  // Only this server's lookups use it: what a stopped server left there is of no use.
+  // Made again by the first lookup, so a server that looks nothing up adds no folder.
+  rmSync(lookupsFolder(settings), { recursive: true, force: true });
   let running = 0;
 
   /** Holds one of the lookup slots, or fails at once when none is free. */

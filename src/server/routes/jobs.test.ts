@@ -213,7 +213,7 @@ describe("request limits", () => {
         { url, engine: "ytdlp", media: { kind: "video", maxHeight: 720.5 } },
         { url, engine: "ytdlp", media: { kind: "video" } },
         // A language is a code, never one of yt-dlp's patterns or options.
-        ...["en.*", "-en", "en,de", "live_chat", ""].map((lang) => ({
+        ...["en.*", "-en", "en,de", "live_chat", "", "all", "ALL", "All"].map((lang) => ({
           url,
           engine: "ytdlp",
           media: { kind: "video", maxHeight: null, subtitles: [{ lang, auto: false }] },

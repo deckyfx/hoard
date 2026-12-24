@@ -85,9 +85,10 @@ export const MEDIA_LIMITS = {
 /**
  * A subtitle language as yt-dlp names it, such as `en`, `pt-BR` or `zh-Hans`:
  * letters, then parts after hyphens. Nothing else, so it is never one of
- * yt-dlp's patterns or options.
+ * yt-dlp's patterns or options; nor `all`, in any case, which yt-dlp reads as
+ * every track.
  */
-export const SUBTITLE_LANG = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,3}$/;
+export const SUBTITLE_LANG = /^(?![Aa][Ll][Ll]$)[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,3}$/;
 
 /** A subtitle track to embed: its language, and whether it is the site's automatic one. */
 export const SubtitleChoice = Schema.Struct({

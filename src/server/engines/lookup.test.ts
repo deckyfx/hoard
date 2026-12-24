@@ -1,10 +1,19 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Effect } from "effect";
 
+import { SUBTITLE_LANG } from "../../domain/Job.ts";
 import { LookupFailed, type ResolveRequest } from "../../domain/Resolve.ts";
 import { HostGuard, hostGuardLayer, type Lookup } from "../jobs/hostGuard.ts";
 import { cookie } from "../jobs/testKit.testing.ts";
@@ -78,7 +87,12 @@ describe("what a lookup answers", () => {
       "en; rm": [{ ext: "vtt", url: "https://s.example/x" }],
       fr: [],
     },
-    automatic_captions: { de: [{ ext: "vtt", url: "https://s.example/de" }] },
+    automatic_captions: {
+      de: [{ ext: "vtt", url: "https://s.example/de" }],
+      // yt-dlp takes the site's own English track instead, so this is not offered.
+      en: [{ ext: "vtt", url: "https://s.example/en-auto" }],
+      all: [{ ext: "vtt", url: "https://s.example/all" }],
+    },
   };
 
   test("a page: its title, length, picture, heights, sound and subtitles, bounded", () => {
@@ -118,6 +132,12 @@ describe("what a lookup answers", () => {
     if (answer instanceof LookupFailed) return;
     expect(answer.title).toHaveLength(300);
     expect(answer.thumbnail).toBeNull();
+    // Short as given, but too long once escaped as it would be sent.
+    const escaped = summarize(
+      { ...page, thumbnail: `https://i.example/${"é".repeat(2000)}` },
+      "https://a.example/v",
+    );
+    expect(escaped).toMatchObject({ thumbnail: null });
     expect(answer.durationSeconds).toBeNull();
     expect(answer.subtitles).toHaveLength(100);
   });
@@ -136,6 +156,11 @@ describe("what a lookup answers", () => {
         "https://files.example/get/file.zip",
       ),
     ).toMatchObject({ engine: "aria2", suggestedName: "file.zip", heights: [], hasAudio: true });
+  });
+
+  test("never offers `all`, which yt-dlp reads as every track", () => {
+    for (const lang of ["all", "ALL", "All"]) expect(SUBTITLE_LANG.test(lang)).toBe(false);
+    expect(SUBTITLE_LANG.test("ale")).toBe(true);
   });
 
   test("a playlist is refused with a reason", () => {
@@ -293,16 +318,30 @@ const lookupWith = async (
 
 const address = (path: string, host = "a.test") => `http://${host}:${server?.port}${path}`;
 
-/** Processes started for lookups, which must all be gone after each one. */
+/**
+ * This run's lookup processes, which must all be gone after each one: their
+ * command line names the run's cache. Linux only: macOS has no /proc, and the
+ * check is skipped there.
+ */
 const lookupProcesses = () =>
-  readdirSync("/proc").filter((pid) => {
+  (existsSync("/proc") ? readdirSync("/proc") : []).filter((pid) => {
     if (!/^\d+$/.test(pid)) return false;
     try {
-      return readFileSync(`/proc/${pid}/cmdline`, "utf8").includes("--flat-playlist");
+      const line = readFileSync(`/proc/${pid}/cmdline`, "utf8");
+      return line.includes("--flat-playlist") && line.includes(root);
     } catch {
       return false;
     }
   });
+
+/** The folders this run's lookups kept, which must all be gone after each one. */
+const lookupFolders = () => {
+  try {
+    return readdirSync(join(root, "cache", "hoard-lookups"));
+  } catch {
+    return [];
+  }
+};
 
 describe.skipIf(!REAL)("lookups with the real yt-dlp", () => {
   test("a page with a video: yt-dlp's, with its title, picture and subtitles", async () => {
@@ -380,11 +419,7 @@ describe.skipIf(!REAL)("lookups with the real yt-dlp", () => {
       failure: { _tag: "LookupFailed", reason: "The page took longer than 2 seconds to look up" },
     });
     expect(lookupProcesses()).toEqual([]);
-    expect(
-      readdirSync(tmpdir()).filter(
-        (name) => name.startsWith("hoard-lookup-") && name !== root.split("/").pop(),
-      ),
-    ).toEqual([]);
+    expect(lookupFolders()).toEqual([]);
   });
 
   test("only so many run at once; the next is refused as busy", async () => {
@@ -415,6 +450,7 @@ describe.skipIf(!REAL)("lookups with the real yt-dlp", () => {
       failure: { _tag: "LookupFailed", reason: "yt-dlp's answer about this page is too large" },
     });
     expect(lookupProcesses()).toEqual([]);
+    expect(lookupFolders()).toEqual([]);
   });
 
   test("a yt-dlp that is missing says so", async () => {
@@ -425,7 +461,7 @@ describe.skipIf(!REAL)("lookups with the real yt-dlp", () => {
         ytdlpPath: join(root, "no-yt-dlp"),
         ffmpegPath: "ffmpeg",
         quickjsPath: null,
-        cacheDir: root,
+        cacheDir: join(root, "cache-of-a-missing-yt-dlp"),
       },
       proxy,
       guard,
