@@ -554,38 +554,46 @@ describe.skipIf(!REAL)("yt-dlp downloads", () => {
     expect(job.error).toContain("404");
   });
 
-  test("no cookie, referer or user agent is on any command line while it downloads", async () => {
-    const { jobs } = setup(50_000);
-    const secrets = ["sid-value-on-no-command-line", "http://b.test/", "Agent-On-No-Command-Line"];
-    const created = await jobs.run((service) =>
-      service.create(
-        request(address("/long.mp4"), {
-          engine: "ytdlp",
-          cookies: [cookie("a.test", "sid", secrets[0] ?? "")],
-          referer: "http://b.test/page",
-          userAgent: secrets[2],
-        }),
-        CREATOR,
-      ),
-    );
-    await jobs.until(created.id, (next) => next.doneBytes > 0);
-    const commandLines = readdirSync("/proc")
-      .filter((pid) => /^\d+$/.test(pid))
-      .flatMap((pid) => {
-        try {
-          return [readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ")];
-        } catch {
-          return [];
-        }
-      });
-    // yt-dlp and what it starts name the test's folder; other processes are not this test's.
-    const ours = commandLines.filter((line) => line.includes(root));
-    expect(ours.some((line) => line.includes("yt-dlp"))).toBe(true);
-    for (const secret of secrets) {
-      expect([secret, ours.some((line) => line.includes(secret))]).toEqual([secret, false]);
-    }
-    await jobs.run((service) => service.remove(created.id, { deleteFile: false }));
-  });
+  // Reads other processes' command lines from /proc, which macOS does not have.
+  test.skipIf(!existsSync("/proc"))(
+    "no cookie, referer or user agent is on any command line while it downloads",
+    async () => {
+      const { jobs } = setup(50_000);
+      const secrets = [
+        "sid-value-on-no-command-line",
+        "http://b.test/",
+        "Agent-On-No-Command-Line",
+      ];
+      const created = await jobs.run((service) =>
+        service.create(
+          request(address("/long.mp4"), {
+            engine: "ytdlp",
+            cookies: [cookie("a.test", "sid", secrets[0] ?? "")],
+            referer: "http://b.test/page",
+            userAgent: secrets[2],
+          }),
+          CREATOR,
+        ),
+      );
+      await jobs.until(created.id, (next) => next.doneBytes > 0);
+      const commandLines = readdirSync("/proc")
+        .filter((pid) => /^\d+$/.test(pid))
+        .flatMap((pid) => {
+          try {
+            return [readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ")];
+          } catch {
+            return [];
+          }
+        });
+      // yt-dlp and what it starts name the test's folder; other processes are not this test's.
+      const ours = commandLines.filter((line) => line.includes(root));
+      expect(ours.some((line) => line.includes("yt-dlp"))).toBe(true);
+      for (const secret of secrets) {
+        expect([secret, ours.some((line) => line.includes(secret))]).toEqual([secret, false]);
+      }
+      await jobs.run((service) => service.remove(created.id, { deleteFile: false }));
+    },
+  );
 
   test("a pause keeps the partial download and a resume continues it", async () => {
     const { downloadDir, jobs, staging } = setup(100_000);
