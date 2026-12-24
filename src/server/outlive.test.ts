@@ -22,6 +22,7 @@ import { JobRepository } from "./ports/JobRepository.ts";
 import {
   type Call,
   call,
+  fakeTools,
   memoryStorage,
   signIn,
   TEST_ADMIN,
@@ -92,6 +93,7 @@ const world = (concurrency: number) => {
       Layer.provide(engine.layer),
       Layer.provide(hostGuardLayer([], async () => [PUBLIC])),
       Layer.provideMerge(memoryStorage),
+      Layer.merge(fakeTools()),
     ),
   );
   cleanups.push(() => runtime.dispose());

@@ -26,6 +26,7 @@ export const AppRoute = Route.union({
   Keys: Route.make("/keys"),
   Settings: Route.make("/settings"),
   SpeedLimit: Route.make("/settings/speed-limit"),
+  Tools: Route.make("/settings/tools"),
   About: Route.make("/settings/about"),
   Setup: Route.make("/setup"),
   NotFound: Route.make("/*"),

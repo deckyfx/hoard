@@ -13,6 +13,7 @@ import { checkHealth, entryOf, handleStopSignals, USAGE } from "./cli/standalone
 import { storageLayer } from "./db/index.ts";
 import { jobsLayer } from "./jobs/index.ts";
 import { Admins } from "./ports/Admins.ts";
+import { toolsLayer } from "./tools/service.ts";
 
 /**
  * `hoard` serves; `hoard key …` and `hoard admin …` manage access and exit; `hoard healthcheck`
@@ -54,13 +55,19 @@ const main = async (args: ReadonlyArray<string>): Promise<void> => {
     envConfig.DATABASE_PATH,
   );
   const runtime = ManagedRuntime.make(
-    jobsLayer({
-      downloadDir: envConfig.DOWNLOAD_DIR,
-      secret,
-      aria2cPath: envConfig.ARIA2C_PATH,
-      allowedHosts: envConfig.ALLOWED_HOSTS,
-      concurrency: envConfig.MAX_CONCURRENT,
-    }).pipe(Layer.provideMerge(storage)),
+    Layer.merge(
+      jobsLayer({
+        downloadDir: envConfig.DOWNLOAD_DIR,
+        secret,
+        aria2cPath: envConfig.ARIA2C_PATH,
+        allowedHosts: envConfig.ALLOWED_HOSTS,
+        concurrency: envConfig.MAX_CONCURRENT,
+      }),
+      // Versions are read once, here, for the Tools page.
+      toolsLayer({
+        aria2: envConfig.ARIA2C,
+      }),
+    ).pipe(Layer.provideMerge(storage)),
   );
   // Build the layers now, so a bad setting stops the start and queued jobs resume.
   await runtime.context();

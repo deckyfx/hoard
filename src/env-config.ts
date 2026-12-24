@@ -1,4 +1,5 @@
-import { resolve } from "node:path";
+import { accessSync, constants, statSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 /** Reads a positive whole number, or fails naming the variable. */
 const positiveInteger = (name: string, fallback: number, max: number): number => {
@@ -8,6 +9,20 @@ const positiveInteger = (name: string, fallback: number, max: number): number =>
     throw new Error(`${name} must be a whole number from 1 to ${max}, got "${value}"`);
   }
   return number;
+};
+
+/**
+ * Whether a regular file is there, through links, and may be run; a broken
+ * link, a folder or a file without the execute bit is not.
+ */
+const runnable = (path: string): boolean => {
+  try {
+    if (!statSync(path).isFile()) return false;
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 /** Typed access to environment variables. */
@@ -45,9 +60,26 @@ class EnvConfig {
     return resolve(Bun.env["DATABASE_PATH"] || "data/hoard.db");
   }
 
-  /** The aria2c program. */
+  /** Where the Docker image keeps Hoard's own copies of its programs. */
+  get TOOLS_IMAGE_DIR(): string {
+    return resolve(Bun.env["TOOLS_IMAGE_DIR"] || "/opt/hoard/tools");
+  }
+
+  /**
+   * The aria2c program, and who chose it: `ARIA2C_PATH` when set; else the
+   * image's copy by its fixed path; else `aria2c` on the `PATH`, which is not
+   * called the image's, as anything could be first on the `PATH`.
+   */
+  get ARIA2C(): { readonly path: string; readonly source: "env" | "image" | "path" } {
+    const chosen = Bun.env["ARIA2C_PATH"];
+    if (chosen) return { path: chosen, source: "env" };
+    const image = join(this.TOOLS_IMAGE_DIR, "aria2", "aria2c");
+    return runnable(image) ? { path: image, source: "image" } : { path: "aria2c", source: "path" };
+  }
+
+  /** The aria2c program to run; see {@link ARIA2C}. */
   get ARIA2C_PATH(): string {
-    return Bun.env["ARIA2C_PATH"] || "aria2c";
+    return this.ARIA2C.path;
   }
 
   /** Hosts downloads may use although they resolve to private addresses. */

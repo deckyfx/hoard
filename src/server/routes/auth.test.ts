@@ -17,6 +17,7 @@ import { Jobs } from "../ports/Jobs.ts";
 import {
   type Call,
   call,
+  fakeTools,
   logText,
   memoryDatabase,
   memoryStorage,
@@ -528,8 +529,9 @@ describe("progress streams of a session", () => {
     maxFailedRechecks?: number,
   ) => {
     const runtime = ManagedRuntime.make(
-      Layer.merge(
+      Layer.mergeAll(
         storage,
+        fakeTools(),
         Layer.succeed(Jobs, {
           create: () => Effect.die("unused"),
           get: () => Effect.succeed(job),
@@ -826,8 +828,9 @@ describe("progress streams and a second connection to the database", () => {
 
   const fixtureOverFile = (path: string) => {
     const runtime = ManagedRuntime.make(
-      Layer.merge(
+      Layer.mergeAll(
         storageLayer(path),
+        fakeTools(),
         Layer.succeed(Jobs, {
           create: () => Effect.die("unused"),
           get: () => Effect.succeed(streamJob),

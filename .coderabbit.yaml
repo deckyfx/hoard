@@ -354,6 +354,14 @@ reviews:
         keeps moving and redrawn per job, so a restart never animates backwards. The row menu opens with `popovertarget` because the
         test host drives only that. Dates in tests are local calendar days, never UTC
         instants, so the suite passes in any timezone.
+    - path: "src/server/tools/**"
+      instructions: >-
+        The Tools page's version checks are diagnostics, read once at start. Accepted by
+        design: TOOLS_IMAGE_DIR describes the image's own layout (default /opt/hoard/tools); an
+        operator who points it at a folder of their own owns what is in it, and the page calls
+        those copies the image's. The Tools check and the aria2 engine each run aria2c
+        --version once at start, possibly at the same time; a launcher that refuses a second
+        concurrent version call is not supported. Do not report these.
     - path: "src/scripts/e2e/**"
       instructions: >-
         This is an end-to-end test harness, not production code. It intentionally spawns the

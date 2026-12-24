@@ -6,7 +6,7 @@ import { Locator, TestHost } from "effect/ui/testing";
 
 import type { Job, JobState } from "../../../domain/Job.ts";
 import { Jobs } from "../../../server/ports/Jobs.ts";
-import { memoryStorage } from "../../../server/testing.ts";
+import { fakeTools, memoryStorage } from "../../../server/testing.ts";
 import { PENDING, SAVED, testBrowser, type Setup } from "../../testing.ts";
 import { DownloadWindow, windowProps } from "./DownloadWindow.ts";
 
@@ -38,7 +38,7 @@ const oneJob = (state: JobState) => {
   };
   const unused = Effect.die("unused");
   return ManagedRuntime.make(
-    Layer.merge(
+    Layer.mergeAll(
       Layer.succeed(Jobs, {
         create: () => unused,
         get: () => Effect.succeed(job),
@@ -50,6 +50,7 @@ const oneJob = (state: JobState) => {
         watch: () => Stream.make(job),
       }),
       memoryStorage,
+      fakeTools(),
     ),
   );
 };

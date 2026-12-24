@@ -20,6 +20,7 @@ import { GetSettings } from "./settings/queries/GetSettings.ts";
 import { SettingsApi } from "./settings/services/SettingsApi.ts";
 import { GetSession } from "./session/queries/GetSession.ts";
 import { SessionApi, SessionState } from "./session/services/SessionApi.ts";
+import { ToolsPage } from "./tools/components/ToolsPage.ts";
 import { isSignedOut } from "./shared/request.ts";
 import { pushSample } from "./shared/Sparkline.ts";
 import type { ApiError } from "../domain/ApiError.ts";
@@ -317,6 +318,7 @@ export const ShellNoDeps = Html.component({
               // `/settings` shows the speed limit until the app replaces the address.
               Settings: () => SpeedLimit(h, { key: "speed-limit", onEmit: pageEvents }),
               SpeedLimit: () => SpeedLimit(h, { key: "speed-limit", onEmit: pageEvents }),
+              Tools: () => ToolsPage(h, { key: "tools", onEmit: pageEvents }),
               About: () => AboutPage(h, { key: "about", onEmit: pageEvents }),
               // The app shows the wizard before it ever draws the shell for this route.
               Setup: () => null,

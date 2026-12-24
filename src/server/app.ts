@@ -8,6 +8,7 @@ import { type ApiRuntime, makeAccess, type RouteOptions } from "./routes/access.
 import { accountRoutes, sessionRoutes } from "./routes/auth.ts";
 import { jobRoutes } from "./routes/jobs.ts";
 import { settingsRoutes } from "./routes/settings.ts";
+import { toolRoutes } from "./routes/tools.ts";
 import { VERSION } from "./version.ts";
 
 /** Settings of the app; tests shorten the timings. */
@@ -32,6 +33,7 @@ export const createApp = (
       .use(accountRoutes(access))
       .use(jobRoutes(access))
       .use(settingsRoutes(access))
+      .use(toolRoutes(access))
       // Unknown API paths must not fall through to the web page.
       .get("/api/*", ({ status }) => status(404, { error: "Not found" }))
       .get("/", page)
