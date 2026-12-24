@@ -55,6 +55,19 @@ const readCapped = async (reader: ReadableStreamDefaultReader<Uint8Array>): Prom
   return text + decoder.decode();
 };
 
+/**
+ * Kills a version command and everything it started, such as a background
+ * child a wrapper left behind. The group may already be gone.
+ */
+const stopGroup = (child: Bun.Subprocess): void => {
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    // Nothing left in the group.
+  }
+  child.kill("SIGKILL");
+};
+
 /** A line of output fit to quote: no control characters, and not too long. */
 const quotable = (line: string): string => {
   const plain = line.replace(/[\u0000-\u001f\u007f]/g, " ").trim();
@@ -94,6 +107,8 @@ export const probeVersion = async (
     child = Bun.spawn([program, ...spec.versionArgs], {
       stdio: ["ignore", "pipe", "ignore"],
       env: childEnvironment(),
+      // Its own process group, so a timeout can stop everything it started.
+      detached: true,
     });
   } catch (error) {
     const code =
@@ -115,7 +130,7 @@ export const probeVersion = async (
     const answer = await Promise.race([Promise.all([readCapped(reader), child.exited]), deadline]);
     if (answer === "timeout") {
       // Neither is awaited: whatever holds the output must not hold the start.
-      child.kill("SIGKILL");
+      stopGroup(child);
       reader.cancel().catch(() => undefined);
       return {
         status: "broken",
