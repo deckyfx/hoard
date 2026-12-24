@@ -20,7 +20,53 @@ export const LOOKUP_LIMITS = {
   heights: 20,
   subtitles: 100,
   subtitleNameLength: 100,
+  uploaderLength: 200,
+  contentTypeLength: 100,
+  /** How long the probe of a direct file may take, through the guard proxy. */
+  probeSeconds: 10,
 } as const;
+
+/**
+ * One height a page offers, with what the download would most likely get:
+ * yt-dlp's size of the formats it would pick (video and sound together), and
+ * the container they would be saved in. Each is `null` when the site does not say.
+ */
+export const ResolvedQuality = Schema.Struct({
+  height: Schema.Finite,
+  /** Bytes, from yt-dlp's `filesize` or `filesize_approx`; never guessed from a bitrate. */
+  bytes: Schema.NullOr(Schema.Finite),
+  /** `mp4` for H.264 with AAC (or no sound), else `mkv`; `null` when the codecs are unknown. */
+  container: Schema.NullOr(Schema.Literals(["mp4", "mkv"])),
+});
+
+/** Decoded form of {@link ResolvedQuality}. */
+export type ResolvedQuality = typeof ResolvedQuality.Type;
+
+/** What "Audio only" would save. */
+export const ResolvedAudio = Schema.Struct({
+  bytes: Schema.NullOr(Schema.Finite),
+  /** The file's extension, such as `m4a` or `opus`; `null` when unknown. */
+  ext: Schema.NullOr(Schema.String),
+});
+
+/** Decoded form of {@link ResolvedAudio}. */
+export type ResolvedAudio = typeof ResolvedAudio.Type;
+
+/**
+ * A direct file, as one small request for its first byte through the guard
+ * proxy found it. Each value is `null` when the server did not say.
+ */
+export const ResolvedFile = Schema.Struct({
+  /** The host it is served from, after redirects. */
+  host: Schema.String,
+  sizeBytes: Schema.NullOr(Schema.Finite),
+  contentType: Schema.NullOr(Schema.String),
+  /** Whether the server answered a range request, so a pause resumes where it stopped. */
+  resumable: Schema.NullOr(Schema.Boolean),
+});
+
+/** Decoded form of {@link ResolvedFile}. */
+export type ResolvedFile = typeof ResolvedFile.Type;
 
 /** A subtitle track a page has. */
 export const ResolvedSubtitle = Schema.Struct({
@@ -44,18 +90,29 @@ export const Resolved = Schema.Struct({
   engine: Engine,
   /** The page's title; empty when it has none. */
   title: Schema.String,
+  /** The channel or uploader; `null` when the site does not say. */
+  uploader: Schema.NullOr(Schema.String),
   /** Whole seconds; `null` when unknown. */
   durationSeconds: Schema.NullOr(Schema.Finite),
   /** An http(s) address of a picture of it; `null` when there is none. */
   thumbnail: Schema.NullOr(Schema.String),
   /** The video heights it comes in, tallest first; empty when the site does not say. */
   heights: Schema.Array(Schema.Finite),
+  /** {@link heights} with their estimated sizes and containers, in the same order. */
+  qualities: Schema.Array(ResolvedQuality),
   /** Whether it has sound, so "Sound only" makes sense. */
   hasAudio: Schema.Boolean,
+  /** What "Audio only" would save; `null` when it has no sound or is a file. */
+  audio: Schema.NullOr(ResolvedAudio),
   /** Given ones first, then automatic ones. */
   subtitles: Schema.Array(ResolvedSubtitle),
   /** A file name for it, with the extension it would be saved with; empty when there is none. */
   suggestedName: Schema.String,
+  /**
+   * For a direct file (`engine` `aria2`) from `POST /api/jobs/resolve`: what a
+   * probe of it found. `null` for a page, and when settling an `auto` job.
+   */
+  file: Schema.NullOr(ResolvedFile),
 });
 
 /** Decoded form of {@link Resolved}. */

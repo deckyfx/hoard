@@ -1,112 +1,39 @@
 /**
- * The add dialog: an address, how to download it (Auto, which the server looks
- * up when the job starts, a direct file, or a page of a streaming site with
- * what to take from it), an optional file name and tags,
- * and the server's answer. A child of the downloads page that owns its form: what was
- * typed, the request in flight and the refusal. The page opens it and hears
- * when it closes or adds.
+ * The add dialog, in two steps. Step 1 asks only for the address; Continue
+ * looks it up on the server. Step 2 shows what it is: a page with media
+ * (Download video) with what to take from it, or a file (Download file) with
+ * its size and whether it resumes, then the name and tags. Back returns to
+ * step 1 with the address as typed. A child of the downloads page that owns
+ * its form: what was typed, the requests in flight and the refusals. The page
+ * opens it and hears when it closes or adds.
  */
 import { Effect, Layer, Option, Schema } from "effect";
-import { Command, Component, UiSchema, Validation } from "effect/ui";
+import { Command, Component } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { FormFocusInvalid } from "effect/ui/kit";
 
-import { Job, JobEngine, LIMITS, MAX_HEIGHTS, Media } from "../../../domain/Job.ts";
-import { dialogActions, modalDialog } from "../../../ui/Dialog.ts";
+import { JobEngine, Media, MEDIA_LIMITS } from "../../../domain/Job.ts";
+import { dialogActions, dialogTitle, modalDialog } from "../../../ui/Dialog.ts";
 import { field, firstError } from "../../../ui/form.ts";
 import { button } from "../../../ui/IconButton.ts";
 import { liveRegion, Notice } from "../../../ui/Notice.ts";
-import { HINT, INPUT, LABEL } from "../../../ui/tokens.ts";
+import { HINT, INPUT } from "../../../ui/tokens.ts";
 import { parseTags } from "../list.ts";
 import { ListJobs } from "../queries/ListJobs.ts";
 import { JobsApi } from "../services/JobsApi.ts";
+import { fileDetails, videoDetails } from "../views/AddDetails.ts";
+import {
+  AddFormEvents,
+  AddFormMessage,
+  AddModel,
+  AddNotice,
+  AddValidation,
+  downloadLabel,
+  mediaOf,
+  stemOf,
+} from "./addModel.ts";
 
-/** Rules of the add form. */
-export const AddValidation = Validation.make(
-  {
-    url: {
-      required: "Enter an address",
-      rules: [
-        [
-          (url) => /^https?:\/\/\S+$/i.test(url.trim()) && URL.canParse(url.trim()),
-          "Start with https:// or http://, such as https://example.com/file.iso",
-        ],
-      ],
-    },
-    fileName: {
-      rules: [
-        [
-          (name) => name.trim().length <= LIMITS.fileNameLength,
-          `At most ${LIMITS.fileNameLength} characters`,
-        ],
-      ],
-    },
-    tags: {
-      rules: [
-        [(text) => parseTags(text).length <= 32, "At most 32 tags"],
-        [
-          (text) => parseTags(text).every((tag) => tag.length <= LIMITS.tagLength),
-          `Each tag at most ${LIMITS.tagLength} characters`,
-        ],
-      ],
-    },
-  },
-  { mode: "onBlur" },
-);
-
-/** The fields of the add form. */
-export const FieldName = Schema.Literals(["url", "fileName", "tags"]);
-
-/** How to download: the engine, and for a streaming site what to take. Kept from one add to the next. */
-export const AddChoice = Schema.Struct({
-  engine: JobEngine,
-  kind: Media.fields.kind,
-  maxHeight: Media.fields.maxHeight,
-});
-
-/** Decoded form of {@link AddChoice}. */
-export type AddChoice = typeof AddChoice.Type;
-
-/** Auto, until the user picks how. */
-const FIRST_CHOICE: AddChoice = { engine: "auto", kind: "video", maxHeight: null };
-
-/** Facts the add dialog reacts to. */
-export const AddFormMessage = UiSchema.TaggedEnum({
-  ChangedField: { name: FieldName, value: Schema.String },
-  ChoseEngine: { engine: JobEngine },
-  ChoseKind: { kind: Media.fields.kind },
-  ChoseHeight: { maxHeight: Media.fields.maxHeight },
-  LeftField: { name: FieldName },
-  ClosedDialog: {},
-  SubmittedForm: {},
-  SucceededAddJob: { job: Job },
-  FailedAddJob: { status: Schema.Finite, reason: Schema.String },
-});
-
-/** Decoded form of {@link AddFormMessage}. */
-export type AddFormMessage = typeof AddFormMessage.Type;
-
-/** What the dialog tells the page. */
-export const AddFormEvents = UiSchema.TaggedEnum({
-  /** Closed without adding; what was typed is kept for next time. */
-  Closed: {},
-  Added: { job: Job },
-  LostSession: {},
-});
-
-/** What the dialog says after a try. */
-export const AddNotice = UiSchema.TaggedEnum({
-  Idle: {},
-  Refused: { reason: Schema.String },
-});
-
-/** The dialog's Model. */
-export const AddModel = Schema.Struct({
-  form: AddValidation.State,
-  choice: AddChoice,
-  adding: Schema.Boolean,
-  notice: AddNotice,
-});
+export { AddFormEvents, AddFormMessage, AddModel, AddNotice, AddValidation } from "./addModel.ts";
 
 /** Adds a download. The list refetches after it. */
 export class AddJob extends Command.Service<AddJob>()("downloads/AddJob", {
@@ -135,238 +62,86 @@ export class AddJob extends Command.Service<AddJob>()("downloads/AddJob", {
   );
 }
 
+/** Looks the address up on the server: what it is, and what can be taken from it. */
+export class LookUpAddress extends Command.Service<LookUpAddress>()("downloads/LookUpAddress", {
+  args: { url: Schema.String },
+  success: AddFormMessage,
+}) {
+  /** Runs through {@link JobsApi}. */
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* JobsApi;
+      return ({ url }) =>
+        api.resolve(url).pipe(
+          Effect.match({
+            onSuccess: (resolved) => AddFormMessage.SucceededLookup({ url, resolved }),
+            onFailure: ({ status, reason }) => AddFormMessage.FailedLookup({ status, reason }),
+          }),
+        );
+    }),
+  );
+}
+
 /** Root of the add form, to focus its first invalid field. */
 export const AddFormRef = Html.ref("AddForm", "form");
 
 const blank = AddValidation.init({ url: "", fileName: "", tags: "" });
 
-/** One field of the form: what it is called, hints at, and takes. */
-interface FieldSpec {
-  readonly name: typeof FieldName.Type;
-  readonly label: string;
-  readonly hint: string | null;
-  readonly attrs: Readonly<Record<string, string>>;
-}
+/** The dialog's Model before anything is typed. */
+const fresh: AddModel = {
+  form: blank,
+  step: "address",
+  looking: false,
+  resolved: null,
+  kind: null,
+  height: null,
+  subtitles: [],
+  moreOpen: false,
+  adding: false,
+  notice: AddNotice.Idle(),
+};
 
-/** What each field is called, hints at, and takes, for a direct file. */
-const FIELDS: ReadonlyArray<FieldSpec> = [
-  {
+/** The address field of step 1. */
+const addressField = (h: Html.H<AddFormMessage>, model: AddModel) => {
+  const { fields } = AddValidation.validate(model.form);
+  return field(h, {
     name: "url",
     label: "Address",
-    hint: null,
-    attrs: {
-      type: "url",
-      required: "",
-      inputmode: "url",
-      autocomplete: "off",
-      spellcheck: "false",
-      autocapitalize: "none",
-      autocorrect: "off",
-      enterkeyhint: "go",
-      autofocus: "",
-      placeholder: "https://example.com/file.iso",
-    },
-  },
-  {
-    name: "fileName",
-    label: "File name (optional)",
-    hint: "Left empty, the name comes from the address.",
-    attrs: {
-      type: "text",
-      autocomplete: "off",
-      spellcheck: "false",
-      autocapitalize: "none",
-      enterkeyhint: "go",
-      maxlength: String(LIMITS.fileNameLength),
-      placeholder: "file.iso",
-    },
-  },
-  {
-    name: "tags",
-    label: "Tags (optional)",
-    hint: "Separate tags with commas, such as linux, iso.",
-    attrs: {
-      type: "text",
-      autocomplete: "off",
-      spellcheck: "false",
-      autocapitalize: "none",
-      enterkeyhint: "go",
-      placeholder: "linux, iso",
-    },
-  },
-];
-
-/** The fields for a streaming site: the address is a page, the name comes from its title. */
-const STREAMING_FIELDS: ReadonlyArray<FieldSpec> = FIELDS.map((spec) => {
-  if (spec.name === "url") {
-    return { ...spec, attrs: { ...spec.attrs, placeholder: "https://www.youtube.com/watch?v=…" } };
-  }
-  if (spec.name === "fileName") {
-    return {
-      ...spec,
-      hint: "Left empty, the name comes from the video's title. The extension is set when it is saved.",
-      attrs: { ...spec.attrs, placeholder: "My video" },
-    };
-  }
-  return spec;
-});
-
-/** The fields for Auto: an address of either kind. */
-const AUTO_FIELDS: ReadonlyArray<FieldSpec> = FIELDS.map((spec) => {
-  if (spec.name === "url") {
-    return { ...spec, attrs: { ...spec.attrs, placeholder: "https://…" } };
-  }
-  if (spec.name === "fileName") {
-    return {
-      ...spec,
-      hint: "Left empty, the name comes from the file or the video's title.",
-      attrs: { ...spec.attrs, placeholder: "" },
-    };
-  }
-  return spec;
-});
-
-/** The fields for each way of downloading. */
-const FIELDS_OF: Readonly<Record<JobEngine, ReadonlyArray<FieldSpec>>> = {
-  auto: AUTO_FIELDS,
-  aria2: FIELDS,
-  ytdlp: STREAMING_FIELDS,
-};
-
-/** One radio and its label, after it. */
-const option = (
-  h: Html.H<AddFormMessage>,
-  group: string,
-  value: string,
-  label: string,
-  checked: boolean,
-  chosen: AddFormMessage,
-) => {
-  const id = h.id(group, value);
-  return h.div
-    .key(value)
-    .class("flex items-center gap-2.5")
-    .children(
+    hint: "A page of a video site, or a file. Hoard looks it up first, then shows what it found.",
+    hintClass: `text-xs ${HINT}`,
+    error: firstError(fields.url),
+    className: "min-w-0 space-y-1.5",
+    control: (wiring) =>
       h.input
-        .class("size-4 shrink-0")
-        .attrs({ id, type: "radio", name: `add-${group}`, value })
-        .checked(checked)
-        .on("change", () => chosen),
-      h.label.class("text-sm").attr("for", id).children(label),
-    );
+        .class(INPUT)
+        .attrs({
+          ...wiring,
+          name: "url",
+          type: "url",
+          required: "",
+          inputmode: "url",
+          autocomplete: "off",
+          spellcheck: "false",
+          autocapitalize: "none",
+          autocorrect: "off",
+          enterkeyhint: "go",
+          autofocus: "",
+          placeholder: "https://…",
+          "aria-busy": model.looking ? "true" : undefined,
+        })
+        .value(fields.url.value)
+        .on("input", ({ value }) => AddFormMessage.ChangedField({ name: "url", value }))
+        .on("blur", AddFormMessage.LeftField({ name: "url" })),
+  });
 };
 
-/**
- * How to download: Auto, a direct file, or a streaming site with what to take
- * from it and the highest quality. Locked while the request is in flight.
- */
-const choices = (h: Html.H<AddFormMessage>, model: typeof AddModel.Type) => {
-  const { engine, kind, maxHeight } = model.choice;
-  const locked = model.adding ? "" : undefined;
-  const qualityHint = h.id("quality-hint");
-  const engineHint = h.id("engine-hint");
-  return h.div.class("space-y-4").children(
-    h.fieldset
-      .class("space-y-2 disabled:opacity-60")
-      .attrs({ disabled: locked, "aria-describedby": engine === "auto" ? engineHint : undefined })
-      .children(
-        h.legend.class(`${LABEL} mb-1.5`).children("Download with"),
-        option(
-          h,
-          "engine",
-          "auto",
-          "Auto",
-          engine === "auto",
-          AddFormMessage.ChoseEngine({ engine: "auto" }),
-        ),
-        option(
-          h,
-          "engine",
-          "aria2",
-          "Direct file",
-          engine === "aria2",
-          AddFormMessage.ChoseEngine({ engine: "aria2" }),
-        ),
-        option(
-          h,
-          "engine",
-          "ytdlp",
-          "Streaming site, such as YouTube",
-          engine === "ytdlp",
-          AddFormMessage.ChoseEngine({ engine: "ytdlp" }),
-        ),
-        engine !== "auto"
-          ? null
-          : h.p
-              .key("engine-hint")
-              .class(`text-xs ${HINT}`)
-              .attr("id", engineHint)
-              .children(
-                "Hoard looks the address up as the download starts: a video page takes the best video with its sound, anything else is fetched as a file.",
-              ),
-      ),
-    engine !== "ytdlp"
-      ? null
-      : h.fieldset
-          .key("kind")
-          .class("space-y-2 disabled:opacity-60")
-          .attr("disabled", locked)
-          .children(
-            h.legend.class(`${LABEL} mb-1.5`).children("Take"),
-            option(
-              h,
-              "kind",
-              "video",
-              "Video with sound",
-              kind === "video",
-              AddFormMessage.ChoseKind({ kind: "video" }),
-            ),
-            option(
-              h,
-              "kind",
-              "audio",
-              "Sound only, for music",
-              kind === "audio",
-              AddFormMessage.ChoseKind({ kind: "audio" }),
-            ),
-          ),
-    engine !== "ytdlp" || kind !== "video"
-      ? null
-      : h.fieldset
-          .key("quality")
-          .class("space-y-2 disabled:opacity-60")
-          .attrs({ disabled: locked, "aria-describedby": qualityHint })
-          .children(
-            h.legend.class(`${LABEL} mb-1.5`).children("Highest quality"),
-            h.div.class("flex flex-wrap gap-x-5 gap-y-2").children(
-              option(
-                h,
-                "quality",
-                "best",
-                "Best",
-                maxHeight === null,
-                AddFormMessage.ChoseHeight({ maxHeight: null }),
-              ),
-              MAX_HEIGHTS.map((height) =>
-                option(
-                  h,
-                  "quality",
-                  String(height),
-                  `${height}p`,
-                  maxHeight === height,
-                  AddFormMessage.ChoseHeight({ maxHeight: height }),
-                ),
-              ),
-            ),
-            h.p
-              .class(`text-xs ${HINT}`)
-              .attr("id", qualityHint)
-              .children(
-                "Up to 1080p is saved as MP4. Above that, a site may only have formats saved as MKV.",
-              ),
-          ),
-  );
-};
+/** The dialog's title on each step. */
+const titleOf = (model: AddModel): string =>
+  model.resolved === null
+    ? "Add a download"
+    : model.resolved.engine === "aria2"
+      ? "Download file"
+      : "Download video";
 
 /** The dialog, without its Layers, for tests. */
 export const AddFormNoDeps = Html.component({
@@ -375,117 +150,203 @@ export const AddFormNoDeps = Html.component({
   model: AddModel,
   message: AddFormMessage,
   events: AddFormEvents,
-  // A saved `adding` would wait for a request that is not running after Back.
-  restore: (model) => ({ ...model, adding: false, notice: AddNotice.Idle() }),
+  // A saved request in flight would wait for one that is not running after Back.
+  restore: (model) => ({ ...model, looking: false, adding: false, notice: AddNotice.Idle() }),
 }).make({
-  init: () => ({ form: blank, choice: FIRST_CHOICE, adding: false, notice: AddNotice.Idle() }),
+  init: () => fresh,
   update: {
+    // While a lookup or an add runs, what is typed is put back: the request is for the old values.
     ChangedField: ($, { name, value }) =>
-      $.evolve({ form: AddValidation.change(name, value), notice: () => AddNotice.Idle() }),
-    ChoseEngine: ($, { engine }) =>
-      $.evolve({ choice: (choice) => ({ ...choice, engine }), notice: () => AddNotice.Idle() }),
-    ChoseKind: ($, { kind }) => $.evolve({ choice: (choice) => ({ ...choice, kind }) }),
-    ChoseHeight: ($, { maxHeight }) => $.evolve({ choice: (choice) => ({ ...choice, maxHeight }) }),
+      $.model.looking || $.model.adding
+        ? $.model
+        : $.evolve({ form: AddValidation.change(name, value), notice: () => AddNotice.Idle() }),
     LeftField: ($, { name }) => $.evolve({ form: AddValidation.blur(name) }),
-    // Closing keeps what was typed, unless it is being sent; the next opening starts without
-    // the last answer.
+    // Closing keeps what was typed, unless it is being sent.
+    // The answer goes too: the page may have changed by the next opening, which starts on step 1.
     ClosedDialog: ($) =>
+      $.model.adding || $.model.looking
+        ? $.model
+        : $.evolve({
+            step: "address",
+            resolved: () => null,
+            notice: () => AddNotice.Idle(),
+          }).emit(AddFormEvents.Closed()),
+    SubmittedAddress: ($) => {
+      if ($.model.looking) return $.model;
+      const form = AddValidation.submit($.model.form);
+      return Option.match(AddValidation.validate(form).value, {
+        onNone: () =>
+          $.evolve({ form: () => form }).run(FormFocusInvalid.make({ ref: AddFormRef })),
+        onSome: ({ url }) =>
+          $.evolve({ form: () => form, looking: true, notice: () => AddNotice.Idle() }).run(
+            LookUpAddress.make({ url: url.trim() }),
+          ),
+      });
+    },
+    // The answer fills the name with what the server suggests; what was chosen before goes,
+    // as the address may be another one now.
+    SucceededLookup: ($, { url, resolved }) => {
+      const { fields } = AddValidation.validate($.model.form);
+      const suggested =
+        resolved.engine === "aria2" ? resolved.suggestedName : stemOf(resolved.suggestedName);
+      return $.evolve({
+        looking: false,
+        step: "details",
+        resolved: () => resolved,
+        kind: () => null,
+        height: () => null,
+        subtitles: () => [],
+        moreOpen: fields.tags.value.trim() !== "",
+        form: () => AddValidation.init({ url, fileName: suggested, tags: fields.tags.value }),
+      });
+    },
+    FailedLookup: ($, { status, reason }) =>
+      status === 401
+        ? $.evolve({ looking: false }).emit(AddFormEvents.LostSession())
+        : $.evolve({ looking: false, notice: () => AddNotice.Refused({ reason }) }),
+    ClickedBack: ($) =>
       $.model.adding
         ? $.model
-        : $.evolve({ notice: () => AddNotice.Idle() }).emit(AddFormEvents.Closed()),
+        : $.evolve({ step: "address", resolved: () => null, notice: () => AddNotice.Idle() }),
+    ChoseKind: ($, { kind }) => $.evolve({ kind: () => kind }),
+    ToggledMore: ($, { open }) => $.evolve({ moreOpen: open }),
+    ChoseHeight: ($, { height }) => $.evolve({ height: () => height }),
+    ToggledSubtitle: ($, { lang, auto }) =>
+      $.evolve({
+        subtitles: (chosen) =>
+          chosen.some((one) => one.lang === lang && one.auto === auto)
+            ? chosen.filter((one) => one.lang !== lang || one.auto !== auto)
+            : chosen.length >= MEDIA_LIMITS.subtitles
+              ? chosen
+              : [...chosen, { lang, auto }],
+      }),
     SubmittedForm: ($) => {
+      const resolved = $.model.resolved;
+      if (resolved === null || $.model.adding) return $.model;
       const form = AddValidation.submit($.model.form);
       return Option.match(AddValidation.validate(form).value, {
         onNone: () =>
           $.evolve({ form: () => form }).run(FormFocusInvalid.make({ ref: AddFormRef })),
         onSome: ({ url, fileName, tags }) =>
-          $.model.adding
-            ? $.model
-            : $.evolve({ form: () => form, adding: true, notice: () => AddNotice.Idle() }).run(
-                AddJob.make({
-                  url,
-                  fileName: fileName ?? "",
-                  tags: parseTags(tags ?? ""),
-                  engine: $.model.choice.engine,
-                  media:
-                    $.model.choice.engine === "ytdlp"
-                      ? { kind: $.model.choice.kind, maxHeight: $.model.choice.maxHeight }
-                      : null,
-                }),
-              ),
+          $.evolve({ form: () => form, adding: true, notice: () => AddNotice.Idle() }).run(
+            AddJob.make({
+              url,
+              fileName: fileName ?? "",
+              tags: parseTags(tags ?? ""),
+              engine: resolved.engine,
+              media: resolved.engine === "ytdlp" ? mediaOf($.model, resolved, url) : null,
+            }),
+          ),
       });
     },
     SucceededAddJob: ($, { job }) =>
-      $.evolve({ form: () => blank, adding: false }).emit(AddFormEvents.Added({ job })),
+      $.evolve({
+        form: () => blank,
+        step: "address",
+        looking: false,
+        resolved: () => null,
+        kind: () => null,
+        height: () => null,
+        subtitles: () => [],
+        moreOpen: false,
+        adding: false,
+        notice: () => AddNotice.Idle(),
+      }).emit(AddFormEvents.Added({ job })),
     FailedAddJob: ($, { status, reason }) =>
       status === 401
         ? $.evolve({ adding: false }).emit(AddFormEvents.LostSession())
         : $.evolve({ adding: false, notice: () => AddNotice.Refused({ reason }) }),
   },
   view: (h, model) => {
+    const titleId = h.id("add-title");
+    const resolved = model.step === "details" ? model.resolved : null;
     const { fields } = AddValidation.validate(model.form);
-    const specs = FIELDS_OF[model.choice.engine];
-    /** One text field of the form. */
-    const textField = ({ name, label, hint, attrs }: FieldSpec) =>
-      field(h, {
-        name,
-        label,
-        hint,
-        hintClass: `text-xs ${HINT}`,
-        error: firstError(fields[name]),
-        className: "min-w-0 space-y-1.5",
-        control: (wiring) =>
-          h.input
-            .class(INPUT)
-            .attrs({
-              ...attrs,
-              ...wiring,
-              name,
-              readonly: model.adding ? "" : undefined,
-            })
-            .value(fields[name].value)
-            .on("input", ({ value }) => AddFormMessage.ChangedField({ name, value }))
-            .on("blur", AddFormMessage.LeftField({ name })),
-      }).key(name);
+    const url = fields.url.value.trim();
     return modalDialog(h, {
-      titleId: h.id("add-title"),
-      title: "Add a download",
+      titleId,
+      // Drawn in the header below, so it stays in sight while the body scrolls.
+      title: null,
       open: h.props.open,
       onClose: AddFormMessage.ClosedDialog(),
-      className: "add-dialog",
+      className: resolved === null ? "add-dialog" : "add-dialog add-dialog-wide",
     }).children(
+      h.div
+        .class("add-head")
+        .children(
+          dialogTitle(h, titleId, titleOf({ ...model, resolved }), AddFormMessage.ClosedDialog()),
+          resolved === null
+            ? null
+            : h.p
+                .class("mt-1 truncate font-mono text-xs text-slate-600 dark:text-slate-400")
+                .attrs({ title: url, "data-address": "" })
+                .children(url),
+        ),
       h.form
         .ref(AddFormRef)
-        .class("mt-4 space-y-4")
-        .attrs({ novalidate: "", "aria-labelledby": h.id("add-title") })
-        .on("submit", AddFormMessage.SubmittedForm())
+        .class("add-form")
+        .attrs({ novalidate: "", "aria-labelledby": titleId })
+        .on(
+          "submit",
+          resolved === null ? AddFormMessage.SubmittedAddress() : AddFormMessage.SubmittedForm(),
+        )
         .children(
-          // The address first, then how to download it, then the name and tags.
-          specs.filter((spec) => spec.name === "url").map(textField),
-          choices(h, model),
-          specs.filter((spec) => spec.name !== "url").map(textField),
-          // Always in the dialog, so screen readers hear what appears in it.
-          liveRegion(h, "status").children(
-            AddNotice.match(model.notice, {
-              Idle: () => null,
-              Refused: ({ reason }) => Notice(h, "danger").children(reason),
-            }),
+          h.div.class("add-body @container space-y-4").children(
+            resolved === null
+              ? addressField(h, model)
+              : resolved.engine === "aria2"
+                ? fileDetails(h, model, resolved, url)
+                : videoDetails(h, model, resolved, url),
+            // Always in the dialog, so screen readers hear what appears in it.
+            liveRegion(h, "status").children(
+              AddNotice.match(model.notice, {
+                Idle: () => null,
+                Refused: ({ reason }) => Notice(h, "danger").children(reason),
+              }),
+            ),
           ),
-          dialogActions(h, "pt-2").children(
+          // Each button keeps its own element: one reused as another (Cancel as the next step's
+          // submit) would take the click's default action, and submit the form as it closes.
+          dialogActions(h, "add-foot").children(
+            resolved === null
+              ? null
+              : button(h, {
+                  kind: "text",
+                  key: "back",
+                  label: "Back",
+                  disabled: model.adding,
+                  onClick: AddFormMessage.ClickedBack(),
+                  className: "mr-auto",
+                }),
             button(h, {
               kind: "text",
+              key: "cancel",
               label: "Cancel",
               onClick: AddFormMessage.ClosedDialog(),
             }),
-            button(h, {
-              kind: "icon-text",
-              tone: "primary",
-              type: "submit",
-              label: "Add download",
-              busyLabel: "Adding…",
-              icon: "add",
-              busy: model.adding,
-            }),
+            resolved === null
+              ? button(h, {
+                  kind: "icon-text",
+                  tone: "primary",
+                  type: "submit",
+                  key: "continue",
+                  label: "Continue",
+                  busyLabel: "Looking it up…",
+                  icon: "next",
+                  busy: model.looking,
+                })
+              : button(h, {
+                  kind: "icon-text",
+                  tone: "primary",
+                  type: "submit",
+                  key: "download",
+                  label:
+                    resolved.engine === "aria2"
+                      ? "Start download"
+                      : downloadLabel(mediaOf(model, resolved, url), resolved),
+                  busyLabel: "Adding…",
+                  icon: "download",
+                  busy: model.adding,
+                }),
           ),
         ),
     );
@@ -494,5 +355,7 @@ export const AddFormNoDeps = Html.component({
 
 /** The add dialog with its Layers. The root provides the Eden client. */
 export const AddForm = AddFormNoDeps.pipe(
-  Component.provide(AddJob.layer.pipe(Layer.provide(JobsApi.layer))),
+  Component.provide(
+    Layer.mergeAll(AddJob.layer, LookUpAddress.layer).pipe(Layer.provide(JobsApi.layer)),
+  ),
 );

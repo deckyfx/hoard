@@ -17,5 +17,14 @@ export class PageLookup extends Context.Service<
     resolve(
       request: ResolveRequest,
     ): Effect.Effect<Resolved, LookupFailed | LookupBusy | UrlRefused>;
+    /**
+     * {@link resolve} for a person choosing what to download: a file is also
+     * probed for its size, type, host and whether it resumes, and an address
+     * yt-dlp knows nothing about (or a yt-dlp that cannot start) is answered
+     * as a file, as an `auto` job takes it, rather than refused.
+     */
+    inspect(
+      request: ResolveRequest,
+    ): Effect.Effect<Resolved, LookupFailed | LookupBusy | UrlRefused>;
   }
 >()("hoard/PageLookup") {}

@@ -13,6 +13,8 @@ import {
   LookupBusy,
   LookupFailed,
   type Resolved,
+  type ResolvedAudio,
+  type ResolvedQuality,
   type ResolvedSubtitle,
   type ResolveRequest,
 } from "../../domain/Resolve.ts";
@@ -23,6 +25,7 @@ import type { PageLookup } from "../ports/PageLookup.ts";
 import { childEnvironment } from "./aria2.ts";
 import { openCookieFile, openPrivateFile } from "./cookieFile.ts";
 import type { GuardProxy } from "./guardProxy.ts";
+import { type Probed, probeFile } from "./probe.ts";
 import {
   absoluteOptions,
   baseArguments,
@@ -135,6 +138,105 @@ const fileNameIn = (address: string): string => {
   }
 };
 
+/** yt-dlp's size of one format, exact or approximate; never computed from a bitrate. */
+const sizeOf = (format: Readonly<Record<string, unknown>>): number | null =>
+  positive(format["filesize"]) ?? positive(format["filesize_approx"]);
+
+/** A codec yt-dlp names, or `null` when it does not say. */
+const codecOf = (value: unknown): string | null =>
+  Predicate.isString(value) && value !== "" && value !== "none" ? value.toLowerCase() : null;
+
+const isH264 = (codec: string | null) => codec !== null && /^(avc|h264)/.test(codec);
+const isAac = (codec: string | null) => codec !== null && /^(mp4a|aac)/.test(codec);
+
+/** Whether a format has sound: yt-dlp says `none` for one without. */
+const hasSound = (format: Readonly<Record<string, unknown>>) => format["acodec"] !== "none";
+
+/**
+ * The format yt-dlp would rank first once resolution and codec are equal:
+ * the largest known size (its default sort puts `size` before the bitrate),
+ * then the highest bitrate. `null` for none.
+ */
+const top = (
+  formats: ReadonlyArray<Readonly<Record<string, unknown>>>,
+): Readonly<Record<string, unknown>> | null => {
+  const rank = (format: Readonly<Record<string, unknown>>) =>
+    [sizeOf(format) ?? -1, positive(format["tbr"]) ?? positive(format["abr"]) ?? 0] as const;
+  return formats.reduce<Readonly<Record<string, unknown>> | null>((best, format) => {
+    if (best === null) return format;
+    const [size, rate] = rank(format);
+    const [bestSize, bestRate] = rank(best);
+    return size > bestSize || (size === bestSize && rate > bestRate) ? format : best;
+  }, null);
+};
+
+/** The sound-only formats, best first by yt-dlp's preference for a video: AAC, then bitrate. */
+const soundOnly = (formats: ReadonlyArray<Readonly<Record<string, unknown>>>) =>
+  formats.filter((format) => format["vcodec"] === "none" && hasSound(format));
+
+/**
+ * What a video download capped at `height` would most likely take, as
+ * `-f bv*+ba/b -S res:H,vcodec:h264,acodec:aac` picks it: of the formats of
+ * that height, H.264 first, then the highest bitrate, with the best sound
+ * (AAC first) unless the format has its own. Its size is the formats' sizes
+ * added up, or `null` when one is unknown.
+ */
+const qualityAt = (
+  formats: ReadonlyArray<Readonly<Record<string, unknown>>>,
+  height: number,
+): ResolvedQuality => {
+  const atHeight = formats.filter((format) => heightOf(format) === height);
+  const h264 = atHeight.filter((format) => isH264(codecOf(format["vcodec"])));
+  const video = top(h264.length > 0 ? h264 : atHeight);
+  if (video === null) return { height, bytes: null, container: null };
+  const sounds = soundOnly(formats);
+  const aac = sounds.filter((format) => isAac(codecOf(format["acodec"])));
+  const sound = hasSound(video) ? null : top(aac.length > 0 ? aac : sounds);
+  const videoCodec = codecOf(video["vcodec"]);
+  const soundCodec = codecOf((sound ?? video)["acodec"]);
+  const parts = sound === null ? [video] : [video, sound];
+  const sizes = parts.map(sizeOf);
+  const container =
+    videoCodec === null
+      ? null
+      : isH264(videoCodec) && (soundCodec === null || isAac(soundCodec))
+        ? "mp4"
+        : "mkv";
+  return {
+    height,
+    bytes: sizes.every((size) => size !== null) ? sizes.reduce((sum, size) => sum + size, 0) : null,
+    container,
+  };
+};
+
+/** What "Audio only" would save, as `-f ba[ext=m4a]/ba/b -x` picks it. */
+const audioOf = (formats: ReadonlyArray<Readonly<Record<string, unknown>>>): ResolvedAudio => {
+  const sounds = soundOnly(formats);
+  const m4a = sounds.filter((format) => format["ext"] === "m4a");
+  const sound = top(m4a.length > 0 ? m4a : sounds) ?? top(formats.filter(hasSound));
+  if (sound === null) return { bytes: null, ext: null };
+  const codec = codecOf(sound["acodec"]);
+  const ext =
+    sound["ext"] === "m4a" || isAac(codec)
+      ? "m4a"
+      : codec === "opus"
+        ? "opus"
+        : codec === "mp3"
+          ? "mp3"
+          : null;
+  return { bytes: sizeOf(sound), ext };
+};
+
+/** The last part of an address's path, decoded, whatever it looks like; empty when there is none. */
+const lastSegment = (address: string): string => {
+  const segment = URL.parse(address)?.pathname.split("/").pop() ?? "";
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return "";
+  }
+};
+
 /**
  * What yt-dlp's `-J` answer says, picked field by field, each bounded. A
  * direct file is yt-dlp's generic extractor returning the address itself, at
@@ -166,19 +268,56 @@ export const summarize = (info: unknown, url: string): Resolved | LookupFailed =
   const named =
     title !== "" && known !== null ? `${title}.${known}` : direct ? fileNameIn(url) : title;
   const duration = page["duration"];
+  const hasAudio = formats.length === 0 || formats.some(hasSound);
+  const uploader =
+    shownText(page["channel"], LOOKUP_LIMITS.uploaderLength) ??
+    shownText(page["uploader"], LOOKUP_LIMITS.uploaderLength);
   return {
     engine: direct ? "aria2" : "ytdlp",
     title,
+    uploader: direct ? null : uploader,
     durationSeconds:
       Predicate.isNumber(duration) && Number.isFinite(duration) && duration >= 0
         ? Math.round(duration)
         : null,
     thumbnail: webAddress(page["thumbnail"], LOOKUP_LIMITS.thumbnailLength),
     heights,
+    qualities: direct ? [] : heights.map((height) => qualityAt(formats, height)),
     // yt-dlp says `none` for a format without sound; a format it knows nothing about may have it.
-    hasAudio: formats.length === 0 || formats.some((format) => format["acodec"] !== "none"),
+    hasAudio,
+    audio: direct || !hasAudio ? null : audioOf(formats),
     subtitles: offeredSubtitles(page).slice(0, LOOKUP_LIMITS.subtitles),
     suggestedName: (named === "" ? null : sanitizeFileName(named)) ?? "",
+    file: null,
+  };
+};
+
+/**
+ * The answer for an address that is a file: yt-dlp said so, knows nothing
+ * about it, or could not start (as an `auto` job treats it), with what the
+ * probe found. The name is the server's, else the address's, else `fallbackName`.
+ */
+export const fileAnswer = (url: string, probed: Probed, fallbackName = ""): Resolved => {
+  const name =
+    sanitizeFileName(probed.fileName ?? "") ??
+    sanitizeFileName(fileNameIn(url)) ??
+    sanitizeFileName(fallbackName) ??
+    sanitizeFileName(lastSegment(url)) ??
+    "";
+  return {
+    engine: "aria2",
+    // A file's title is its name: yt-dlp's for it is often a redirect's token.
+    title: name,
+    uploader: null,
+    durationSeconds: null,
+    thumbnail: null,
+    heights: [],
+    qualities: [],
+    hasAudio: false,
+    audio: null,
+    subtitles: [],
+    suggestedName: name,
+    file: probed.file,
   };
 };
 
@@ -337,6 +476,7 @@ export const makePageLookup = (
   proxy: GuardProxy,
   guard: HostGuard["Service"],
   bounds: LookupBounds = LOOKUP_LIMITS,
+  probeMs: number = LOOKUP_LIMITS.probeSeconds * 1000,
 ): PageLookup["Service"] => {
   const settings = currentOptions(options).pipe(Effect.map(absoluteOptions));
   let swept = false;
@@ -397,26 +537,22 @@ export const makePageLookup = (
       }),
     );
 
-  return {
-    resolve: (request) =>
-      Effect.gen(function* () {
-        const url = yield* checkAddress(request);
-        const verdict = yield* Effect.promise(() => guard.check(url.hostname));
-        if (verdict.status !== "allowed") return yield* new UrlRefused({ reason: verdict.reason });
-        // A fragment is never sent; the referer only as an origin, as for a job.
-        url.hash = "";
-        const outcome = yield* Effect.scoped(
-          slot.pipe(
-            Effect.andThen(
-              run({
-                url: url.href,
-                referer: originOnly(request.referer),
-                userAgent: request.userAgent ?? null,
-                cookies: request.cookies,
-              }),
-            ),
-          ),
-        );
+  /** The address checked, then yt-dlp's answer about it, summarized. */
+  const lookUp = (request: ResolveRequest) =>
+    Effect.gen(function* () {
+      const url = yield* checkAddress(request);
+      const verdict = yield* Effect.promise(() => guard.check(url.hostname));
+      if (verdict.status !== "allowed") return yield* new UrlRefused({ reason: verdict.reason });
+      // A fragment is never sent; the referer only as an origin, as for a job.
+      url.hash = "";
+      const input: LookupInput = {
+        url: url.href,
+        referer: originOnly(request.referer),
+        userAgent: request.userAgent ?? null,
+        cookies: request.cookies,
+      };
+      const answer = Effect.gen(function* () {
+        const outcome = yield* Effect.scoped(slot.pipe(Effect.andThen(run(input))));
         if (outcome.kind === "failure") return yield* outcome.failure;
         const info = yield* Effect.try({
           try: (): unknown => JSON.parse(outcome.output),
@@ -425,6 +561,37 @@ export const makePageLookup = (
         });
         const summary = summarize(info, url.href);
         return summary instanceof LookupFailed ? yield* summary : summary;
-      }),
+      });
+      return { input, answer };
+    });
+
+  /** What a probe of the address finds, as the download would send it. */
+  const probe = (input: LookupInput) => Effect.promise(() => probeFile(proxy, input, probeMs));
+
+  /** A file's answer with what its probe found; a page's as it is. */
+  const probedFile = (found: Resolved, input: LookupInput): Effect.Effect<Resolved> => {
+    if (found.engine !== "aria2") return Effect.succeed(found);
+    // The server's name first, then the address's, then yt-dlp's.
+    return probe(input).pipe(
+      Effect.map((probed) => fileAnswer(input.url, probed, found.suggestedName)),
+    );
+  };
+
+  return {
+    resolve: (request) => lookUp(request).pipe(Effect.flatMap(({ answer }) => answer)),
+    inspect: (request) =>
+      lookUp(request).pipe(
+        Effect.flatMap(({ input, answer }) =>
+          answer.pipe(
+            Effect.flatMap((found) => probedFile(found, input)),
+            // Not a page yt-dlp knows, or no yt-dlp: a file, as an `auto` job takes it.
+            Effect.catchTag("LookupFailed", (failure) =>
+              failure.kind === "unsupported" || failure.kind === "unavailable"
+                ? probe(input).pipe(Effect.map((probed) => fileAnswer(input.url, probed)))
+                : Effect.fail(failure),
+            ),
+          ),
+        ),
+      ),
   };
 };

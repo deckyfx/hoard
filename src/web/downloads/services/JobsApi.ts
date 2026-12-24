@@ -9,6 +9,7 @@ import {
   type RemovedJob,
   wireMedia,
 } from "../../../domain/Job.ts";
+import type { Resolved } from "../../../domain/Resolve.ts";
 import { type Explain, request } from "../../shared/request.ts";
 
 /** A change of state that runs at once: pause or resume. */
@@ -38,6 +39,15 @@ const explainCreate: Explain = ({ status, error, detail }) => {
   return null;
 };
 
+/** What a refused lookup means: the server's words for a refused address or page. */
+const explainResolve: Explain = ({ status, error, detail }) => {
+  if (error === "UrlRefused" && detail !== null)
+    return explainCreate({ status, error, detail, retryAfterSeconds: null });
+  if (error === "LookupFailed" && detail !== null) return `${detail}.`.replace(/\.\.$/, ".");
+  if (status === 429) return "Hoard is looking other addresses up. Try again in a moment.";
+  return null;
+};
+
 /** What a refused pause or resume means. */
 const explainControl: Explain = ({ status, detail }) => {
   if (status === 409 && detail !== null) return `${detail}. The list shows its state now.`;
@@ -59,6 +69,8 @@ export class JobsApi extends Context.Service<
     /** Newest first. */
     readonly list: Effect.Effect<ReadonlyArray<Job>, ApiError>;
     create(input: NewJob): Effect.Effect<Job, ApiError>;
+    /** Looks an address up: a page with what can be taken from it, or a file with its size. */
+    resolve(url: string): Effect.Effect<Resolved, ApiError>;
     control(id: string, action: RunAction): Effect.Effect<Job, ApiError>;
     /**
      * Removes a job. An unfinished one is stopped and its partial files are
@@ -89,6 +101,11 @@ export class JobsApi extends Context.Service<
             explainCreate,
           );
         },
+        resolve: (url) =>
+          request(
+            () => client.api.jobs.resolve.post({ url: url.trim(), cookies: [] }),
+            explainResolve,
+          ),
         control: (id, action) =>
           request(() => client.api.jobs({ id })[action].post(), explainControl),
         remove: (id, deleteFile) =>

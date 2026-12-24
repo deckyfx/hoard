@@ -14,6 +14,7 @@ import type { Resolved, ResolvedSubtitle } from "../../../domain/Resolve.ts";
 import { field } from "../../../ui/form.ts";
 import { button } from "../../../ui/IconButton.ts";
 import { Notice } from "../../../ui/Notice.ts";
+import { clockDuration, isMusicSite, shortSize } from "../../../ui/media.ts";
 import { HINT, INPUT, LABEL } from "../../../ui/tokens.ts";
 import {
   type CookieJar,
@@ -119,17 +120,10 @@ const ConfirmPageModel = Schema.Struct({
 
 type Model = typeof ConfirmPageModel.Type;
 
-/** Whether an address is YouTube Music's, where people come for the sound. */
-export const isMusicSite = (url: string): boolean =>
-  URL.parse(url)?.hostname === "music.youtube.com";
+export { isMusicSite } from "../../../ui/media.ts";
 
 /** `m:ss`, or `h:mm:ss` for an hour or more. */
-export const formatDuration = (seconds: number): string => {
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  const rest = String(seconds % 60).padStart(2, "0");
-  return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
-};
+export const formatDuration = clockDuration;
 
 /** What the page takes, with the choices a lookup no longer allows dropped. */
 export const chosenMedia = (model: Model, resolved: Resolved, url: string): Media => {
@@ -313,9 +307,20 @@ const summary = (h: Html.H<Message>, resolved: Resolved, url: string) =>
         h.h2
           .class("line-clamp-3 text-base font-semibold break-words")
           .children(resolved.title === "" ? "Untitled page" : resolved.title),
-        resolved.durationSeconds === null
+        resolved.uploader === null && resolved.durationSeconds === null
           ? null
-          : h.p.class(HINT).children(formatDuration(resolved.durationSeconds)),
+          : h.p
+              .class(HINT)
+              .children(
+                [
+                  resolved.uploader,
+                  resolved.durationSeconds === null
+                    ? null
+                    : formatDuration(resolved.durationSeconds),
+                ]
+                  .filter((part) => part !== null)
+                  .join(" · "),
+              ),
         h.p
           .class("mt-1 truncate font-mono text-xs text-slate-600 dark:text-slate-400")
           .attr("title", url)
@@ -357,6 +362,9 @@ const form = (
       isFile
         ? Notice(h, "info").children(
             "This address is a file, not a page with a video: Hoard downloads it as it is.",
+            resolved.file?.sizeBytes === null || resolved.file?.sizeBytes === undefined
+              ? ""
+              : ` Size: ${shortSize(resolved.file.sizeBytes)}.`,
           )
         : [
             resolved.hasAudio

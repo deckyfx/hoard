@@ -139,8 +139,9 @@ const jobEvents = (changes: Stream.Stream<Job, JobNotFound>) => {
  * of it, on every job, whoever added it.
  *
  * `POST /api/jobs/resolve` looks an address up without adding a job and
- * answers `Resolved`: 400 `UrlRefused` for an address Hoard will not fetch,
- * 422 `LookupFailed` when yt-dlp has no answer (a playlist among them), 429
+ * answers `Resolved` (a file probed for its size and type; an address yt-dlp
+ * does not know is answered as a file): 400 `UrlRefused` for an address Hoard
+ * will not fetch, 422 `LookupFailed` when the lookup fails (a playlist among them), 429
  * `LookupBusy` when as many lookups as allowed (`LOOKUP_LIMITS`) are running already.
  *
  * `DELETE /api/jobs/:id[?deleteFile=true]` removes a job in any state and answers
@@ -171,7 +172,7 @@ export const jobRoutes = (access: Access) =>
         const input: ResolveRequest = { ...body, cookies: body.cookies ?? [] };
         const result = await access.authorize({ request, set }, "caller", () =>
           cookiesFit(input.cookies).pipe(
-            Effect.andThen(PageLookup.use((lookup) => lookup.resolve(input))),
+            Effect.andThen(PageLookup.use((lookup) => lookup.inspect(input))),
           ),
         );
         return result.ok ? result.value : status(result.code, result.body);

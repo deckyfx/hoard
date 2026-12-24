@@ -26,108 +26,176 @@ import {
 const addUrl = Locator.inside(Locator.className("top-bar"), button("Add URL"));
 
 describe("Downloads: adding a link", () => {
-  test("Add URL opens the dialog; it adds, closes, and lights up the new row", () =>
+  const radio = (name: string | RegExp) => role("radio", { name });
+  const created = (server: {
+    runtime: { runPromise: <A>(e: Effect.Effect<A, never, Jobs>) => Promise<A> };
+  }) => server.runtime.runPromise(Jobs.use((jobs) => jobs.list)).then((list) => list[0]);
+
+  test("Add URL asks for the address, looks it up, then adds the file and lights up its row", () =>
     play({ jobs: EVERY_STATE }, (server, page) =>
       Effect.gen(function* () {
         yield* eventually(page.expect(jobRows).toHaveCount(5));
         yield* page.click(button("Add URL"));
-        yield* page.expect(addDialog).toExist();
+        yield* page.expect(role("dialog", { name: "Add a download" })).toExist();
+        // Step 1 is the address alone.
+        yield* page.expect(fileName).toBeAbsent();
         yield* page.type(address, "https://example.com/files/big.iso");
+        yield* page.click(button("Continue"));
+        yield* eventually(page.expect(role("dialog", { name: "Download file" })).toExist());
+        expect(server.requests).toContain("POST /api/jobs/resolve");
+        // What the probe found about the file.
+        yield* page.expect(Locator.text("Resumable")).toExist();
+        yield* page.expect(Locator.text("application/octet-stream")).toExist();
+        yield* page.expect(Locator.text("files.example")).toExist();
+        yield* page.expect(Locator.attr("data-size")).toHaveText("5.0 MB");
+        yield* page.expect(fileName).toHaveValue("file.bin");
         yield* page.type(fileName, "renamed.iso");
-        yield* page.type(tags, " linux, iso ,linux,");
-        yield* page.click(button("Add download"));
+        // Tags wait folded under More options (see AddForm.test.ts, which opens it).
+        yield* page.expect(Locator.text("More options")).toExist();
+        yield* page.expect(tags).toBeAbsent();
+        yield* page.click(button("Start download"));
         yield* eventually(page.expect(addDialog).toBeAbsent());
         yield* eventually(page.expect(row("renamed.iso")).toExist());
         yield* page.expect(row("renamed.iso")).toHaveAttribute("data-new", "");
         yield* page.expect(inRow("renamed.iso", Locator.text("from dashboard"))).toExist();
-        yield* page.expect(inRow("renamed.iso", Locator.text("linux"))).toExist();
-        yield* page.expect(inRow("renamed.iso", Locator.text("iso"))).toExist();
         yield* page.expect(Locator.text("Added renamed.iso.")).toExist();
-        expect(server.requests).toContain("POST /api/jobs");
-        // Opened again, it starts blank.
+        expect(yield* Effect.promise(() => created(server))).toMatchObject({
+          engine: "aria2",
+          media: null,
+        });
+        // Opened again, it starts blank, at step 1.
         yield* page.click(button("Add URL"));
         yield* page.expect(address).toHaveValue("");
+        yield* page.expect(button("Continue")).toExist();
       }),
     ));
 
-  test("a streaming site takes the sound only, or the video up to a height", () =>
+  test("a video page offers what it has, with sizes, and the button says what it saves", () =>
     play({}, (server, page) =>
       Effect.gen(function* () {
-        const created = () =>
-          server.runtime.runPromise(Jobs.use((jobs) => jobs.list)).then((list) => list[0]);
-        const radio = (name: string) => role("radio", { name });
-
         yield* page.click(addUrl);
-        // Auto, then a direct file, have nothing to choose.
-        yield* page.expect(radio("Auto")).toBeChecked();
-        yield* page.expect(radio("Video with sound")).toBeAbsent();
-        yield* page.click(radio("Direct file"));
-        yield* page.expect(radio("Video with sound")).toBeAbsent();
-        yield* page.click(radio("Streaming site, such as YouTube"));
-        yield* page.expect(radio("Video with sound")).toBeChecked();
-        yield* page.expect(radio("Best")).toBeChecked();
-        yield* page.click(radio("Sound only, for music"));
-        // Quality is for video only.
-        yield* page.expect(radio("Best")).toBeAbsent();
         yield* page.type(address, "https://www.youtube.com/watch?v=abc");
-        yield* page.click(button("Add download"));
+        yield* page.click(button("Continue"));
+        yield* eventually(page.expect(role("dialog", { name: "Download video" })).toExist());
+        yield* page.expect(Locator.attr("data-title")).toHaveText("A concert");
+        yield* page.expect(Locator.attr("data-uploader")).toHaveText("The Band · www.youtube.com");
+        yield* page
+          .expect(Locator.attr("data-address"))
+          .toHaveText("https://www.youtube.com/watch?v=abc");
+        // The tallest MP4 height is chosen first; every offered height has its size.
+        yield* page.expect(radio(/^1080p/)).toBeChecked();
+        yield* page.expect(radio("2160p MKV · ~1.8 GB")).toExist();
+        yield* page.expect(radio("480p MP4 · size unknown")).toExist();
+        yield* page
+          .expect(Locator.text("1440p and above may be saved as MKV.", { exact: false }))
+          .toExist();
+        yield* page.expect(button("Download 1080p MP4")).toExist();
+        yield* page.expect(fileName).toHaveValue("A concert");
+        yield* page.expect(Locator.attr("data-extension")).toHaveText(".mp4");
+        yield* page.click(radio(/^2160p/));
+        yield* page.expect(button("Download 2160p MKV")).toExist();
+        yield* page.click(role("checkbox", { name: "German (auto-generated)" }));
+        yield* page.click(radio(/^720p/));
+        yield* page.click(button("Download 720p MP4"));
         yield* eventually(page.expect(addDialog).toBeAbsent());
-        expect(yield* Effect.promise(created)).toMatchObject({
+        expect(yield* Effect.promise(() => created(server))).toMatchObject({
+          engine: "ytdlp",
+          fileName: "A concert",
+          media: { kind: "video", maxHeight: 720, subtitles: [{ lang: "de", auto: true }] },
+        });
+
+        // Audio only: no quality, the sound's own format.
+        yield* page.click(addUrl);
+        yield* page.type(address, "https://www.youtube.com/watch?v=def");
+        yield* page.click(button("Continue"));
+        yield* eventually(page.expect(radio("Audio only")).toExist());
+        yield* page.click(radio("Audio only"));
+        yield* page.expect(radio(/^1080p/)).toBeAbsent();
+        yield* page
+          .expect(Locator.attr("data-audio"))
+          .toHaveText("Saves the sound as it is served, with its cover and tags: M4A · ~4.0 MB");
+        yield* page.click(button("Download M4A"));
+        yield* eventually(page.expect(addDialog).toBeAbsent());
+        expect(yield* Effect.promise(() => created(server))).toMatchObject({
           engine: "ytdlp",
           media: { kind: "audio", maxHeight: null },
         });
-
-        // The choice is kept for the next add.
-        yield* page.click(addUrl);
-        yield* page.expect(radio("Sound only, for music")).toBeChecked();
-        yield* page.click(radio("Video with sound"));
-        yield* page.click(radio("720p"));
-        yield* page.type(address, "https://www.youtube.com/watch?v=def");
-        yield* page.click(button("Add download"));
-        yield* eventually(page.expect(addDialog).toBeAbsent());
-        expect(yield* Effect.promise(created)).toMatchObject({
-          engine: "ytdlp",
-          media: { kind: "video", maxHeight: 720 },
-        });
       }),
     ));
 
-  test("Auto is the first choice, sent without choices for the server to look up", () =>
-    play({}, (server, page) =>
+  test("YouTube Music starts on Audio only", () =>
+    play({}, (_, page) =>
       Effect.gen(function* () {
         yield* page.click(addUrl);
-        yield* page.expect(role("radio", { name: "Auto" })).toBeChecked();
-        yield* page.type(address, "https://example.com/watch?v=abc");
-        yield* page.click(button("Add download"));
-        yield* eventually(page.expect(addDialog).toBeAbsent());
-        const [job] = yield* Effect.promise(() =>
-          server.runtime.runPromise(Jobs.use((jobs) => jobs.list)),
-        );
-        expect(job).toMatchObject({ engine: "auto", media: null });
+        yield* page.type(address, "https://music.youtube.com/watch?v=abc");
+        yield* page.click(button("Continue"));
+        yield* eventually(page.expect(radio("Audio only")).toBeChecked());
+        yield* page.expect(button("Download M4A")).toExist();
       }),
     ));
 
-  test("a direct file is sent without choices", () =>
+  test("Back returns to the address as typed; an address yt-dlp does not know is a file", () =>
     play({}, (server, page) =>
       Effect.gen(function* () {
         yield* page.click(addUrl);
-        yield* page.click(role("radio", { name: "Direct file" }));
-        yield* page.type(address, "https://example.com/files/big.iso");
-        yield* page.click(button("Add download"));
+        yield* page.type(address, "https://www.youtube.com/watch?v=abc");
+        yield* page.click(button("Continue"));
+        yield* eventually(page.expect(button("Back")).toExist());
+        yield* page.click(button("Back"));
+        yield* page.expect(address).toHaveValue("https://www.youtube.com/watch?v=abc");
+        yield* page.type(address, "https://example.com/unknown/page");
+        yield* page.click(button("Continue"));
+        yield* eventually(page.expect(role("dialog", { name: "Download file" })).toExist());
+        yield* page.click(button("Start download"));
         yield* eventually(page.expect(addDialog).toBeAbsent());
-        const [job] = yield* Effect.promise(() =>
-          server.runtime.runPromise(Jobs.use((jobs) => jobs.list)),
+        expect(yield* Effect.promise(() => created(server))).toMatchObject({ engine: "aria2" });
+      }),
+    ));
+
+  test("Cancel on step 2 closes without a new lookup; the next opening is step 1 with the address", () =>
+    play({}, (server, page) =>
+      Effect.gen(function* () {
+        yield* page.click(addUrl);
+        yield* page.type(address, "https://www.youtube.com/watch?v=abc");
+        yield* page.click(button("Continue"));
+        yield* eventually(page.expect(button("Download 1080p MP4")).toExist());
+        const lookups = () =>
+          server.requests.filter((line) => line === "POST /api/jobs/resolve").length;
+        expect(lookups()).toBe(1);
+        yield* page.click(button("Cancel"));
+        yield* page.expect(addDialog).toBeAbsent();
+        yield* page.click(addUrl);
+        yield* page.expect(address).toHaveValue("https://www.youtube.com/watch?v=abc");
+        yield* page.expect(button("Continue")).toExist();
+        expect(lookups()).toBe(1);
+      }),
+    ));
+
+  test("a refused lookup says why on step 1 and keeps the address", () =>
+    play({}, (server, page) =>
+      Effect.gen(function* () {
+        yield* page.click(addUrl);
+        yield* page.type(address, "https://example.com/broken/page");
+        yield* page.click(button("Continue"));
+        yield* eventually(
+          page
+            .expect(Locator.inside(addDialog, role("status")))
+            .toHaveText("HTTP Error 403: Forbidden."),
         );
-        expect(job).toMatchObject({ engine: "aria2", media: null });
+        yield* page.expect(role("dialog", { name: "Add a download" })).toExist();
+        yield* page.expect(address).toHaveValue("https://example.com/broken/page");
+        expect(server.requests).not.toContain("POST /api/jobs");
       }),
     ));
 
   test("a refused address is explained inside the dialog", () =>
     play({}, (_, page) =>
       Effect.gen(function* () {
-        yield* page.click(Locator.inside(Locator.className("top-bar"), button("Add URL")));
+        yield* page.click(addUrl);
         yield* page.type(address, "http://127.0.0.1/secret.txt");
-        yield* page.click(button("Add download"));
+        yield* page.click(button("Continue"));
+        yield* eventually(page.expect(button("Start download")).toExist());
+        yield* page.click(button("Start download"));
         yield* eventually(
           page
             .expect(Locator.inside(addDialog, role("status")))
@@ -142,15 +210,15 @@ describe("Downloads: adding a link", () => {
   test("an address that is not http or https is caught before sending", () =>
     play({}, (server, page) =>
       Effect.gen(function* () {
-        yield* page.click(Locator.inside(Locator.className("top-bar"), button("Add URL")));
+        yield* page.click(addUrl);
         yield* page.type(address, "ftp://example.com/file");
-        yield* page.click(button("Add download"));
+        yield* page.click(button("Continue"));
         yield* page
           .expect(
             Locator.text("Start with https:// or http://, such as https://example.com/file.iso"),
           )
           .toExist();
-        expect(server.requests).not.toContain("POST /api/jobs");
+        expect(server.requests).not.toContain("POST /api/jobs/resolve");
       }),
     ));
 
@@ -173,9 +241,12 @@ describe("Downloads: adding a link", () => {
   test("from a view that wouldn't show it, moves to All", () =>
     playApp({ jobs: EVERY_STATE, url: "/?view=failed" }, (_, page) =>
       Effect.gen(function* () {
-        yield* page.click(Locator.inside(Locator.className("top-bar"), button("Add URL")));
+        yield* page.click(addUrl);
         yield* page.type(address, "https://example.com/new.zip");
-        yield* page.click(button("Add download"));
+        yield* page.click(button("Continue"));
+        yield* eventually(page.expect(fileName).toExist());
+        yield* page.type(fileName, "new.zip");
+        yield* page.click(button("Start download"));
         yield* eventually(page.expect(row("new.zip")).toExist());
         const route = yield* currentRoute;
         expect(route._tag === "Downloads" && route.search.view).toBe("all");
@@ -212,7 +283,9 @@ describe("Downloads: focus after the add dialog", () => {
         yield* page.expect(fab).toBeFocused();
         yield* page.click(fab);
         yield* page.type(address, "https://example.com/files/new.iso");
-        yield* page.click(button("Add download"));
+        yield* page.click(button("Continue"));
+        yield* eventually(page.expect(button("Start download")).toExist());
+        yield* page.click(button("Start download"));
         yield* eventually(page.expect(addDialog).toBeAbsent());
         yield* page.expect(fab).toBeFocused();
       }),

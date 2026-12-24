@@ -424,6 +424,16 @@ reviews:
         clips with a download's own `--break-match-filters` and words. The answer is parsed
         field by field like the engine's Readout, as yt-dlp's JSON is not a fixed schema. Do not
         report these.
+    - path: "src/server/engines/probe.ts"
+      instructions: >-
+        The probe behind `POST /api/jobs/resolve` for a direct file: one GET with `Range: bytes=0-0`
+        through the guard proxy (so every hop's host is checked; a refused one ends the probe with
+        nothing learned), redirects followed by hand (at most 5), the cookies a browser would send
+        to each hop, the referer as an origin only, 10 s in all. Only the head is read: size, type
+        (bounded), the Content-Disposition name and whether the range was honoured; the body is
+        cancelled. Anything it cannot learn is `null`, shown as unknown. Sizes per height in the
+        lookup are yt-dlp's own `filesize`/`filesize_approx` of the formats the download would
+        likely take, never computed from a bitrate. Do not report these.
     - path: "src/server/jobs/service.ts"
       instructions: >-
         An `auto` job is settled when it starts: its address is looked up, then it is stored as

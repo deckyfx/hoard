@@ -69,21 +69,27 @@ streams close, at once when the dashboard deletes it, within 5 s from the comman
   no option is ever taken from a client. A yt-dlp job goes `resolving` (looking the page up),
   `downloading`, `post-processing` (merging, tagging), `done`. If putting the file together
   fails after everything arrived, the job is paused with the reason and keeps what it fetched:
-  Resume redoes only that step. In the dashboard, Add URL has the same choices.
+  Resume redoes only that step. In the dashboard, Add URL asks for the address, looks it up, and
+  offers what the page has (see the lookup below).
   `curl -X POST http://127.0.0.1:3000/api/jobs -H "Authorization: Bearer hk_..." -H "Content-Type: application/json" -d '{"url":"https://www.youtube.com/watch?v=...","engine":"ytdlp","media":{"kind":"audio","maxHeight":null}}'`
 - `"engine":"auto"` lets Hoard decide when the job starts: it looks the address up, and a page
-  with a video goes to yt-dlp with the best video and its sound, anything else to aria2. The
-  dashboard's Add URL starts at Auto. `media` may also name subtitles to embed in a video:
+  with a video goes to yt-dlp with the best video and its sound, anything else to aria2.
+  `media` may also name subtitles to embed in a video:
   `"subtitles":[{"lang":"en","auto":false}]` (at most 20; `auto` for the site's automatic
   captions; where a language has both, yt-dlp takes the site's own track, so a lookup offers
   automatic ones only for other languages). With subtitles, a cap of 1080p or below keeps MP4,
   Best or a taller cap gives MKV.
 - Look an address up without adding a job: `POST /api/jobs/resolve` with `url` (and the optional
-  `referer`, `userAgent` and `cookies`) answers its title, length, thumbnail, heights, whether it
-  has sound, its subtitles and a file name, and `engine`: `aria2` for a file, `ytdlp` for a page.
-  A playlist is refused (422). At most 2 lookups run at once; another gets 429. Each is stopped
-  after 45 s. The extension's "Send this page" and "Send page to Hoard" use it to offer the
-  choices.
+  `referer`, `userAgent` and `cookies`) answers `engine`: `ytdlp` for a page, with its title,
+  channel, length, thumbnail, heights with the estimated size and container of each (`qualities`,
+  from yt-dlp's sizes of the formats a download would take; `null` when the site does not say),
+  what Audio only would save, its subtitles and a file name; or `aria2` for a file, with `file`:
+  its host, size, type and whether it resumes, from one request for its first byte through the
+  same guard as a download. An address yt-dlp knows nothing about (or a yt-dlp that cannot
+  start) is answered as a file, as an `auto` job treats it. A playlist is refused (422). At most
+  2 lookups run at once; another gets 429. Each is stopped after 45 s, the file's request after
+  10 s. The dashboard's Add URL, and the extension's "Send this page" and "Send page to Hoard",
+  use it to offer the choices.
 - Remove a job, in any state: `DELETE /api/jobs/<id>`, with any key or as the admin. An
   unfinished job is stopped and its partial files are deleted. A finished job's file is kept
   unless you add `?deleteFile=true`. See "Removing jobs" below.

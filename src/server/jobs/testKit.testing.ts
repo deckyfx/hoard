@@ -115,15 +115,46 @@ export const fakeEngine = () => {
 export const TEST_PAGE: Resolved = {
   engine: "ytdlp",
   title: "A concert",
+  uploader: "The Band",
   durationSeconds: 245,
   thumbnail: "https://i.example/concert.jpg",
   heights: [2160, 1440, 1080, 720, 480],
+  qualities: [
+    { height: 2160, bytes: 1_800_000_000, container: "mkv" },
+    { height: 1440, bytes: 900_000_000, container: "mkv" },
+    { height: 1080, bytes: 420_000_000, container: "mp4" },
+    { height: 720, bytes: 210_000_000, container: "mp4" },
+    { height: 480, bytes: null, container: "mp4" },
+  ],
   hasAudio: true,
+  audio: { bytes: 4_000_000, ext: "m4a" },
   subtitles: [
     { lang: "en", name: "English", auto: false },
     { lang: "de", name: "German", auto: true },
   ],
   suggestedName: "A concert.webm",
+  file: null,
+};
+
+/** What {@link fakeLookup} answers for a direct file, when asked to inspect it. */
+export const TEST_FILE: Resolved = {
+  engine: "aria2",
+  title: "",
+  uploader: null,
+  durationSeconds: null,
+  thumbnail: null,
+  heights: [],
+  qualities: [],
+  hasAudio: false,
+  audio: null,
+  subtitles: [],
+  suggestedName: "file.bin",
+  file: {
+    host: "files.example",
+    sizeBytes: 5_000_000,
+    contentType: "application/octet-stream",
+    resumable: true,
+  },
 };
 
 /**
@@ -145,23 +176,27 @@ export const fakeLookup = (
     if (request.url.includes("/broken")) {
       return Effect.fail(new LookupFailed({ kind: "failed", reason: "HTTP Error 403: Forbidden" }));
     }
-    return Effect.succeed({
-      ...TEST_PAGE,
-      engine: "aria2",
-      title: "file",
-      durationSeconds: null,
-      thumbnail: null,
-      heights: [],
-      subtitles: [],
-      suggestedName: "file.bin",
-    });
+    return Effect.succeed({ ...TEST_FILE, title: "file", file: null });
   };
+  const ask = (request: ResolveRequest) =>
+    Effect.suspend(() => {
+      asked.push(request);
+      return (answer ?? byAddress)(request);
+    });
   const layer = Layer.succeed(PageLookup, {
-    resolve: (request) =>
-      Effect.suspend(() => {
-        asked.push(request);
-        return (answer ?? byAddress)(request);
-      }),
+    resolve: ask,
+    // A file is probed, and an address yt-dlp does not know is a file too.
+    inspect: (request) =>
+      ask(request).pipe(
+        Effect.map((found) =>
+          found.engine === "aria2" ? { ...TEST_FILE, suggestedName: found.suggestedName } : found,
+        ),
+        Effect.catchTag("LookupFailed", (failure) =>
+          failure.kind === "unsupported" || failure.kind === "unavailable"
+            ? Effect.succeed({ ...TEST_FILE, suggestedName: "" })
+            : Effect.fail(failure),
+        ),
+      ),
   });
   return { layer, asked };
 };

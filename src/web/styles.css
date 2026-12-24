@@ -222,6 +222,71 @@
     }
   }
 
+  /*
+   * The add dialog: its title and address, and its buttons, stay put; only the
+   * body between them scrolls. Step 2 is wider, so what the lookup found and the
+   * choices sit side by side (a container query on the body); a phone keeps
+   * the bottom sheet of every dialog.
+   */
+  dialog.app.add-dialog {
+    padding: 0;
+    overflow: hidden;
+  }
+
+  dialog.app.add-dialog[open] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  @media (width >= 40rem) {
+    dialog.app.add-dialog {
+      max-block-size: min(48rem, 100dvh - 2rem);
+    }
+
+    dialog.app.add-dialog-wide {
+      inline-size: min(60rem, 100vw - 2rem);
+    }
+  }
+
+  .add-dialog .add-head {
+    flex: none;
+    padding: 1.25rem 1.5rem 0.75rem;
+    border-block-end: 1px solid var(--hairline);
+  }
+
+  .add-dialog .add-form {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-block-size: 0;
+  }
+
+  .add-dialog .add-body {
+    flex: 1;
+    min-block-size: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 1rem 1.5rem;
+  }
+
+  .add-dialog .add-foot {
+    flex: none;
+    margin: 0;
+    padding: 0.875rem 1.5rem 1.25rem;
+    border-block-start: 1px solid var(--hairline);
+  }
+
+  /* As a bottom sheet: narrower edges, and the buttons clear of the home bar. */
+  @media (width < 40rem) {
+    .add-dialog :is(.add-head, .add-body) {
+      padding-inline: 1rem;
+    }
+
+    .add-dialog .add-foot {
+      padding: 0.75rem 1rem max(1rem, env(safe-area-inset-bottom, 0px));
+    }
+  }
+
   /* The navigation drawer: a modal dialog sliding in from the start edge. */
   dialog.drawer {
     inset: 0 auto 0 0;
