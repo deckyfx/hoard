@@ -111,6 +111,13 @@ const setup = (options: { lookup?: Lookup; aria2cPath?: string; concurrency?: nu
           downloadDir,
           secret: SECRET,
           aria2cPath: options.aria2cPath ?? ARIA2C,
+          // These jobs are all aria2's; yt-dlp is never run.
+          ytdlp: {
+            ytdlpPath: "/nonexistent/yt-dlp",
+            ffmpegPath: "/nonexistent/ffmpeg",
+            quickjsPath: null,
+            cacheDir: join(downloadDir, ".cache"),
+          },
           allowedHosts: ALLOWED,
           concurrency: options.concurrency ?? 3,
         },

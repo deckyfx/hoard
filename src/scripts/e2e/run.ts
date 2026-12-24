@@ -9,8 +9,9 @@
  * removing a download from the window, a refused 30 MB body without a key, key deletion closing a live
  * stream while the key's download still completes intact, removing jobs with
  * and without their files, a speed limit set through the settings API that
- * reaches aria2 and slows the download, and that no cookie or key reaches the
- * server log or the database.
+ * reaches aria2 and slows the download, a streaming-site job that runs yt-dlp
+ * (skipped without yt-dlp and ffmpeg in `.tools/`), and that no cookie or key
+ * reaches the server log or the database.
  *
  * Run it with `bun run e2e`; add `--build` to build `dist/hoard` and
  * `dist/extension` first. Without it a missing build ends the run at once.
@@ -45,6 +46,7 @@ import {
   fail,
   findAria2,
   findChrome,
+  findMediaTools,
   freePort,
   hideSecret,
   HoardProcess,
@@ -53,7 +55,9 @@ import {
   requireBuilds,
   step,
   stopAria2,
+  stopYtdlp,
   type Builds,
+  type MediaTools,
   waitForAria2Exit,
 } from "./harness.ts";
 
@@ -246,6 +250,8 @@ interface Tools {
   readonly builds: Builds;
   readonly chrome: string;
   readonly aria2: string;
+  /** `null` skips the streaming-site step. */
+  readonly media: MediaTools | null;
 }
 
 /** Runs every check. Throws on the first failure. */
@@ -260,6 +266,8 @@ const scenario = async (workdir: string, tools: Tools) => {
   const site = new LoginSite(data);
   hideSecret(site.cookieValue);
   const siteUrl = await site.start();
+
+  let mediaSite: ReturnType<typeof Bun.serve> | undefined;
 
   const port = freePort();
   const address = `http://127.0.0.1:${port}`;
@@ -277,6 +285,13 @@ const scenario = async (workdir: string, tools: Tools) => {
       DOWNLOAD_DIR: downloads,
       DATABASE_PATH: databasePath,
       ARIA2C_PATH: tools.aria2,
+      ...(tools.media
+        ? {
+            YTDLP_PATH: tools.media.ytdlp,
+            FFMPEG_PATH: tools.media.ffmpeg,
+            QJS_PATH: tools.media.qjs,
+          }
+        : {}),
       ALLOWED_HOSTS: "127.0.0.1",
     },
     address,
@@ -292,6 +307,22 @@ const scenario = async (workdir: string, tools: Tools) => {
 
   let context: BrowserContext | undefined;
   try {
+    // A real clip, served as a streaming site's video file is, for the yt-dlp step.
+    if (tools.media) {
+      const clip = join(workdir, "clip.mp4");
+      const made = Bun.spawnSync([
+        tools.media.ffmpeg,
+        ...["-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=3:size=320x240:rate=25"],
+        ...["-f", "lavfi", "-i", "sine=duration=3", "-c:v", "libx264", "-c:a", "aac", "-shortest"],
+        clip,
+      ]);
+      if (made.exitCode !== 0) fail("ffmpeg could not make the clip for the yt-dlp step");
+      mediaSite = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        fetch: () => new Response(Bun.file(clip), { headers: { "content-type": "video/mp4" } }),
+      });
+    }
     // No HOARD_SECRET and no key made beforehand: a first start has nothing to prepare.
     await hoard.start();
     step("compiled server is up on an empty folder, with no HOARD_SECRET");
@@ -698,6 +729,38 @@ const scenario = async (workdir: string, tools: Tools) => {
     if (existsSync(join(downloads, "limited.bin"))) fail("the removed job left a file");
     step("removing a running job stops aria2 and deletes its partial files");
 
+    if (mediaSite === undefined) {
+      note("skipped the streaming-site step: run src/scripts/fetch-tools.sh for yt-dlp and ffmpeg");
+    } else {
+      const streamed = await fetch(`${address}/api/jobs`, {
+        method: "POST",
+        headers: { ...asKey, "content-type": "application/json" },
+        body: JSON.stringify({
+          url: `http://127.0.0.1:${mediaSite.port}/watch/clip.mp4`,
+          engine: "ytdlp",
+          media: { kind: "video", maxHeight: 720 },
+        }),
+      });
+      if (!streamed.ok) fail(`adding a streaming-site job answered ${streamed.status}`);
+      const { id } = (await streamed.json()) as { id: string };
+      let state = "queued";
+      for (let tries = 0; tries < 300 && state !== "done" && state !== "failed"; tries += 1) {
+        await Bun.sleep(200);
+        const now = await fetch(`${address}/api/jobs/${id}`, { headers: asKey }).then((r) =>
+          r.json(),
+        );
+        state = (now as { state: string; error: string | null }).state;
+        if (state === "failed")
+          fail(`the streaming-site job failed: ${(now as { error: string }).error}`);
+      }
+      if (state !== "done") fail(`the streaming-site job did not finish: ${state}`);
+      if (!existsSync(join(downloads, "clip.mp4")))
+        fail("the streaming-site job saved no clip.mp4");
+      step(
+        "a streaming-site job runs yt-dlp from the compiled server, through the guard proxy, and saves the video",
+      );
+    }
+
     const secret = readFileSync(join(dataDir, "secret.key"), "utf8").trim();
     for (const secretText of [site.cookieValue, key, temp, secret, ADMIN.password]) {
       if (hoard.output.includes(secretText)) fail("a cookie or key is in the server log");
@@ -712,9 +775,12 @@ const scenario = async (workdir: string, tools: Tools) => {
   } finally {
     await context?.close().catch(() => undefined);
     hoard.kill();
+    // A yt-dlp of this run, and what it started, does not stop with a killed Hoard.
+    stopYtdlp(workdir);
     // The folder is removed next, so wait for the aria2 that the killed Hoard leaves behind.
     if (!(await waitForAria2Exit(workdir))) stopAria2(workdir);
     await site.close();
+    await mediaSite?.stop(true);
   }
 };
 
@@ -726,6 +792,7 @@ const main = async (): Promise<void> => {
       builds: requireBuilds(Bun.argv.includes("--build")),
       chrome: findChrome(),
       aria2: findAria2(),
+      media: findMediaTools(),
     };
     workdir = mkdtempSync(join(tmpdir(), "hoard-e2e-"));
     await scenario(workdir, tools);

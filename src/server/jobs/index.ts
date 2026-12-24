@@ -1,6 +1,7 @@
 import { Layer } from "effect";
 
-import { aria2EngineLayer } from "../engines/aria2.ts";
+import { enginesLayer } from "../engines/index.ts";
+import type { YtdlpOptions } from "../engines/ytdlp.ts";
 import type { JobRepository } from "../ports/JobRepository.ts";
 import type { Jobs } from "../ports/Jobs.ts";
 import type { Settings } from "../ports/Settings.ts";
@@ -14,6 +15,8 @@ export interface JobsConfig {
   /** Secret that encrypts cookies at rest. */
   readonly secret: string;
   readonly aria2cPath: string;
+  /** yt-dlp and the programs it runs, for streaming sites. */
+  readonly ytdlp: YtdlpOptions;
   /** Hosts allowed although they resolve to private addresses. */
   readonly allowedHosts: ReadonlyArray<string>;
   readonly concurrency: number;
@@ -32,16 +35,19 @@ export const jobsLayerWith = (
 ): Layer.Layer<Jobs, never, JobRepository | Settings> =>
   jobCoreLayer(config).pipe(
     Layer.provide(
-      aria2EngineLayer({
-        aria2cPath: config.aria2cPath,
-        ...(overrides.retryWaitSeconds === undefined
-          ? {}
-          : { retryWaitSeconds: overrides.retryWaitSeconds }),
-      }),
+      enginesLayer(
+        {
+          aria2cPath: config.aria2cPath,
+          ...(overrides.retryWaitSeconds === undefined
+            ? {}
+            : { retryWaitSeconds: overrides.retryWaitSeconds }),
+        },
+        config.ytdlp,
+      ),
     ),
     Layer.provide(hostGuardLayer(config.allowedHosts, overrides.lookup)),
   );
 
-/** The job core over the aria2 engine. */
+/** The job core over the aria2 and yt-dlp engines. */
 export const jobsLayer = (config: JobsConfig): Layer.Layer<Jobs, never, JobRepository | Settings> =>
   jobsLayerWith(config, {});

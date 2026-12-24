@@ -1,0 +1,657 @@
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  setDefaultTimeout,
+  test,
+} from "bun:test";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+
+import { Effect, Layer } from "effect";
+
+import type { Job, JobState } from "../../domain/Job.ts";
+import type { Lookup } from "../jobs/hostGuard.ts";
+import { jobsLayerWith } from "../jobs/index.ts";
+import {
+  cookie,
+  CREATOR,
+  memoryRepository,
+  memorySettings,
+  request,
+  startJobs,
+} from "../jobs/testKit.testing.ts";
+import type { EngineRequest } from "../ports/DownloadEngine.ts";
+import {
+  configFile,
+  errorReason,
+  formatArguments,
+  outputTemplate,
+  Readout,
+  ytdlpArguments,
+  type YtdlpOptions,
+} from "./ytdlp.ts";
+
+setDefaultTimeout(90_000);
+
+/** A program for the tests that run the real yt-dlp: `.tools/` in this folder or one above, else the `PATH`'s. */
+const findTool = (inTools: string, onPath: string): string | null => {
+  for (let folder = import.meta.dir; folder !== dirname(folder); folder = dirname(folder)) {
+    const path = join(folder, ".tools", inTools);
+    if (existsSync(path)) return path;
+  }
+  return Bun.which(onPath);
+};
+
+const YTDLP = findTool("yt-dlp/yt-dlp", "yt-dlp");
+const FFMPEG = findTool("ffmpeg/bin/ffmpeg", "ffmpeg");
+const QJS = findTool("quickjs/qjs", "qjs");
+const FFPROBE = FFMPEG === null ? null : join(dirname(FFMPEG), "ffprobe");
+const REAL = YTDLP !== null && FFMPEG !== null;
+
+const OPTIONS: YtdlpOptions = {
+  ytdlpPath: "/opt/hoard/tools/yt-dlp/yt-dlp",
+  ffmpegPath: "/opt/hoard/tools/ffmpeg/bin/ffmpeg",
+  quickjsPath: "/opt/hoard/tools/quickjs/qjs",
+  cacheDir: "/data/cache/yt-dlp",
+};
+
+const engineRequest = (fields: Partial<EngineRequest> = {}): EngineRequest => ({
+  jobId: "job-1",
+  url: "https://www.youtube.com/watch?v=abc",
+  engine: "ytdlp",
+  media: { kind: "video", maxHeight: null },
+  directory: "/downloads",
+  fileName: null,
+  referer: null,
+  userAgent: null,
+  cookies: [],
+  speedLimit: null,
+  ...fields,
+});
+
+describe("yt-dlp's options", () => {
+  test("video prefers H.264 and AAC at the height allowed, and merges into MP4 or else MKV", () => {
+    expect(formatArguments({ kind: "video", maxHeight: null })).toEqual([
+      "-f",
+      "bv*+ba/b",
+      "-S",
+      "res,vcodec:h264,acodec:aac",
+      "--merge-output-format",
+      "mp4/mkv",
+      "--embed-metadata",
+    ]);
+    expect(formatArguments({ kind: "video", maxHeight: 720 })).toContain(
+      "res:720,vcodec:h264,acodec:aac",
+    );
+  });
+
+  test("audio takes the sound as served, M4A first, with cover art and tags", () => {
+    expect(formatArguments({ kind: "audio", maxHeight: null })).toEqual([
+      "-f",
+      "ba[ext=m4a]/ba/b",
+      "-x",
+      "--embed-thumbnail",
+      "--embed-metadata",
+    ]);
+  });
+
+  test("the name is the user's, without its extension, or the page's title", () => {
+    expect(outputTemplate(null)).toBe("./%(title).180B.%(ext)s");
+    expect(outputTemplate("Concert 2026.mp4")).toBe("./Concert 2026.%(ext)s");
+    expect(outputTemplate("100% live")).toBe("./100%% live.%(ext)s");
+    expect(outputTemplate(".hidden")).toBe("./.hidden.%(ext)s");
+    // Not yt-dlp's `thumbnail:` prefix, which would name the thumbnail instead.
+    expect(outputTemplate("thumbnail: the movie")).toBe("./thumbnail: the movie.%(ext)s");
+  });
+
+  test("the proxy, referer and user agent are in the config file, quoted, never on the command line", () => {
+    const config = configFile(
+      engineRequest({ referer: "https://a.test/", userAgent: "Mozilla/5.0 (it's a test)" }),
+      "http://hoard:secret-password@127.0.0.1:4000",
+    );
+    expect(config).toBe(
+      "--proxy 'http://hoard:secret-password@127.0.0.1:4000'\n" +
+        "--referer 'https://a.test/'\n" +
+        "--user-agent 'Mozilla/5.0 (it'\\''s a test)'\n",
+    );
+    expect(() => configFile(engineRequest({ userAgent: "a\nb" }), "http://p")).toThrow();
+
+    const args = ytdlpArguments(OPTIONS, engineRequest({ speedLimit: 1000 }), "/s", true);
+    expect(args.join(" ")).not.toContain("secret");
+    expect(args).toContain("/dev/fd/4");
+    expect(args.slice(args.indexOf("--cookies"), args.indexOf("--cookies") + 2)).toEqual([
+      "--cookies",
+      "/dev/fd/3",
+    ]);
+    expect(args.slice(args.indexOf("--limit-rate"), args.indexOf("--limit-rate") + 2)).toEqual([
+      "--limit-rate",
+      "1000",
+    ]);
+    // The address comes on stdin, so it can never read as an option.
+    expect(args.join(" ")).not.toContain("youtube.com");
+    expect(args.slice(-2)).toEqual(["--batch-file", "-"]);
+  });
+
+  test("only Hoard's own programs run: no config, plugins, update or other JS runtime", () => {
+    const args = ytdlpArguments(OPTIONS, engineRequest(), "/s", false);
+    for (const option of ["--ignore-config", "--no-plugin-dirs", "--no-update", "--no-playlist"]) {
+      expect(args).toContain(option);
+    }
+    const filters = args.indexOf("--break-match-filters");
+    expect(args.slice(filters, filters + 2)).toEqual([
+      "--break-match-filters",
+      "!is_live & !section_start & !section_end",
+    ]);
+    expect(args).not.toContain("--cookies");
+    const runtimes = args.indexOf("--no-js-runtimes");
+    expect(args.slice(runtimes, runtimes + 3)).toEqual([
+      "--no-js-runtimes",
+      "--js-runtimes",
+      "quickjs:/opt/hoard/tools/quickjs/qjs",
+    ]);
+    expect(args.slice(args.indexOf("--downloader"), args.indexOf("--downloader") + 2)).toEqual([
+      "--downloader",
+      "native",
+    ]);
+    expect(
+      ytdlpArguments({ ...OPTIONS, quickjsPath: null }, engineRequest(), "/s", false),
+    ).not.toContain("--js-runtimes");
+  });
+});
+
+describe("yt-dlp's output", () => {
+  const tab = (...fields: ReadonlyArray<string>) => fields.join("\t");
+
+  test("follows the plan, then video and sound one after the other, then post-processing", () => {
+    const readout = new Readout(null);
+    expect(readout.read("[youtube] abc: Downloading webpage")).toBeNull();
+    expect(
+      readout.read(tab("hoard-plan", '"/s/out/My video.mp4"', "NA", "[1000, 200]", "[1100, 210]")),
+    ).toEqual({
+      phase: "resolving",
+      fileName: "My video.mp4",
+      sizeBytes: 1200,
+      doneBytes: 0,
+      speedBps: 0,
+    });
+    expect(readout.read(tab("hoard-dl", '"downloading"', "400", "1000", "250.5", '"137"'))).toEqual(
+      {
+        phase: "downloading",
+        fileName: "My video.mp4",
+        sizeBytes: 1200,
+        doneBytes: 400,
+        speedBps: 251,
+      },
+    );
+    readout.read(tab("hoard-dl", '"finished"', "1000", "1000", "NA", '"137"'));
+    expect(
+      readout.read(tab("hoard-dl", '"downloading"', "50", "200", "100", '"140"')),
+    ).toMatchObject({ doneBytes: 1050, sizeBytes: 1200 });
+    readout.read(tab("hoard-dl", '"finished"', "200", "200", "NA", '"140"'));
+    expect(readout.read(tab("hoard-pp", '"started"', '"Merger"'))).toEqual({
+      phase: "post-processing",
+      fileName: "My video.mp4",
+      sizeBytes: 1200,
+      doneBytes: 1200,
+      speedBps: 0,
+    });
+  });
+
+  test("without a planned size, the size is what is known so far", () => {
+    const readout = new Readout("Mine.mp4");
+    readout.read(tab("hoard-plan", '"/s/out/Title.mp4"', "NA", "[]", "[]"));
+    expect(
+      readout.read(tab("hoard-dl", '"downloading"', "10", "NA", "NA", '"hls-1"')),
+    ).toMatchObject({ fileName: "Mine.mp4", sizeBytes: null, doneBytes: 10 });
+    expect(
+      readout.read(tab("hoard-dl", '"downloading"', "20", "900", "NA", '"hls-1"')),
+    ).toMatchObject({ sizeBytes: 900, doneBytes: 20 });
+  });
+
+  test("an error line is the reason, without query strings, and not too long", () => {
+    expect(
+      errorReason(
+        "ERROR: [generic] Unable to download https://cdn.test/v.mp4?token=secret#t: HTTP Error 404",
+      ),
+    ).toBe("[generic] Unable to download https://cdn.test/v.mp4: HTTP Error 404");
+    expect(
+      errorReason(
+        "ERROR: Unable to connect to proxy http://hoard:secret-pw@127.0.0.1:4000/ (refused)",
+      ),
+    ).toBe("Unable to connect to proxy http://127.0.0.1:4000/ (refused)");
+    expect(errorReason("WARNING: something")).toBeNull();
+    expect(errorReason(`ERROR: ${"x".repeat(400)}`)?.length).toBe(300);
+  });
+});
+
+/** Fake names, so that hosts differ although all of them are this machine. */
+const ALLOWED = ["a.test", "b.test"];
+const lookup: Lookup = async (host) => {
+  if ([...ALLOWED, "private.test"].includes(host)) return ["127.0.0.1"];
+  throw new Error("ENOTFOUND");
+};
+
+const root = mkdtempSync(join(tmpdir(), "hoard-ytdlp-"));
+const media = join(root, "media");
+const cleanups: Array<() => Promise<void>> = [];
+
+/** What the media server was asked for: path, host, cookie, referer and user agent. */
+interface Seen {
+  readonly path: string;
+  readonly host: string;
+  readonly cookie: string;
+  readonly referer: string;
+  readonly userAgent: string;
+}
+const seen: Array<Seen> = [];
+let server: ReturnType<typeof Bun.serve> | undefined;
+
+const TYPES: Readonly<Record<string, string>> = {
+  mp4: "video/mp4",
+  m3u8: "application/vnd.apple.mpegurl",
+  ts: "video/mp2t",
+};
+
+/** Runs ffmpeg with `args`, failing the test when it fails. */
+const ffmpeg = (...args: ReadonlyArray<string>) => {
+  const run = Bun.spawnSync([FFMPEG ?? "ffmpeg", "-loglevel", "error", "-y", ...args]);
+  if (run.exitCode !== 0) throw new Error(`ffmpeg failed: ${run.stderr.toString()}`);
+};
+
+/** yt-dlp processes started under the test folder. */
+const ytdlpProcesses = () =>
+  // Linux only: macOS has no /proc, and the check is skipped there.
+  (existsSync("/proc") ? readdirSync("/proc") : []).filter((pid) => {
+    if (!/^\d+$/.test(pid)) return false;
+    try {
+      return readFileSync(`/proc/${pid}/cmdline`, "utf8").includes(root);
+    } catch {
+      return false;
+    }
+  });
+
+beforeAll(() => {
+  if (!REAL) return;
+  mkdirSync(join(media, "hls"), { recursive: true });
+  const clip = ["-f", "lavfi", "-i", "testsrc=duration=3:size=320x240:rate=25"];
+  const tone = ["-f", "lavfi", "-i", "sine=duration=3"];
+  ffmpeg(...clip, ...tone, "-c:v", "libx264", "-c:a", "aac", "-shortest", join(media, "clip.mp4"));
+  ffmpeg(
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc=duration=20:size=640x480:rate=25",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=duration=20",
+    "-c:v",
+    "libx264",
+    "-b:v",
+    "600k",
+    "-c:a",
+    "aac",
+    "-shortest",
+    join(media, "long.mp4"),
+  );
+  // HLS with video and sound apart, as streaming sites serve it.
+  ffmpeg(
+    ...clip,
+    ...tone,
+    "-map",
+    "0:v",
+    "-map",
+    "1:a",
+    "-c:v",
+    "libx264",
+    "-c:a",
+    "aac",
+    "-f",
+    "hls",
+    "-hls_time",
+    "1",
+    "-hls_playlist_type",
+    "vod",
+    "-master_pl_name",
+    "master.m3u8",
+    "-var_stream_map",
+    "v:0,agroup:aud a:0,agroup:aud,default:yes",
+    join(media, "hls", "stream_%v.m3u8"),
+  );
+  server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: (incoming) => {
+      const url = new URL(incoming.url);
+      seen.push({
+        path: url.pathname,
+        host: incoming.headers.get("host") ?? "",
+        cookie: incoming.headers.get("cookie") ?? "",
+        referer: incoming.headers.get("referer") ?? "",
+        userAgent: incoming.headers.get("user-agent") ?? "",
+      });
+      if (url.pathname === "/private.m3u8") {
+        // A playlist whose segments are on a host the guard refuses.
+        return new Response(
+          `#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nhttp://private.test:${server?.port}/hls/stream_00.ts\n#EXT-X-ENDLIST\n`,
+          { headers: { "content-type": TYPES["m3u8"] ?? "" } },
+        );
+      }
+      if (url.pathname === "/live.m3u8") {
+        // No end to the playlist: a live stream.
+        return new Response(
+          "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:1,\nhls/stream_00.ts\n",
+          { headers: { "content-type": TYPES["m3u8"] ?? "" } },
+        );
+      }
+      if (url.pathname === "/login.mp4" && incoming.headers.get("cookie") !== "sid=letmein") {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const name = url.pathname === "/login.mp4" ? "/clip.mp4" : url.pathname;
+      const file = Bun.file(join(media, name));
+      const type = TYPES[name.split(".").pop() ?? ""] ?? "application/octet-stream";
+      return file.size > 0
+        ? new Response(file, { headers: { "content-type": type } })
+        : new Response("Not found", { status: 404 });
+    },
+  });
+});
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+  seen.length = 0;
+  expect(ytdlpProcesses()).toEqual([]);
+});
+
+afterAll(async () => {
+  await server?.stop(true);
+  rmSync(root, { recursive: true, force: true });
+});
+
+const setup = (speedLimit: number | null = null, ytdlpPath = YTDLP ?? "yt-dlp") => {
+  const downloadDir = mkdtempSync(join(root, "downloads-"));
+  const repository = memoryRepository();
+  const settings = memorySettings({ downloadSpeedLimit: speedLimit });
+  const jobs = startJobs(
+    jobsLayerWith(
+      {
+        downloadDir,
+        secret: "test-secret-test-secret-test-secret",
+        aria2cPath: findTool("aria2/aria2c", "aria2c") ?? "aria2c",
+        ytdlp: {
+          ytdlpPath,
+          ffmpegPath: FFMPEG ?? "ffmpeg",
+          quickjsPath: QJS,
+          cacheDir: join(root, "cache"),
+        },
+        allowedHosts: ALLOWED,
+        concurrency: 3,
+      },
+      { lookup, retryWaitSeconds: 0 },
+    ).pipe(Layer.provide(repository.layer), Layer.provide(settings.layer)),
+  );
+  cleanups.push(jobs.dispose);
+  const staging = (id: string) => join(downloadDir, ".hoard", "partial", id);
+  return { downloadDir, jobs, staging, settings };
+};
+
+const address = (path: string, host = "a.test") => `http://${host}:${server?.port}${path}`;
+
+/** Adds a yt-dlp job and waits until it is finished, keeping every state it went through. */
+const download = async (
+  jobs: ReturnType<typeof setup>["jobs"],
+  url: string,
+  extra: Parameters<typeof request>[1] = {},
+) => {
+  const created = await jobs.run((service) =>
+    service.create(request(url, { engine: "ytdlp", ...extra }), CREATOR),
+  );
+  const states: Array<JobState> = [];
+  const job = await jobs.until(created.id, (next: Job) => {
+    if (states.at(-1) !== next.state) states.push(next.state);
+    return next.state === "done" || next.state === "failed";
+  });
+  return { job, states };
+};
+
+/** The streams in a file, by kind, as ffprobe reads them. */
+const streamsOf = (path: string): ReadonlyArray<string> =>
+  Bun.spawnSync([
+    FFPROBE ?? "ffprobe",
+    "-v",
+    "error",
+    "-show_entries",
+    "stream=codec_type",
+    "-of",
+    "csv=p=0",
+    path,
+  ])
+    .stdout.toString()
+    .trim()
+    .split("\n");
+
+/** A file's length in seconds, as ffprobe reads it. */
+const durationOf = (path: string): number =>
+  Number(
+    Bun.spawnSync([
+      FFPROBE ?? "ffprobe",
+      "-v",
+      "error",
+      "-show_entries",
+      "format=duration",
+      "-of",
+      "csv=p=0",
+      path,
+    ])
+      .stdout.toString()
+      .trim(),
+  );
+
+describe.skipIf(!REAL)("yt-dlp downloads", () => {
+  test("a video file: looked up, downloaded, saved under its title, sent with referer and user agent", async () => {
+    const { downloadDir, jobs, staging } = setup();
+    const { job, states } = await download(jobs, address("/clip.mp4"), {
+      referer: "http://a.test/watch?v=1",
+      userAgent: "Mozilla/5.0 (test; rv:1)",
+    });
+
+    expect(job).toMatchObject({
+      state: "done",
+      fileName: "clip.mp4",
+      engine: "ytdlp",
+      error: null,
+    });
+    expect(states[0]).toBe("queued");
+    expect(states).toContain("resolving");
+    expect(states).toContain("downloading");
+    expect(states.at(-1)).toBe("done");
+    // The tags written into it change its size a little; the size is the saved file's.
+    expect(job.sizeBytes).toBe(Bun.file(join(downloadDir, "clip.mp4")).size);
+    expect(readdirSync(downloadDir).filter((name) => name !== ".hoard")).toEqual(["clip.mp4"]);
+    expect(existsSync(staging(job.id))).toBe(false);
+    expect(seen.length).toBeGreaterThan(0);
+    for (const request of seen) {
+      expect(request).toMatchObject({
+        referer: "http://a.test/",
+        userAgent: "Mozilla/5.0 (test; rv:1)",
+      });
+    }
+  });
+
+  test("a name that looks like one of yt-dlp's own prefixes is kept as it is", async () => {
+    const { jobs } = setup();
+    const { job } = await download(jobs, address("/clip.mp4"), { fileName: "thumbnail: cut.mp4" });
+    expect(job).toMatchObject({ state: "done", fileName: "thumbnail: cut.mp4" });
+  });
+
+  test("audio only: the sound alone, as M4A, under the user's name", async () => {
+    const { downloadDir, jobs } = setup();
+    const { job } = await download(jobs, address("/clip.mp4"), {
+      media: { kind: "audio", maxHeight: null },
+      fileName: "My song.mp3",
+    });
+    expect(job).toMatchObject({ state: "done", fileName: "My song.m4a" });
+    expect(streamsOf(join(downloadDir, "My song.m4a"))).toEqual(["audio"]);
+  });
+
+  test("HLS with video and sound apart is merged into one file", async () => {
+    const { downloadDir, jobs } = setup();
+    const { job, states } = await download(jobs, address("/hls/master.m3u8"));
+    expect(job.state).toBe("done");
+    expect(job.fileName).toMatch(/^master\.(mp4|mkv)$/);
+    expect(states).toContain("post-processing");
+    expect([...streamsOf(join(downloadDir, job.fileName ?? ""))].sort()).toEqual([
+      "audio",
+      "video",
+    ]);
+  });
+
+  test("cookies reach the site only through the cookie file, and only the site", async () => {
+    const { jobs } = setup();
+    const { job } = await download(jobs, address("/login.mp4"), {
+      cookies: [cookie("a.test", "sid", "letmein"), cookie("b.test", "other", "no")],
+    });
+    expect(job.state).toBe("done");
+    expect(seen.every((request) => request.cookie === "sid=letmein")).toBe(true);
+    expect(readdirSync(tmpdir()).filter((name) => /^hoard-[0-9a-f-]{36}$/.test(name))).toEqual([]);
+  });
+
+  test("a segment on a refused host fails the job with the guard's reason", async () => {
+    const { jobs } = setup();
+    const { job } = await download(jobs, address("/private.m3u8"));
+    expect(job.state).toBe("failed");
+    expect(job.error).toContain("private");
+    expect(seen.some((request) => request.host.startsWith("private.test"))).toBe(false);
+  });
+
+  test("a live stream is refused before anything is fetched", async () => {
+    const { jobs } = setup();
+    const { job } = await download(jobs, address("/live.m3u8"));
+    expect(job).toMatchObject({
+      state: "failed",
+      error: "Live streams and clips can't be downloaded yet",
+    });
+    expect(seen.some((request) => request.path.endsWith(".ts"))).toBe(false);
+  });
+
+  test("a page that is not there fails with yt-dlp's reason", async () => {
+    const { jobs } = setup();
+    const { job } = await download(jobs, address("/missing.mp4"));
+    expect(job.state).toBe("failed");
+    expect(job.error).toContain("404");
+  });
+
+  // Reads other processes' command lines from /proc, which macOS does not have.
+  test.skipIf(!existsSync("/proc"))(
+    "no cookie, referer or user agent is on any command line while it downloads",
+    async () => {
+      const { jobs } = setup(50_000);
+      const secrets = [
+        "sid-value-on-no-command-line",
+        "http://b.test/",
+        "Agent-On-No-Command-Line",
+      ];
+      const created = await jobs.run((service) =>
+        service.create(
+          request(address("/long.mp4"), {
+            engine: "ytdlp",
+            cookies: [cookie("a.test", "sid", secrets[0] ?? "")],
+            referer: "http://b.test/page",
+            userAgent: secrets[2],
+          }),
+          CREATOR,
+        ),
+      );
+      await jobs.until(created.id, (next) => next.doneBytes > 0);
+      const commandLines = readdirSync("/proc")
+        .filter((pid) => /^\d+$/.test(pid))
+        .flatMap((pid) => {
+          try {
+            return [readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ")];
+          } catch {
+            return [];
+          }
+        });
+      // yt-dlp and what it starts name the test's folder; other processes are not this test's.
+      const ours = commandLines.filter((line) => line.includes(root));
+      expect(ours.some((line) => line.includes("yt-dlp"))).toBe(true);
+      for (const secret of secrets) {
+        expect([secret, ours.some((line) => line.includes(secret))]).toEqual([secret, false]);
+      }
+      await jobs.run((service) => service.remove(created.id, { deleteFile: false }));
+    },
+  );
+
+  test("a pause keeps the partial download and a resume continues it", async () => {
+    const { downloadDir, jobs, staging } = setup(100_000);
+    const created = await jobs.run((service) =>
+      service.create(request(address("/long.mp4"), { engine: "ytdlp" }), CREATOR),
+    );
+    const partway = await jobs.until(created.id, (next) => next.doneBytes > 150_000);
+    await jobs.run((service) => service.pause(created.id));
+    await jobs.until(created.id, (next) => next.state === "paused");
+    expect(readdirSync(join(staging(created.id), "parts"))).toEqual(["long.mp4.part"]);
+
+    await jobs.run((service) => service.resume(created.id));
+    const resumed = await jobs.until(created.id, (next) => next.state === "downloading");
+    expect(resumed.doneBytes).toBeGreaterThanOrEqual(partway.doneBytes);
+    const done = await jobs.until(
+      created.id,
+      (next) => next.state === "done" || next.state === "failed",
+    );
+    expect(done.state).toBe("done");
+    // Whole after the resume: both streams, all 20 seconds (its tags change its size a little).
+    const saved = join(downloadDir, "long.mp4");
+    expect([...streamsOf(saved)].sort()).toEqual(["audio", "video"]);
+    expect(durationOf(saved)).toBeCloseTo(20, 0);
+  });
+
+  test("removing a running job stops yt-dlp and deletes its partial files", async () => {
+    const { jobs, staging } = setup(50_000);
+    const created = await jobs.run((service) =>
+      service.create(request(address("/long.mp4"), { engine: "ytdlp" }), CREATOR),
+    );
+    await jobs.until(created.id, (next) => next.doneBytes > 0);
+    await jobs.run((service) => service.remove(created.id, { deleteFile: false }));
+    expect(existsSync(staging(created.id))).toBe(false);
+  });
+});
+
+test("a job with choices must be a yt-dlp job", async () => {
+  const { jobs } = setup();
+  const refused = await jobs.run((service) =>
+    service
+      .create(request(address("/clip.mp4"), { media: { kind: "audio", maxHeight: null } }), CREATOR)
+      .pipe(Effect.flip),
+  );
+  expect(refused).toMatchObject({
+    _tag: "UrlRefused",
+    reason: "Video and sound choices are only for streaming sites",
+  });
+});
+
+test("what yt-dlp started does not outlive it, nor hold its job open", async () => {
+  // A yt-dlp that leaves a helper behind, holding its output, and fails.
+  const fake = join(root, "leaves-a-helper");
+  writeFileSync(fake, '#!/bin/sh\nsleep 301.5 &\necho "ERROR: broke" >&2\nexit 1\n');
+  chmodSync(fake, 0o755);
+  const { jobs } = setup(null, fake);
+  // Never fetched: the stand-in fails at once, with or without the media server.
+  const { job } = await download(jobs, "http://a.test/clip.mp4");
+  expect(job).toMatchObject({ state: "failed", error: "broke" });
+  await Bun.sleep(100);
+  expect(Bun.spawnSync(["pgrep", "-f", "sleep 301.5"]).exitCode).toBe(1);
+});

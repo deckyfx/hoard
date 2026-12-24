@@ -1,11 +1,15 @@
 import { Context, type Effect, Schema, type Stream } from "effect";
 
-import type { Cookie } from "../../domain/Job.ts";
+import type { Cookie, Engine, Media } from "../../domain/Job.ts";
 
 /** What an engine needs to fetch one file. */
 export interface EngineRequest {
   readonly jobId: string;
   readonly url: string;
+  /** Which engine the job is for; a router passes it to that one. */
+  readonly engine: Engine;
+  /** What a `ytdlp` job takes; `null` for `aria2`. */
+  readonly media: Media | null;
   /** Absolute folder the file must stay inside. */
   readonly directory: string;
   /** Already sanitized; `null` lets the engine choose. */
@@ -18,8 +22,16 @@ export interface EngineRequest {
   readonly speedLimit: number | null;
 }
 
+/**
+ * Where a running job is: looking the page up, transferring, or putting the
+ * file together (merging video and sound, embedding tags). The job's state follows it.
+ */
+export type EnginePhase = "resolving" | "downloading" | "post-processing";
+
 /** A snapshot of a running download. */
 export interface EngineProgress {
+  /** Absent for an engine that only transfers, which is always `downloading`. */
+  readonly phase?: EnginePhase;
   readonly fileName: string | null;
   readonly sizeBytes: number | null;
   readonly doneBytes: number;

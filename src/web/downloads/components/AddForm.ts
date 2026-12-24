@@ -1,6 +1,7 @@
 /**
- * The add dialog: an address, an optional file name and tags, and the
- * server's answer. A child of the downloads page that owns its form: what was
+ * The add dialog: an address, how to download it (a direct file, or a page of
+ * a streaming site with what to take from it), an optional file name and tags,
+ * and the server's answer. A child of the downloads page that owns its form: what was
  * typed, the request in flight and the refusal. The page opens it and hears
  * when it closes or adds.
  */
@@ -9,12 +10,12 @@ import { Command, Component, UiSchema, Validation } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { FormFocusInvalid } from "effect/ui/kit";
 
-import { Job, LIMITS } from "../../../domain/Job.ts";
+import { Engine, Job, LIMITS, MAX_HEIGHTS, Media } from "../../../domain/Job.ts";
 import { dialogActions, modalDialog } from "../../../ui/Dialog.ts";
 import { field, firstError } from "../../../ui/form.ts";
 import { button } from "../../../ui/IconButton.ts";
 import { liveRegion, Notice } from "../../../ui/Notice.ts";
-import { HINT, INPUT } from "../../../ui/tokens.ts";
+import { HINT, INPUT, LABEL } from "../../../ui/tokens.ts";
 import { parseTags } from "../list.ts";
 import { ListJobs } from "../queries/ListJobs.ts";
 import { JobsApi } from "../services/JobsApi.ts";
@@ -23,7 +24,7 @@ import { JobsApi } from "../services/JobsApi.ts";
 export const AddValidation = Validation.make(
   {
     url: {
-      required: "Enter the address of a file",
+      required: "Enter an address",
       rules: [
         [
           (url) => /^https?:\/\/\S+$/i.test(url.trim()) && URL.canParse(url.trim()),
@@ -55,9 +56,25 @@ export const AddValidation = Validation.make(
 /** The fields of the add form. */
 export const FieldName = Schema.Literals(["url", "fileName", "tags"]);
 
+/** How to download: the engine, and for a streaming site what to take. Kept from one add to the next. */
+export const AddChoice = Schema.Struct({
+  engine: Engine,
+  kind: Media.fields.kind,
+  maxHeight: Media.fields.maxHeight,
+});
+
+/** Decoded form of {@link AddChoice}. */
+export type AddChoice = typeof AddChoice.Type;
+
+/** A direct file, until the user picks a streaming site. */
+const FIRST_CHOICE: AddChoice = { engine: "aria2", kind: "video", maxHeight: null };
+
 /** Facts the add dialog reacts to. */
 export const AddFormMessage = UiSchema.TaggedEnum({
   ChangedField: { name: FieldName, value: Schema.String },
+  ChoseEngine: { engine: Engine },
+  ChoseKind: { kind: Media.fields.kind },
+  ChoseHeight: { maxHeight: Media.fields.maxHeight },
   LeftField: { name: FieldName },
   ClosedDialog: {},
   SubmittedForm: {},
@@ -85,13 +102,20 @@ export const AddNotice = UiSchema.TaggedEnum({
 /** The dialog's Model. */
 export const AddModel = Schema.Struct({
   form: AddValidation.State,
+  choice: AddChoice,
   adding: Schema.Boolean,
   notice: AddNotice,
 });
 
 /** Adds a download. The list refetches after it. */
 export class AddJob extends Command.Service<AddJob>()("downloads/AddJob", {
-  args: { url: Schema.String, fileName: Schema.String, tags: Schema.Array(Schema.String) },
+  args: {
+    url: Schema.String,
+    fileName: Schema.String,
+    tags: Schema.Array(Schema.String),
+    engine: Engine,
+    media: Schema.NullOr(Media),
+  },
   success: AddFormMessage,
   invalidates: () => [ListJobs],
 }) {
@@ -115,13 +139,16 @@ export const AddFormRef = Html.ref("AddForm", "form");
 
 const blank = AddValidation.init({ url: "", fileName: "", tags: "" });
 
-/** What each field is called, hints at, and takes. */
-const FIELDS: ReadonlyArray<{
+/** One field of the form: what it is called, hints at, and takes. */
+interface FieldSpec {
   readonly name: typeof FieldName.Type;
   readonly label: string;
   readonly hint: string | null;
   readonly attrs: Readonly<Record<string, string>>;
-}> = [
+}
+
+/** What each field is called, hints at, and takes, for a direct file. */
+const FIELDS: ReadonlyArray<FieldSpec> = [
   {
     name: "url",
     label: "Address",
@@ -168,6 +195,138 @@ const FIELDS: ReadonlyArray<{
   },
 ];
 
+/** The fields for a streaming site: the address is a page, the name comes from its title. */
+const STREAMING_FIELDS: ReadonlyArray<FieldSpec> = FIELDS.map((spec) => {
+  if (spec.name === "url") {
+    return { ...spec, attrs: { ...spec.attrs, placeholder: "https://www.youtube.com/watch?v=…" } };
+  }
+  if (spec.name === "fileName") {
+    return {
+      ...spec,
+      hint: "Left empty, the name comes from the video's title. The extension is set when it is saved.",
+      attrs: { ...spec.attrs, placeholder: "My video" },
+    };
+  }
+  return spec;
+});
+
+/** One radio and its label, after it. */
+const option = (
+  h: Html.H<AddFormMessage>,
+  group: string,
+  value: string,
+  label: string,
+  checked: boolean,
+  chosen: AddFormMessage,
+) => {
+  const id = h.id(group, value);
+  return h.div
+    .key(value)
+    .class("flex items-center gap-2.5")
+    .children(
+      h.input
+        .class("size-4 shrink-0")
+        .attrs({ id, type: "radio", name: `add-${group}`, value })
+        .checked(checked)
+        .on("change", () => chosen),
+      h.label.class("text-sm").attr("for", id).children(label),
+    );
+};
+
+/**
+ * How to download: a direct file, or a streaming site with what to take from
+ * it and the highest quality. Locked while the request is in flight.
+ */
+const choices = (h: Html.H<AddFormMessage>, model: typeof AddModel.Type) => {
+  const { engine, kind, maxHeight } = model.choice;
+  const locked = model.adding ? "" : undefined;
+  const qualityHint = h.id("quality-hint");
+  return h.div.class("space-y-4").children(
+    h.fieldset
+      .class("space-y-2 disabled:opacity-60")
+      .attr("disabled", locked)
+      .children(
+        h.legend.class(`${LABEL} mb-1.5`).children("Download with"),
+        option(
+          h,
+          "engine",
+          "aria2",
+          "Direct file",
+          engine === "aria2",
+          AddFormMessage.ChoseEngine({ engine: "aria2" }),
+        ),
+        option(
+          h,
+          "engine",
+          "ytdlp",
+          "Streaming site, such as YouTube",
+          engine === "ytdlp",
+          AddFormMessage.ChoseEngine({ engine: "ytdlp" }),
+        ),
+      ),
+    engine !== "ytdlp"
+      ? null
+      : h.fieldset
+          .key("kind")
+          .class("space-y-2 disabled:opacity-60")
+          .attr("disabled", locked)
+          .children(
+            h.legend.class(`${LABEL} mb-1.5`).children("Take"),
+            option(
+              h,
+              "kind",
+              "video",
+              "Video with sound",
+              kind === "video",
+              AddFormMessage.ChoseKind({ kind: "video" }),
+            ),
+            option(
+              h,
+              "kind",
+              "audio",
+              "Sound only, for music",
+              kind === "audio",
+              AddFormMessage.ChoseKind({ kind: "audio" }),
+            ),
+          ),
+    engine !== "ytdlp" || kind !== "video"
+      ? null
+      : h.fieldset
+          .key("quality")
+          .class("space-y-2 disabled:opacity-60")
+          .attrs({ disabled: locked, "aria-describedby": qualityHint })
+          .children(
+            h.legend.class(`${LABEL} mb-1.5`).children("Highest quality"),
+            h.div.class("flex flex-wrap gap-x-5 gap-y-2").children(
+              option(
+                h,
+                "quality",
+                "best",
+                "Best",
+                maxHeight === null,
+                AddFormMessage.ChoseHeight({ maxHeight: null }),
+              ),
+              MAX_HEIGHTS.map((height) =>
+                option(
+                  h,
+                  "quality",
+                  String(height),
+                  `${height}p`,
+                  maxHeight === height,
+                  AddFormMessage.ChoseHeight({ maxHeight: height }),
+                ),
+              ),
+            ),
+            h.p
+              .class(`text-xs ${HINT}`)
+              .attr("id", qualityHint)
+              .children(
+                "Up to 1080p is saved as MP4. Above that, a site may only have formats saved as MKV.",
+              ),
+          ),
+  );
+};
+
 /** The dialog, without its Layers, for tests. */
 export const AddFormNoDeps = Html.component({
   name: "AddForm",
@@ -178,10 +337,14 @@ export const AddFormNoDeps = Html.component({
   // A saved `adding` would wait for a request that is not running after Back.
   restore: (model) => ({ ...model, adding: false, notice: AddNotice.Idle() }),
 }).make({
-  init: () => ({ form: blank, adding: false, notice: AddNotice.Idle() }),
+  init: () => ({ form: blank, choice: FIRST_CHOICE, adding: false, notice: AddNotice.Idle() }),
   update: {
     ChangedField: ($, { name, value }) =>
       $.evolve({ form: AddValidation.change(name, value), notice: () => AddNotice.Idle() }),
+    ChoseEngine: ($, { engine }) =>
+      $.evolve({ choice: (choice) => ({ ...choice, engine }), notice: () => AddNotice.Idle() }),
+    ChoseKind: ($, { kind }) => $.evolve({ choice: (choice) => ({ ...choice, kind }) }),
+    ChoseHeight: ($, { maxHeight }) => $.evolve({ choice: (choice) => ({ ...choice, maxHeight }) }),
     LeftField: ($, { name }) => $.evolve({ form: AddValidation.blur(name) }),
     // Closing keeps what was typed, unless it is being sent; the next opening starts without
     // the last answer.
@@ -198,7 +361,16 @@ export const AddFormNoDeps = Html.component({
           $.model.adding
             ? $.model
             : $.evolve({ form: () => form, adding: true, notice: () => AddNotice.Idle() }).run(
-                AddJob.make({ url, fileName: fileName ?? "", tags: parseTags(tags ?? "") }),
+                AddJob.make({
+                  url,
+                  fileName: fileName ?? "",
+                  tags: parseTags(tags ?? ""),
+                  engine: $.model.choice.engine,
+                  media:
+                    $.model.choice.engine === "ytdlp"
+                      ? { kind: $.model.choice.kind, maxHeight: $.model.choice.maxHeight }
+                      : null,
+                }),
               ),
       });
     },
@@ -211,6 +383,29 @@ export const AddFormNoDeps = Html.component({
   },
   view: (h, model) => {
     const { fields } = AddValidation.validate(model.form);
+    const specs = model.choice.engine === "ytdlp" ? STREAMING_FIELDS : FIELDS;
+    /** One text field of the form. */
+    const textField = ({ name, label, hint, attrs }: FieldSpec) =>
+      field(h, {
+        name,
+        label,
+        hint,
+        hintClass: `text-xs ${HINT}`,
+        error: firstError(fields[name]),
+        className: "min-w-0 space-y-1.5",
+        control: (wiring) =>
+          h.input
+            .class(INPUT)
+            .attrs({
+              ...attrs,
+              ...wiring,
+              name,
+              readonly: model.adding ? "" : undefined,
+            })
+            .value(fields[name].value)
+            .on("input", ({ value }) => AddFormMessage.ChangedField({ name, value }))
+            .on("blur", AddFormMessage.LeftField({ name })),
+      }).key(name);
     return modalDialog(h, {
       titleId: h.id("add-title"),
       title: "Add a download",
@@ -224,28 +419,10 @@ export const AddFormNoDeps = Html.component({
         .attrs({ novalidate: "", "aria-labelledby": h.id("add-title") })
         .on("submit", AddFormMessage.SubmittedForm())
         .children(
-          FIELDS.map(({ name, label, hint, attrs }) =>
-            field(h, {
-              name,
-              label,
-              hint,
-              hintClass: `text-xs ${HINT}`,
-              error: firstError(fields[name]),
-              className: "min-w-0 space-y-1.5",
-              control: (wiring) =>
-                h.input
-                  .class(INPUT)
-                  .attrs({
-                    ...attrs,
-                    ...wiring,
-                    name,
-                    readonly: model.adding ? "" : undefined,
-                  })
-                  .value(fields[name].value)
-                  .on("input", ({ value }) => AddFormMessage.ChangedField({ name, value }))
-                  .on("blur", AddFormMessage.LeftField({ name })),
-            }).key(name),
-          ),
+          // The address first, then how to download it, then the name and tags.
+          specs.filter((spec) => spec.name === "url").map(textField),
+          choices(h, model),
+          specs.filter((spec) => spec.name !== "url").map(textField),
           // Always in the dialog, so screen readers hear what appears in it.
           liveRegion(h, "status").children(
             AddNotice.match(model.notice, {

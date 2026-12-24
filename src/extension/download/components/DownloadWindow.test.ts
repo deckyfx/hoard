@@ -25,6 +25,8 @@ const oneJob = (state: JobState) => {
   const job: Job = {
     id: "j1",
     url: "https://a.example/f.zip",
+    engine: "aria2",
+    media: null,
     fileName: "f.zip",
     state,
     tags: [],

@@ -60,6 +60,16 @@ streams close, at once when the dashboard deletes it, within 5 s from the comman
 - Add a download with an API key; only `url` is required (`fileName`, `tags`, `referer`,
   `userAgent` and `cookies` are optional):
   `curl -X POST http://127.0.0.1:3000/api/jobs -H "Authorization: Bearer hk_..." -H "Content-Type: application/json" -d '{"url":"https://example.org/file.iso"}'`
+- A page of a streaming site (YouTube and others) goes to yt-dlp instead of aria2 with
+  `"engine":"ytdlp"`, optionally with what to take: `"media":{"kind":"video","maxHeight":720}`
+  (`maxHeight` is `null` for the best, or 1080, 720 or 480) or `{"kind":"audio","maxHeight":null}`
+  for the sound only. Video takes H.264 and AAC first and is saved as MP4; where a site has no
+  H.264 at that height (YouTube above 1080p) it is saved as MKV. Sound is saved as the site serves
+  it, M4A first, with cover art and tags. The server turns these choices into yt-dlp's options;
+  no option is ever taken from a client. A yt-dlp job goes `resolving` (looking the page up),
+  `downloading`, `post-processing` (merging, tagging), `done`. In the dashboard, Add URL has the
+  same choices.
+  `curl -X POST http://127.0.0.1:3000/api/jobs -H "Authorization: Bearer hk_..." -H "Content-Type: application/json" -d '{"url":"https://www.youtube.com/watch?v=...","engine":"ytdlp","media":{"kind":"audio","maxHeight":null}}'`
 - Remove a job, in any state: `DELETE /api/jobs/<id>`, with any key or as the admin. An
   unfinished job is stopped and its partial files are deleted. A finished job's file is kept
   unless you add `?deleteFile=true`. See "Removing jobs" below.

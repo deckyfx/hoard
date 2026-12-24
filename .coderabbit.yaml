@@ -64,7 +64,8 @@ reviews:
         rollback, downgrade or backward-compatibility concerns, do not ask for down
         migrations or for code that supports the old and the new release at once, and do
         not ask for documentation of where rollback stops working or of what a restored
-        backup brings back.
+        backup brings back. This holds for every migration, 0004 (jobs' engine and media)
+        included, and for an aria2-only install alike.
 
         The extension and the server are released together. An extension installed from an
         older build must be reloaded with the server's update: do not report that a changed
@@ -367,6 +368,30 @@ reviews:
         when the start fails elsewhere is left to the process supervisor, as Hoard runs in
         Docker. Startup makes one lookup and gives it to both the engine and the Tools page.
         Do not report these.
+    - path: "src/server/engines/{ytdlp,index,guardProxy}.ts"
+      instructions: >-
+        The yt-dlp engine runs one yt-dlp per job in its own process group, stopped with SIGINT and
+        killed after 10 s, like aria2. Its proxy URL (with the session password), referer and
+        user agent go in a config file on fd 4 and its cookies on fd 3, both already-deleted
+        files, so nothing secret is on the command line; yt-dlp writes its cookie jar back to
+        fd 3 as it exits, which is why that file is writable. The address comes on stdin.
+        `--downloader native` keeps http, HLS and DASH transfers inside yt-dlp, behind the guard
+        proxy; live streams and clips (a section of a video), which yt-dlp would hand to ffmpeg
+        with the cookies on its command line, are refused with `--break-match-filters "!is_live
+        & !section_start & !section_end"` (exit 101); ffmpeg only merges
+        and tags local files. After yt-dlp exits, anything left in its process group is killed.
+        Hoard ships only as a Docker image: a restart stops every process in the container, so
+        a yt-dlp of an earlier run cannot outlive the server and race its successor there. Clients send only `media` (kind and a max height);
+        the server builds every yt-dlp option, and Elysia drops unknown fields. By design: the
+        height is a preference (`-S res:H`), so a page with nothing that small takes the smallest
+        above it; video prefers H.264/AAC and merges into MP4, else MKV (also when a site does
+        not say its codecs); a missing yt-dlp fails its jobs, not the server start. The guard
+        proxy forwards plain-HTTP requests (yt-dlp sends http in absolute form), one per
+        connection: it reads only the head, checks the host, dials the checked address, rewrites
+        to origin form with its own Host, drops proxy and hop headers, forwards only a body of a
+        stated Content-Length, drops any later bytes, and tells both sides `Connection: close`.
+        Chunked request bodies, https in absolute form and URLs with credentials get 400. Do not
+        report these.
     - path: "src/scripts/e2e/**"
       instructions: >-
         This is an end-to-end test harness, not production code. It intentionally spawns the

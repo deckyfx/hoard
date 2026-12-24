@@ -359,23 +359,37 @@ const make = (options: Aria2Options, proxy: GuardProxy): DownloadEngine["Service
   return { download: transfer, completed, publish, discard };
 };
 
-/** {@link DownloadEngine} over aria2, with its SSRF guarding proxy. */
+/**
+ * The aria2 engine over a guard proxy. Its program is run once first, so a
+ * wrong path stops the server at start: without aria2 no direct link works.
+ */
+export const makeAria2Engine = (
+  options: Aria2Options,
+  proxy: GuardProxy,
+): Effect.Effect<DownloadEngine["Service"]> =>
+  Effect.gen(function* () {
+    // aria2 runs inside the staging folder, so a relative path must not stay one.
+    const aria2cPath = options.aria2cPath.includes("/")
+      ? resolve(options.aria2cPath)
+      : options.aria2cPath;
+    yield* Effect.promise(() => checkProgram(aria2cPath));
+    return make({ ...options, aria2cPath }, proxy);
+  });
+
+/** A guard proxy for the life of a Layer: closed, with its connections, when the Layer is. */
+export const scopedGuardProxy = Effect.gen(function* () {
+  const guard = yield* HostGuard;
+  return yield* Effect.acquireRelease(
+    Effect.promise(() => startGuardProxy(guard)),
+    (started) => Effect.promise(() => started.close()),
+  );
+});
+
+/** {@link DownloadEngine} over aria2 alone, with its SSRF guarding proxy. */
 export const aria2EngineLayer = (
   options: Aria2Options,
 ): Layer.Layer<DownloadEngine, never, HostGuard> =>
   Layer.effect(
     DownloadEngine,
-    Effect.gen(function* () {
-      const guard = yield* HostGuard;
-      // aria2 runs inside the staging folder, so a relative path must not stay one.
-      const aria2cPath = options.aria2cPath.includes("/")
-        ? resolve(options.aria2cPath)
-        : options.aria2cPath;
-      yield* Effect.promise(() => checkProgram(aria2cPath));
-      const proxy = yield* Effect.acquireRelease(
-        Effect.promise(() => startGuardProxy(guard)),
-        (started) => Effect.promise(() => started.close()),
-      );
-      return make({ ...options, aria2cPath }, proxy);
-    }),
+    Effect.flatMap(scopedGuardProxy, (proxy) => makeAria2Engine(options, proxy)),
   );

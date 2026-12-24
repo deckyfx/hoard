@@ -20,6 +20,8 @@ import {
 const job: Job = {
   id: "j1",
   url: "https://example.com/a",
+  engine: "aria2",
+  media: null,
   fileName: null,
   state: "paused",
   tags: [],
@@ -189,6 +191,27 @@ describe("request limits", () => {
       expect((await create({ url, cookies: [{ ...cookie, name: "a\nb" }] })).status).toBe(422);
       expect((await create({ url, cookies: [{ name: "sid" }] })).status).toBe(422);
       expect((await create({ url, cookies: Array(501).fill(cookie) })).status).toBe(422);
+    });
+
+    test("takes a streaming site's engine and choices, and checks their shape", async () => {
+      const url = "https://www.youtube.com/watch?v=abc";
+      const media = { kind: "audio", maxHeight: null };
+      const accepted = await create({ url, engine: "ytdlp", media });
+      expect(accepted.status).toBe(200);
+      expect(await accepted.json()).toMatchObject({ engine: "ytdlp", media });
+      expect(await (await create({ url })).json()).toMatchObject({ engine: "aria2", media: null });
+
+      for (const body of [
+        { url, engine: "ffmpeg" },
+        { url, engine: "ytdlp", media: { kind: "music", maxHeight: null } },
+        { url, engine: "ytdlp", media: { kind: "video", maxHeight: 999 } },
+        { url, engine: "ytdlp", media: { kind: "video" } },
+      ]) {
+        expect([body, (await create(body)).status]).toEqual([body, 422]);
+      }
+      // Options are the server's to choose: anything else in the choices is dropped.
+      const extra = await create({ url, engine: "ytdlp", media: { ...media, args: ["--exec"] } });
+      expect((await extra.json()).media).toEqual(media);
     });
 
     test("applies the cookie size limit when tags are left out", async () => {

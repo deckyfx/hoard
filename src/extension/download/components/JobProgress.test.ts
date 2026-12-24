@@ -10,6 +10,8 @@ import { ControlJob, JobProgressNoDeps, ProgressMessage } from "./JobProgress.ts
 const downloading: Job = {
   id: "j1",
   url: "https://a.example/big.iso",
+  engine: "aria2",
+  media: null,
   fileName: "big.iso",
   state: "downloading",
   tags: [],

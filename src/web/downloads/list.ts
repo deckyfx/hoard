@@ -6,7 +6,7 @@
 import { Option, Schema } from "effect";
 
 import type { ApiKeyInfo } from "../../domain/ApiKey.ts";
-import { DASHBOARD, isFinished, type Job, type JobState } from "../../domain/Job.ts";
+import { DASHBOARD, isFinished, isRunning, type Job, type JobState } from "../../domain/Job.ts";
 import type { IconName } from "../../ui/icons.ts";
 import { formatBytes } from "../shared/format.ts";
 import { jobHost, jobName } from "../shared/parts.ts";
@@ -58,9 +58,6 @@ export const VIEWS: ReadonlyArray<ViewInfo> = [
 export const viewInfo = (view: DownloadsView): ViewInfo =>
   VIEWS.find((info) => info.view === view) ?? VIEWS[0]!;
 
-/** States that are moving data or about to. */
-const RUNNING: ReadonlySet<JobState> = new Set(["resolving", "downloading", "post-processing"]);
-
 /**
  * Whether a job in `state` shows under `view`. Finished is a job that is done;
  * every other state, a failed one too, is unfinished: it can still be resumed
@@ -89,7 +86,7 @@ export const countByView = (
 export const countRunning = (
   jobs: ReadonlyArray<Pick<Job, "state">>,
 ): { readonly downloading: number; readonly queued: number; readonly paused: number } => ({
-  downloading: jobs.filter((job) => RUNNING.has(job.state)).length,
+  downloading: jobs.filter((job) => isRunning(job.state)).length,
   queued: jobs.filter((job) => job.state === "queued").length,
   paused: jobs.filter((job) => job.state === "paused").length,
 });
@@ -149,7 +146,7 @@ export const plural = (count: number, one: string, many = `${one}s`): string =>
 /** The line under a view's title: `24 items · 8.5 GiB total · 2 downloading`. */
 export const summarize = (jobs: ReadonlyArray<Job>): string => {
   const total = jobs.reduce((sum, job) => sum + (job.sizeBytes ?? 0), 0);
-  const running = jobs.filter((job) => RUNNING.has(job.state)).length;
+  const running = jobs.filter((job) => isRunning(job.state)).length;
   return [
     plural(jobs.length, "item"),
     ...(total > 0 ? [`${formatBytes(total)} total`] : []),
@@ -167,7 +164,7 @@ export const totalSpeed = (jobs: ReadonlyArray<Job>): number =>
  * paused one keeps its frozen bar only if some bytes arrived.
  */
 export const hasProgress = (job: Pick<Job, "state" | "doneBytes">): boolean =>
-  RUNNING.has(job.state) || job.state === "done" || job.doneBytes > 0;
+  isRunning(job.state) || job.state === "done" || job.doneBytes > 0;
 
 /** Splits what was typed in the tags field: comma separated, trimmed, without blanks or repeats. */
 export const parseTags = (text: string): ReadonlyArray<string> => [

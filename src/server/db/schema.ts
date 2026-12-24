@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { check, customType, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 // Types only: drizzle-kit loads this file on its own.
-import type { JobState } from "../../domain/Job.ts";
+import type { Engine, JobState, Media } from "../../domain/Job.ts";
 
 /** A blob read back as a plain `Uint8Array`, not a Node `Buffer`. */
 const bytes = customType<{ data: Uint8Array; driverData: Uint8Array }>({
@@ -18,6 +18,9 @@ export const jobs = sqliteTable("jobs", {
   url: text("url").notNull(),
   fileName: text("file_name"),
   state: text("state").$type<JobState>().notNull(),
+  engine: text("engine").$type<Engine>().notNull().default("aria2"),
+  /** What a `ytdlp` job takes, as JSON; `null` for `aria2`. */
+  media: text("media", { mode: "json" }).$type<Media>(),
   tags: text("tags", { mode: "json" }).$type<ReadonlyArray<string>>().notNull(),
   sizeBytes: integer("size_bytes"),
   doneBytes: integer("done_bytes").notNull(),
