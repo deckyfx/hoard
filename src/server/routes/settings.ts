@@ -49,7 +49,7 @@ export const settingsRoutes = (access: Access) =>
     )
     .post("/settings/apply", async ({ request, set, status }) => {
       const result = await access.authorize({ request, set }, "admin", () =>
-        Jobs.use((jobs) => jobs.restartRunning).pipe(
+        Jobs.use((jobs) => jobs.restartRunning("all")).pipe(
           Effect.map((restarted): AppliedSettings => ({ restarted })),
         ),
       );

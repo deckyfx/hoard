@@ -377,8 +377,8 @@ reviews:
         again, as the speed limit's apply does; one that then fails says so in the list, as any
         restarted download does, and the admin opts in to the restart.
         A restarted download continues from its partial file; one that fails for good loses it,
-        as any failed download does. Also accepted: a save of Deno that lands during its removal
-        only means a later install uses Deno; downloads use QuickJS-NG meanwhile.
+        as any failed download does. Also accepted: a change that is in use although syncing its
+        folder then failed is answered as an error; the page reads the state again.
         Updates from the Tools page (admin only) use the same trust model as `yt-dlp -U`,
         accepted by the owner: the release is found through GitHub's API for a fixed
         repository, its tag checked by pattern and its asset picked by exact name, downloaded

@@ -225,11 +225,12 @@ export const ToolsPageNoDeps = Html.component({
             onSome: ({ reason }) => reason,
           })
         : null;
-    // Resolving, downloading or post-processing: each keeps the programs it started with.
+    // Each keeps the programs it started with. Plain files are left out: aria2 uses none of
+    // the programs updated here, so they are not restarted either.
     // `null` while the list is not known, which is not the same as none.
     const running = Option.match(AsyncResult.value(h.queries.jobs), {
       onNone: () => null,
-      onSome: (jobs) => jobs.filter((job) => isRunning(job.state)).length,
+      onSome: (jobs) => jobs.filter((job) => isRunning(job.state) && job.engine !== "aria2").length,
     });
     const confirming = model.confirming;
     const updating =

@@ -1,4 +1,4 @@
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer, Semaphore } from "effect";
 
 import {
   EjsEngineUnavailable,
@@ -232,6 +232,8 @@ export const toolsLayer = (
           );
         });
 
+      /** Held while the EJS choice is written, so a choice made as Deno goes is the last word. */
+      const ejsLock = yield* Semaphore.make(1);
       /** The EJS choice last read, used when storage cannot be read as a download starts. */
       let lastEjs = yield* settings.ejsEngine;
       /**
@@ -291,41 +293,52 @@ export const toolsLayer = (
             Effect.andThen(({ spec }) =>
               locked(
                 id,
-                Effect.gen(function* () {
-                  // Deno going: the challenge code goes back to QuickJS-NG first, so a stop
-                  // in between never leaves a removed Deno chosen for a later install.
-                  const wasChosen = id === "deno" && (yield* settings.ejsEngine) === "deno";
-                  if (wasChosen) lastEjs = yield* settings.setEjsEngine("quickjs");
-                  yield* Effect.try({
-                    try: () => removeCurrent(spec, options.toolsDir),
-                    catch: (error) => new ToolUpdateFailed({ id, reason: inWords(error) }),
-                    // As for an update: it can fail after the link is gone. When it is still
-                    // there and runs, the choice of it stands, as the removal did not happen.
-                  }).pipe(
-                    Effect.tapError(() =>
-                      Effect.gen(function* () {
-                        const { status } = yield* refresh(id);
-                        if (wasChosen && status === "ok") {
-                          lastEjs = yield* settings.setEjsEngine("deno");
-                        }
-                      }),
-                    ),
-                  );
-                  return yield* refresh(id);
-                }),
+                ejsLock.withPermit(
+                  Effect.gen(function* () {
+                    // Deno going: the challenge code goes back to QuickJS-NG first, so a stop
+                    // in between never leaves a removed Deno chosen for a later install.
+                    const wasChosen = id === "deno" && (yield* settings.ejsEngine) === "deno";
+                    if (wasChosen) lastEjs = yield* settings.setEjsEngine("quickjs");
+                    yield* Effect.try({
+                      try: () => removeCurrent(spec, options.toolsDir),
+                      catch: (error) => new ToolUpdateFailed({ id, reason: inWords(error) }),
+                      // As for an update: it can fail after the link is gone. When it is still
+                      // there and runs, the choice of it stands, as the removal did not happen.
+                    }).pipe(
+                      Effect.tapError(() =>
+                        Effect.gen(function* () {
+                          const { status } = yield* refresh(id);
+                          if (wasChosen && status === "ok") {
+                            lastEjs = yield* settings.setEjsEngine("deno");
+                          }
+                        }).pipe(
+                          // The answer stays that the removal failed.
+                          Effect.catchDefect(() =>
+                            Effect.logWarning(
+                              "Deno is still installed, but could not be chosen again",
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                    return yield* refresh(id);
+                  }),
+                ),
               ),
             ),
           ),
         ejs,
         setEjs: (engine) =>
-          Effect.suspend(() => {
-            if (engine === "deno" && entries.get("deno")?.info.status !== "ok") {
-              return Effect.fail(new EjsEngineUnavailable({ engine }));
-            }
-            return settings
-              .setEjsEngine(engine)
-              .pipe(Effect.map((stored) => ({ engine: (lastEjs = stored) })));
-          }),
+          ejsLock.withPermit(
+            Effect.suspend(() => {
+              if (engine === "deno" && entries.get("deno")?.info.status !== "ok") {
+                return Effect.fail(new EjsEngineUnavailable({ engine }));
+              }
+              return settings
+                .setEjsEngine(engine)
+                .pipe(Effect.map((stored) => ({ engine: (lastEjs = stored) })));
+            }),
+          ),
       });
 
       const paths = ToolPaths.of({

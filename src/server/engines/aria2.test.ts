@@ -572,7 +572,7 @@ describe("pause, restart and remove", () => {
     expect(limits()).toEqual(["200000"]);
 
     test.settings.control.current = { downloadSpeedLimit: null };
-    expect(await jobs.run((service) => service.restartRunning)).toBe(1);
+    expect(await jobs.run((service) => service.restartRunning("all"))).toBe(1);
     // The restart returns once the new aria2 is forked, not once it runs. The old one
     // has stopped by now, so it stores no more progress: bytes past this count can
     // only come from the new process, which is then running with its arguments.

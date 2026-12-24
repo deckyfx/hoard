@@ -18,7 +18,7 @@ const toolOf = (id: string): Effect.Effect<ToolId, ToolNotFound> =>
 const updateBody = t.Object({
   /** The version the admin confirmed; refused with 409 when the newest is now another. */
   version: t.Optional(t.String({ pattern: "^[\\w.+-]{1,100}$" })),
-  /** Restart the running downloads once the update is in use, so they take it at once. */
+  /** Restart the running yt-dlp downloads once the update is in use, so they take it at once. */
   restartRunning: t.Optional(t.Boolean()),
 });
 
@@ -34,7 +34,7 @@ const ejsBody = t.Object({ engine: t.Union([t.Literal("quickjs"), t.Literal("den
  *   another action on it runs, 502 when GitHub cannot be asked
  * - `POST /api/tools/:id/update` `{version?, restartRunning?}`: installs the
  *   newest release (installs Deno the first time) and answers the program and
- *   how many running downloads were restarted; 409 also when `version` is no
+ *   how many running yt-dlp downloads were restarted (aria2 uses none of these); 409 also when `version` is no
  *   longer the newest, 502 when the download fails, does not match its
  *   checksum or does not run
  * - `DELETE /api/tools/:id/override`: uses the image's copy again (removes Deno)
@@ -80,7 +80,9 @@ export const toolRoutes = (access: Access) =>
             const id = yield* toolOf(params.id);
             const tool = yield* Tools.use((tools) => tools.update(id, body.version));
             const restarted =
-              body.restartRunning === true ? yield* Jobs.use((jobs) => jobs.restartRunning) : 0;
+              body.restartRunning === true
+                ? yield* Jobs.use((jobs) => jobs.restartRunning("ytdlp"))
+                : 0;
             const updated: UpdatedTool = { tool, restarted };
             return updated;
           }),

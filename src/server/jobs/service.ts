@@ -537,6 +537,17 @@ export const jobCoreLayer = (
           ),
         );
 
+      /** Whether a running job is yt-dlp's or still being looked up by it; no when it cannot be read. */
+      const usesYtDlp = (id: string) =>
+        repository.find(id).pipe(
+          Effect.map((record) => Option.isSome(record) && record.value.engine !== "aria2"),
+          Effect.catchCause((cause) =>
+            Effect.logError(
+              `Job ${id}: could not be read (${defectKind(Cause.squash(cause))}); it is not restarted`,
+            ).pipe(Effect.as(false)),
+          ),
+        );
+
       /**
        * Checks, before anything changes, that a finished job's file may be
        * deleted: one Hoard may not delete (a link, a folder, a name that leads
@@ -725,11 +736,21 @@ export const jobCoreLayer = (
             }),
           ),
 
-        restartRunning: change(
-          Effect.suspend(() =>
-            Effect.forEach([...active.keys()], restart, { concurrency: "unbounded" }),
-          ).pipe(Effect.map((restarted) => restarted.filter(Boolean).length)),
-        ),
+        restartRunning: (which) =>
+          change(
+            Effect.suspend(() =>
+              Effect.forEach(
+                [...active.keys()],
+                (id) =>
+                  which === "all"
+                    ? restart(id)
+                    : Effect.flatMap(usesYtDlp(id), (uses) =>
+                        uses ? restart(id) : Effect.succeed(false),
+                      ),
+                { concurrency: "unbounded" },
+              ),
+            ).pipe(Effect.map((restarted) => restarted.filter(Boolean).length)),
+          ),
 
         watch: (id) =>
           Stream.unwrap(

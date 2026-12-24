@@ -49,7 +49,7 @@ const oneJob = (state: JobState) => {
         pause: () => unused,
         resume: () => unused,
         remove: () => unused,
-        restartRunning: unused,
+        restartRunning: () => unused,
         watch: () => Stream.make(job),
       }),
       memoryStorage,

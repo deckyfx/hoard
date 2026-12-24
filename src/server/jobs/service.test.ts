@@ -365,7 +365,7 @@ describe("yt-dlp jobs", () => {
       ),
     );
 
-    expect(await jobs.run((service) => service.restartRunning)).toBe(1);
+    expect(await jobs.run((service) => service.restartRunning("all"))).toBe(1);
     await watching;
     expect(seen.at(-1)).toBe("resolving");
     await eventually(() => engine.started.filter((one) => one.jobId === job.id).length === 2);
@@ -880,7 +880,7 @@ describe("speed limit", () => {
     expect(engine.started.map((job) => job.jobId)).toEqual([a.id, b.id, c.id]);
 
     settings.control.current = { downloadSpeedLimit: 2048 };
-    expect(await jobs.run((service) => service.restartRunning)).toBe(2);
+    expect(await jobs.run((service) => service.restartRunning("all"))).toBe(2);
     await eventually(() => engine.running.has(a.id) && engine.running.has(c.id));
     const again = engine.started.slice(3);
     expect(again.map((job) => job.jobId).sort()).toEqual([a.id, c.id].sort());
@@ -891,6 +891,17 @@ describe("speed limit", () => {
     expect(repository.records.get(b.id)?.state).toBe("queued");
     expect(repository.records.get(paused.id)?.state).toBe("paused");
     expect([...engine.running.keys()].sort()).toEqual([a.id, c.id].sort());
+  });
+
+  test("a restart for yt-dlp leaves a plain file's download alone", async () => {
+    const { engine, start, create } = setup({ concurrency: 2 });
+    const jobs = start();
+    const file = await create(jobs, "a");
+    const video = await create(jobs, "watch?v=abc", { engine: "ytdlp" });
+    await eventually(() => engine.running.has(file.id) && engine.running.has(video.id));
+    expect(await jobs.run((service) => service.restartRunning("ytdlp"))).toBe(1);
+    await eventually(() => engine.started.length === 3);
+    expect(engine.started.map((job) => job.jobId)).toEqual([file.id, video.id, video.id]);
   });
 
   test("a restart that fails after the stop queues the job again, and it runs", async () => {
@@ -906,7 +917,7 @@ describe("speed limit", () => {
     const logs = captureLogs();
     // Reading the job again, after the stop, dies.
     repository.faults.finds = 1;
-    expect(await jobs.run((service) => service.restartRunning)).toBe(0);
+    expect(await jobs.run((service) => service.restartRunning("all"))).toBe(0);
     expect((await events).map((event) => event.state)).toEqual([
       "downloading",
       "queued",
@@ -929,7 +940,7 @@ describe("speed limit", () => {
     engine.complete(job.id);
     await eventually(() => engine.control.publishing);
 
-    const restarted = jobs.run((service) => service.restartRunning);
+    const restarted = jobs.run((service) => service.restartRunning("all"));
     await Bun.sleep(20);
     release();
     expect(await restarted).toBe(0);

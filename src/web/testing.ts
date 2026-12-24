@@ -160,9 +160,13 @@ const seededJobs = (seed: ReadonlyArray<Job>, missing: ReadonlySet<string>) =>
           }),
         ),
       // Every running download restarts: as many as are downloading.
-      restartRunning: Effect.sync(
-        () => [...jobs.values()].filter((one) => one.state === "downloading").length,
-      ),
+      restartRunning: (which) =>
+        Effect.sync(
+          () =>
+            [...jobs.values()].filter(
+              (one) => one.state === "downloading" && (which === "all" || one.engine !== "aria2"),
+            ).length,
+        ),
       watch: (id) => Stream.fromEffect(get(id)),
     };
   });

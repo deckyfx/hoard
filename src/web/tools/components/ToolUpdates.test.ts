@@ -148,10 +148,12 @@ describe("Tools: updating", () => {
     scene(
       Effect.gen(function* () {
         const running = [
-          job({ id: "a", state: "downloading" }),
-          job({ id: "b", state: "post-processing" }),
-          job({ id: "d", state: "resolving" }),
-          job({ id: "c", state: "paused" }),
+          job({ id: "a", state: "downloading", engine: "ytdlp" }),
+          job({ id: "b", state: "post-processing", engine: "ytdlp" }),
+          job({ id: "d", state: "resolving", engine: "auto" }),
+          job({ id: "c", state: "paused", engine: "ytdlp" }),
+          // A plain file uses none of these programs.
+          job({ id: "e", state: "downloading", engine: "aria2" }),
         ];
         const s = yield* page(running);
         const dialog = role("dialog", { name: "Update yt-dlp to 2026.12.24.000101?" });

@@ -332,9 +332,13 @@ const fakeJobs = Layer.sync(Jobs, () => {
         }),
       ),
     // Restarting leaves a running job running, so only the count changes.
-    restartRunning: Effect.sync(
-      () => [...jobs.values()].filter((job) => isRunning(job.state)).length,
-    ),
+    restartRunning: (which) =>
+      Effect.sync(
+        () =>
+          [...jobs.values()].filter(
+            (job) => isRunning(job.state) && (which === "all" || job.engine !== "aria2"),
+          ).length,
+      ),
     // Emits the current job and ends.
     watch: (id) => Stream.fromEffect(get(id)),
   };
