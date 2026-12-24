@@ -152,6 +152,14 @@ describe("where a program is", () => {
     folder("shared-ffmpeg/bin", { ffmpeg: "", ffprobe: "" });
     folder("shared-ffmpeg/lib", { "libavcodec.so.63": "" });
     expect(toolLocation(FFMPEG, shared, image).path).toBe(join(shared, "bin", "ffmpeg"));
+    // "." is that folder by its full path, never a bare name looked up on the PATH.
+    const cwd = process.cwd();
+    process.chdir(own);
+    try {
+      expect(toolLocation(FFMPEG, ".", image).path).toBe(join(own, "ffmpeg"));
+    } finally {
+      process.chdir(cwd);
+    }
     // Only ffmpeg takes a folder; for the others a folder is a path like any other.
     expect(toolLocation(QUICKJS, own, image).path).toBe(own);
   });

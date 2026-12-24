@@ -161,6 +161,23 @@ describe("a version command", () => {
     });
   });
 
+  test("of a program on the PATH whose interpreter is missing is broken, not missing", async () => {
+    const bin = join(root, "path-bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "hoard-no-interpreter"), "#!/hoard/no-such-interpreter\n");
+    chmodSync(join(bin, "hoard-no-interpreter"), 0o755);
+    const before = Bun.env["PATH"];
+    Bun.env["PATH"] = `${bin}:${before ?? ""}`;
+    try {
+      expect(await probeVersion(ARIA2, "hoard-no-interpreter")).toEqual({
+        status: "broken",
+        reason: "hoard-no-interpreter could not be started: its interpreter or loader is missing.",
+      });
+    } finally {
+      Bun.env["PATH"] = before;
+    }
+  });
+
   test("that prints something else is broken, quoting the first line", async () => {
     const path = script("other", 'printf "curl 8.0\\033[1m\\nmore\\n"');
     expect(await probeVersion(ARIA2, path)).toEqual({

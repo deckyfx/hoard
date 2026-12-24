@@ -71,9 +71,13 @@ const quotable = (line: string): string => {
 
 /** Why a program could not be started, from the spawn error's code. */
 const notStarted = (path: string, code: string | undefined): Probe => {
-  // The file is there, so what was not found is what it needs to start: the
-  // interpreter of its #! line, or its dynamic loader.
-  if (code === "ENOENT" && path.includes("/") && existsSync(path)) {
+  // The file is there (by its path, or on the PATH for a bare name), so what
+  // was not found is what it needs to start: the interpreter of its #! line,
+  // or its dynamic loader.
+  const there = path.includes("/")
+    ? existsSync(path)
+    : Bun.which(path, { PATH: Bun.env["PATH"] ?? "" }) !== null;
+  if (code === "ENOENT" && there) {
     return {
       status: "broken",
       reason: `${path} could not be started: its interpreter or loader is missing.`,

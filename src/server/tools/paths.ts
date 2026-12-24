@@ -1,6 +1,6 @@
 /** Where each program is: the operator's variable, else Hoard's own copy, with the release it came from. */
 import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { Option, Schema } from "effect";
 
@@ -90,8 +90,9 @@ const pinnedPath = (spec: ToolSpec, pin: string): string => {
     // Nothing there: the version command says so.
     return pin;
   }
-  const laidOut = join(pin, spec.inFolder);
-  return existsSync(laidOut) ? laidOut : join(pin, spec.program);
+  // Absolute, so a folder such as "." never becomes a bare name looked up on the PATH.
+  const laidOut = resolve(pin, spec.inFolder);
+  return existsSync(laidOut) ? laidOut : resolve(pin, spec.program);
 };
 
 /**
