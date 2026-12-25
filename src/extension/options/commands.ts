@@ -3,9 +3,11 @@ import { Effect, Option, Schema } from "effect";
 import { Command } from "effect/ui";
 
 import type { Caller } from "../../domain/Auth.ts";
-import { HostAccess, SettingsStore } from "../shared/Browser.ts";
+import { FeatureStore, HostAccess, SettingsStore } from "../shared/Browser.ts";
 import { GetConnection, GetDashboard } from "../shared/connection.ts";
+import { GetFeatures } from "../shared/features.ts";
 import { HoardClient, request } from "../shared/HoardClient.ts";
+import { NO_FEATURES } from "../shared/Settings.ts";
 import { ALL_SITES, normalizeServer, originPattern } from "../shared/url.ts";
 import { OptionsMessage, Secret } from "./model.ts";
 
@@ -25,6 +27,7 @@ export class SaveSettings extends Command.Service<SaveSettings>()("extension/Sav
     Effect.gen(function* () {
       const access = yield* HostAccess;
       const store = yield* SettingsStore;
+      const features = yield* FeatureStore;
       return ({ server, apiKey, cookies }) =>
         Effect.gen(function* () {
           const address = normalizeServer(server);
@@ -38,9 +41,10 @@ export class SaveSettings extends Command.Service<SaveSettings>()("extension/Sav
               reason: "Not saved: Chrome was not allowed to access the server",
             });
           }
-          // Turning cookies off also takes the grant back, so it does not linger.
+          // Turning cookies off also takes the grant back, so it does not linger,
+          // unless finding streams needs it.
           let lingers = false;
-          if (!cookies && (yield* access.has(ALL_SITES))) {
+          if (!cookies && !(yield* features.load).streams && (yield* access.has(ALL_SITES))) {
             yield* access.remove(ALL_SITES);
             // Chrome subtracts by coverage, so the server's access may have gone
             // with it, if all sites had covered it. Ask again, still on the click.
@@ -111,19 +115,21 @@ export class TestConnection extends Command.Service<TestConnection>()("extension
 /**
  * Back to first use: gives back every site access Chrome lists for the
  * extension (the server, all sites, and any host Test connection was granted),
- * then forgets the server, the key and the cookie choice. The access goes
+ * then turns the automatic features off and forgets the server, the key and the
+ * cookie choice. The access goes
  * first, and must be gone by Chrome's own account, so that a failure keeps the
  * settings.
  */
 export class ResetSettings extends Command.Service<ResetSettings>()("extension/ResetSettings", {
   success: OptionsMessage,
-  invalidates: () => [GetConnection, GetDashboard],
+  invalidates: () => [GetConnection, GetDashboard, GetFeatures],
 }) {
   /** Runs over permissions and storage. */
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const access = yield* HostAccess;
       const store = yield* SettingsStore;
+      const features = yield* FeatureStore;
       return () =>
         Effect.gen(function* () {
           const origins = yield* access.granted;
@@ -136,6 +142,7 @@ export class ResetSettings extends Command.Service<ResetSettings>()("extension/R
                 "Not reset: Chrome kept its access to some sites, so the settings were kept. Try again, or remove the access on the extension's page in Chrome.",
             });
           }
+          yield* features.save(NO_FEATURES);
           yield* store.clear;
           return OptionsMessage.SucceededReset({ text: "Settings reset to defaults." });
         }).pipe(

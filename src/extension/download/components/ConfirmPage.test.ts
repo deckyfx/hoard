@@ -296,4 +296,51 @@ describe("ConfirmPage", () => {
           yield* window.expect(Locator.text("This is a web page", { exact: false })).toExist();
         }),
     ));
+
+  test("a stream is named after its page, and its subtitle files are saved beside the video", () =>
+    play(
+      {
+        pending: {
+          p1: {
+            kind: "stream",
+            url: "https://cdn.example/v/master.m3u8?t=1",
+            pageUrl: "https://films.example/watch/7?session=1",
+            frameUrl: "https://player.example",
+            storeId: "0",
+            partitionKey: null,
+            title: "A film / part 1",
+            subtitles: ["https://cdn.example/s/en.vtt", "https://cdn.example/s/de.vtt"],
+          },
+        },
+        lookup: fakeLookup(() => Effect.succeed({ ...TEST_PAGE, title: "master" })),
+      },
+      ({ runtime }, lookup) =>
+        Effect.gen(function* () {
+          const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+          yield* window.expect(role("heading", { name: "A film _ part 1" })).toExist();
+          yield* window
+            .expect(role("textbox", { name: "File name" }))
+            .toHaveValue("A film _ part 1");
+          yield* window.expect(role("checkbox", { name: "en.vtt" })).toBeChecked();
+          yield* window.click(role("checkbox", { name: "de.vtt" }));
+          yield* window.click(download);
+          yield* window.expect(status).toHaveText("Queued");
+
+          const jobs = yield* Effect.promise(() =>
+            runtime.runPromise(Jobs.use((service) => service.list)),
+          );
+          expect(jobs).toHaveLength(2);
+          expect(jobs.find((job) => job.engine === "aria2")).toMatchObject({
+            url: "https://cdn.example/s/en.vtt",
+            fileName: "A film _ part 1.en.vtt",
+            category: "video",
+          });
+          expect(jobs.find((job) => job.engine === "ytdlp")).toMatchObject({
+            url: "https://cdn.example/v/master.m3u8?t=1",
+            category: "video",
+          });
+          // It refers as the player's frame that loaded it, by origin alone.
+          expect(lookup.asked[0]?.referer).toBe("https://player.example/");
+        }),
+    ));
 });

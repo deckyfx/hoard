@@ -3,9 +3,16 @@ import { Context, Effect, Layer, Option, Redacted, Schema } from "effect";
 import type { Cookie } from "../../domain/Job.ts";
 import { selectCookies } from "./cookies.ts";
 import { confirmInWindow, partitionOf, storeOf } from "./handoffWindow.ts";
-import { PAUSED_KEY, pendingKey, SETTINGS_KEY } from "./keys.ts";
-import { isDownloadable } from "./url.ts";
-import { type PartitionKey, PendingDownload, type Settings } from "./Settings.ts";
+import { FEATURES_KEY, PAUSED_KEY, pendingKey, SETTINGS_KEY, streamsKey } from "./keys.ts";
+import {
+  Features,
+  NO_FEATURES,
+  type PartitionKey,
+  PendingDownload,
+  type Settings,
+} from "./Settings.ts";
+import { type FoundStream, offer } from "./streams.ts";
+import { ALL_SITES, isDownloadable } from "./url.ts";
 
 /** A browser API call that failed. `reason` never contains cookies or keys. */
 export class BrowserError extends Schema.TaggedError<BrowserError>()("BrowserError", {
@@ -86,6 +93,39 @@ export class CaptureSwitch extends Context.Service<
 }
 
 /**
+ * The automatic features. One counts as on when it is saved as on and Chrome
+ * still grants all sites, which it needs: access can be taken back in Chrome's
+ * own pages.
+ */
+export class FeatureStore extends Context.Service<
+  FeatureStore,
+  {
+    readonly load: Effect.Effect<Features, BrowserError>;
+    save(features: Features): Effect.Effect<void, BrowserError>;
+  }
+>()("extension/FeatureStore") {
+  /** Implementation over `chrome.storage.local`, which the service worker watches. */
+  static readonly layer = Layer.succeed(FeatureStore, {
+    load: call(async () => {
+      const items = await chrome.storage.local.get(FEATURES_KEY);
+      const saved = Schema.decodeUnknownOption(Features)(items[FEATURES_KEY]);
+      const { streams } = Option.getOrElse(saved, () => NO_FEATURES);
+      return {
+        streams: streams && (await chrome.permissions.contains({ origins: [...ALL_SITES] })),
+      };
+    }),
+    save: (features) => call(() => chrome.storage.local.set({ [FEATURES_KEY]: features })),
+  });
+}
+
+/** The addresses the popup's tab loaded, as the worker noted them. */
+const foundIn = async (tabId: number): Promise<ReadonlyArray<FoundStream>> => {
+  const key = streamsKey(tabId);
+  const items = await chrome.storage.session.get<Record<string, ReadonlyArray<FoundStream>>>(key);
+  return items[key] ?? [];
+};
+
+/**
  * The tab the popup was opened over. Chrome shows its address to the popup
  * for that click alone (`activeTab`), so no access to sites is needed.
  */
@@ -97,6 +137,10 @@ export class ActiveTab extends Context.Service<
      * does. `false` when the tab holds no web page, such as a new tab.
      */
     readonly sendPage: Effect.Effect<boolean, BrowserError>;
+    /** The streams and subtitles found on the tab's page. */
+    readonly found: Effect.Effect<ReadonlyArray<FoundStream>, BrowserError>;
+    /** Hands one of them to the download window. `false` when the page is gone meanwhile. */
+    sendStream(url: string): Effect.Effect<boolean, BrowserError>;
   }
 >()("extension/ActiveTab") {
   /** Implementation over `chrome.tabs`, the cookie stores and session storage. */
@@ -120,6 +164,33 @@ export class ActiveTab extends Context.Service<
       });
       return true;
     }),
+    found: call(async () => {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      return tab?.id === undefined ? [] : foundIn(tab.id);
+    }),
+    sendStream: (url) =>
+      call(async () => {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (tab?.id === undefined) return false;
+        const found = await foundIn(tab.id);
+        const stream = found.find((one) => one.url === url);
+        if (stream === undefined) return false;
+        const [storeId, partitionKey] = await Promise.all([
+          storeOf(tab.id),
+          partitionOf(tab.id, stream.frameId),
+        ]);
+        await confirmInWindow({
+          kind: "stream",
+          url,
+          pageUrl: tab.url ?? "",
+          frameUrl: stream.origin,
+          storeId,
+          partitionKey,
+          title: tab.title ?? "",
+          subtitles: offer(found).subtitles.map((one) => one.url),
+        });
+        return true;
+      }),
   });
 }
 

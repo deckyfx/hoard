@@ -5,13 +5,14 @@ import { Locator, TestHost } from "effect/ui/testing";
 
 import { TEST_KEY, TEST_OTHER_KEY } from "../../../server/testing.ts";
 import { ALL_SITES } from "../../shared/url.ts";
-import { testBrowser, type Setup } from "../../testing.ts";
+import { SAVED, testBrowser, type Setup } from "../../testing.ts";
 import { OptionsPage } from "./OptionsPage.ts";
 
 const role = HtmlLocator.role;
 const server = role("textbox", { name: "Server address" });
 const key = HtmlLocator.label("API key");
 const cookies = role("switch", { name: "Send cookies" });
+const streams = role("switch", { name: "Find streams" });
 const save = role("button", { name: "Save" });
 const testButton = role("button", { name: "Test connection" });
 const status = role("status");
@@ -458,6 +459,53 @@ describe("OptionsPage", () => {
         yield* page.expect(dashboard).toHaveAttribute("aria-disabled", false);
         yield* page.click(dashboard);
         expect(state.tabs).toEqual(["https://hoard.example.com/"]);
+      }),
+    ));
+
+  test("Find streams asks for access as it is turned on, and gives it back as it is turned off", () =>
+    play({ settings: { ...SAVED, cookies: false }, granted: [] }, ({ state }) =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        yield* page.expect(streams).toBeChecked(false);
+        yield* page.click(streams);
+        yield* page.expect(streams).toBeChecked();
+        expect(state.features.streams).toBe(true);
+        expect(state.requested).toEqual([ALL_SITES]);
+
+        yield* page.click(streams);
+        yield* page.expect(streams).toBeChecked(false);
+        expect(ALL_SITES.some((site) => state.granted.has(site))).toBe(false);
+      }),
+    ));
+
+  test("Find streams and Send cookies share access to all sites: each keeps it for the other", () =>
+    play({ features: { streams: true } }, ({ state }) =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        const all = () => ALL_SITES.every((site) => state.granted.has(site));
+        // Cookies go, and streams still need it.
+        yield* page.click(cookies);
+        yield* page.click(save);
+        yield* page.expect(status).toHaveText("Settings saved.");
+        expect(all()).toBe(true);
+        // Cookies are back, so turning streams off leaves it.
+        yield* page.click(cookies);
+        yield* page.click(save);
+        yield* page.expect(status).toHaveText("Settings saved.");
+        yield* page.click(streams);
+        yield* page.expect(streams).toBeChecked(false);
+        expect(all()).toBe(true);
+      }),
+    ));
+
+  test("Find streams stays off when Chrome is not allowed to", () =>
+    play({ granted: [], grants: false }, ({ state }) =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        yield* page.click(streams);
+        yield* page.expect(Locator.text("Not turned on", { exact: false })).toExist();
+        yield* page.expect(streams).toBeChecked(false);
+        expect(state.features.streams).toBe(false);
       }),
     ));
 });

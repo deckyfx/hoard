@@ -26,9 +26,10 @@ export type PartitionKey = typeof PartitionKey.Type;
 
 /**
  * What was sent: a `link` (or an image, video or sound) to download as it is,
- * or a `page`, which the server looks up first to offer what can be taken from it.
+ * a `page`, which the server looks up first to offer what can be taken from it,
+ * or a `stream` Hoard found on a page, looked up the same way.
  */
-export const PendingKind = Schema.Literals(["link", "page"]);
+export const PendingKind = Schema.Literals(["link", "page", "stream"]);
 
 /** A download waiting to be confirmed. It never holds cookies. */
 export const PendingDownload = Schema.Struct({
@@ -47,7 +48,23 @@ export const PendingDownload = Schema.Struct({
    * cookie is sent.
    */
   partitionKey: Schema.NullOr(PartitionKey),
+  /** For a stream, the title of its page: the stream itself has no name. */
+  title: Schema.optionalKey(Schema.String),
+  /** For a stream, the separate subtitle files the page loaded. */
+  subtitles: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 
 /** Decoded form of {@link PendingDownload}. */
 export type PendingDownload = typeof PendingDownload.Type;
+
+/** The automatic features, each off until it is turned on in the settings. */
+export const Features = Schema.Struct({
+  /** Find the streams and subtitles a page loads. */
+  streams: Schema.Boolean,
+});
+
+/** Decoded form of {@link Features}. */
+export type Features = typeof Features.Type;
+
+/** As on first use. */
+export const NO_FEATURES: Features = { streams: false };

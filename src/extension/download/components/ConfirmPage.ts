@@ -2,7 +2,8 @@
  * Confirming a link or page sent from Chrome: the server looks it up first,
  * and the window offers what can be taken from it, with the same form as the
  * dashboard's Add URL. A link that cannot be looked up may still be
- * downloaded as a file.
+ * downloaded as a file. A stream Hoard found on a page is named after that
+ * page, and the subtitle files the page loaded may be saved beside it.
  */
 import { Effect, Layer, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -14,7 +15,7 @@ import { Engine, Media } from "../../../domain/Job.ts";
 import type { Resolved } from "../../../domain/Resolve.ts";
 import { button } from "../../../ui/IconButton.ts";
 import { Notice } from "../../../ui/Notice.ts";
-import { takeForm } from "../../../ui/TakeForm.ts";
+import { choice, group, takeForm } from "../../../ui/TakeForm.ts";
 import {
   categoryOf,
   downloadLabel,
@@ -25,6 +26,7 @@ import {
   TAKE_FIELDS,
   toggleSubtitle,
 } from "../../../ui/takeModel.ts";
+import { HINT } from "../../../ui/tokens.ts";
 import {
   type CookieJar,
   ExtensionPage,
@@ -34,9 +36,11 @@ import {
 } from "../../shared/Browser.ts";
 import { OpenSettings } from "../../shared/commands.ts";
 import { waiting } from "../../shared/parts.ts";
+import { type PendingDownload, PendingKind } from "../../shared/Settings.ts";
+import { shortName } from "../../shared/streams.ts";
 import { ListCategories } from "../queries/ListCategories.ts";
 import { LookupPage, pageCookies } from "../queries/LookupPage.ts";
-import { buildJob } from "../services/buildJob.ts";
+import { buildJob, buildSubtitleJob } from "../services/buildJob.ts";
 import { JobsApi } from "../services/JobsApi.ts";
 
 /** Facts the page step reacts to. */
@@ -47,6 +51,7 @@ export const ConfirmPageMessage = UiSchema.TaggedEnum({
   UpdatedFileName: { value: Schema.String },
   ChoseCategory: { category: Schema.String },
   LeftField: {},
+  ToggledSubtitleFile: { url: Schema.String },
   /** The lookup failed, and the link is to be downloaded as it is. */
   ClickedAsFile: {},
   ClickedRetry: {},
@@ -55,10 +60,15 @@ export const ConfirmPageMessage = UiSchema.TaggedEnum({
     fileName: Schema.String,
     category: Schema.NullOr(Schema.String),
     media: Schema.NullOr(Media),
+    subtitleFiles: Schema.Array(Schema.String),
   },
   ClickedOpenSettings: {},
   SucceededAddPage: { jobId: Schema.String },
-  FailedAddPage: { reason: Schema.String },
+  FailedAddPage: {
+    reason: Schema.String,
+    /** Subtitle files the server took before the failure: not to be sent again. */
+    sentFiles: Schema.Array(Schema.String),
+  },
 });
 
 /** Decoded form of {@link ConfirmPageMessage}. */
@@ -86,6 +96,8 @@ export class AddPage extends Command.Service<AddPage>()("extension/AddPage", {
     category: Schema.NullOr(Schema.String),
     engine: Engine,
     media: Schema.NullOr(Media),
+    /** Addresses of separate subtitle files to save beside the video. */
+    subtitleFiles: Schema.Array(Schema.String),
   },
   success: ConfirmPageMessage,
 }) {
@@ -96,13 +108,34 @@ export class AddPage extends Command.Service<AddPage>()("extension/AddPage", {
       const page = yield* ExtensionPage;
       const api = yield* JobsApi;
       const context = yield* Effect.context<SettingsStore | HostAccess | CookieJar>();
-      return ({ pendingId, fileName, category, engine, media }) =>
-        Effect.gen(function* () {
+      const cookiesFor = (pending: PendingDownload) =>
+        pageCookies(pending).pipe(Effect.provideContext(context));
+      return ({ pendingId, fileName, category, engine, media, subtitleFiles }) => {
+        const sentFiles: Array<string> = [];
+        return Effect.gen(function* () {
           const pending = yield* downloads.get(pendingId);
           if (Option.isNone(pending)) {
-            return ConfirmPageMessage.FailedAddPage({ reason: "This download was already sent" });
+            return ConfirmPageMessage.FailedAddPage({
+              reason: "This download was already sent",
+              sentFiles,
+            });
           }
-          const cookies = yield* pageCookies(pending.value).pipe(Effect.provideContext(context));
+          // Before the video, whose window follows it: a refused one is told here.
+          for (const url of subtitleFiles) {
+            const cookies = yield* cookiesFor({ ...pending.value, url });
+            yield* api.create(
+              buildSubtitleJob(
+                pending.value,
+                url,
+                // By its own kind it would go elsewhere: it goes where the video goes.
+                { fileName, category: category ?? "video" },
+                cookies,
+                page.userAgent,
+              ),
+            );
+            sentFiles.push(url);
+          }
+          const cookies = yield* cookiesFor(pending.value);
           const job = yield* api.create(
             buildJob(
               pending.value,
@@ -118,9 +151,10 @@ export class AddPage extends Command.Service<AddPage>()("extension/AddPage", {
           return ConfirmPageMessage.SucceededAddPage({ jobId: job.id });
         }).pipe(
           Effect.catch((error) =>
-            Effect.succeed(ConfirmPageMessage.FailedAddPage({ reason: error.reason })),
+            Effect.succeed(ConfirmPageMessage.FailedAddPage({ reason: error.reason, sentFiles })),
           ),
         );
+      };
     }),
   );
 }
@@ -132,6 +166,10 @@ const ConfirmPageModel = Schema.Struct({
   fileName: Schema.NullOr(Schema.String),
   /** The link is downloaded as a file, though it could not be looked up. */
   asFile: Schema.Boolean,
+  /** Subtitle files not to save, though the page loaded them. */
+  skippedFiles: Schema.Array(Schema.String),
+  /** Subtitle files the server has already, from a try that failed after them. */
+  sentFiles: Schema.Array(Schema.String),
   error: Schema.NullOr(Schema.String),
 });
 
@@ -157,25 +195,66 @@ const unknownFile = (suggestedName: string): Resolved => ({
 const Props = Schema.Struct({
   pendingId: Schema.String,
   url: Schema.String,
-  /** A link may be downloaded as a file when it cannot be looked up; a page may not. */
-  isLink: Schema.Boolean,
-  /** The name in the address, for a link that cannot be looked up. */
+  /** A link may be downloaded as a file when it cannot be looked up; nothing else may. */
+  kind: PendingKind,
+  /** The name in the address, for a link that cannot be looked up; a stream's page's title. */
   suggestedName: Schema.String,
+  /** The separate subtitle files the page loaded with a stream. */
+  subtitleFiles: Schema.Array(Schema.String),
   configured: Schema.Boolean,
   cookieAccess: Schema.Boolean,
 });
+
+/** A stream has no name of its own, or a meaningless one such as `master`: its page's title is better. */
+const namedAfterPage = (found: Resolved, title: string): Resolved =>
+  title === "" || found.engine === "aria2" ? found : { ...found, title, suggestedName: title };
+
+/** The separate subtitle files to save beside the video. */
+const subtitleFilesChoice = (
+  h: Html.H<Message>,
+  files: ReadonlyArray<string>,
+  chosen: ReadonlyArray<string>,
+  sending: boolean,
+) => {
+  const hint = h.id("files-hint");
+  return group(h, "subtitle-files", "Subtitle files", hint).children(
+    h.p
+      .class(`text-xs ${HINT}`)
+      .attr("id", hint)
+      .children("The page loaded these. Saved beside the video, where players find them."),
+    h.div.class("grid gap-y-2").children(
+      files.map((url) =>
+        choice(h, {
+          type: "checkbox",
+          group: "subtitle-files",
+          value: url,
+          label: h.span.class("break-all").attr("title", url).children(shortName(url)),
+          checked: chosen.includes(url),
+          disabled: sending,
+          onChange: ConfirmPageMessage.ToggledSubtitleFile({ url }),
+        }),
+      ),
+    ),
+  );
+};
 
 /** The form for what was looked up. */
 const form = (
   h: Html.H<Message>,
   model: Model,
   props: typeof Props.Type,
-  resolved: Resolved,
+  found: Resolved,
   /** `null` when they could not be read: the server picks one then. */
   categories: ReadonlyArray<Category> | null,
   sending: boolean,
 ) => {
+  const resolved = props.kind === "stream" ? namedAfterPage(found, props.suggestedName) : found;
   const media = mediaOf(model, resolved, props.url);
+  const files =
+    resolved.engine === "ytdlp" && media.kind === "video"
+      ? props.subtitleFiles.filter((url) => !model.sentFiles.includes(url))
+      : [];
+  const chosenFiles = files.filter((url) => !model.skippedFiles.includes(url));
   const fileName = model.fileName ?? suggestedNameOf(resolved);
   const clues = { resolved, media, fileName };
   return h.form
@@ -187,6 +266,7 @@ const form = (
         fileName,
         category: sentCategory(model, categories, clues),
         media: resolved.engine === "ytdlp" ? media : null,
+        subtitleFiles: chosenFiles,
       }),
     )
     .children(
@@ -218,6 +298,7 @@ const form = (
           onSubtitle: (subtitle) => ConfirmPageMessage.ToggledSubtitle(subtitle),
         }),
       ),
+      files.length === 0 ? null : subtitleFilesChoice(h, files, chosenFiles, sending),
       props.cookieAccess
         ? null
         : Notice(h, "warning").children(
@@ -265,6 +346,8 @@ export const ConfirmPageNoDeps = Html.component({
     ...NO_CHOICES,
     fileName: null,
     asFile: false,
+    skippedFiles: [],
+    sentFiles: [],
     error: null,
   }),
   update: {
@@ -275,15 +358,28 @@ export const ConfirmPageNoDeps = Html.component({
     UpdatedFileName: ($, { value }) => $.evolve({ fileName: () => value }),
     ChoseCategory: ($, { category }) => $.evolve({ category: () => category }),
     LeftField: ($) => $.model,
+    ToggledSubtitleFile: ($, { url }) =>
+      $.evolve({
+        skippedFiles: (skipped) =>
+          skipped.includes(url) ? skipped.filter((one) => one !== url) : [...skipped, url],
+      }),
     ClickedAsFile: ($) => $.evolve({ asFile: true }),
     ClickedRetry: ($) => $.run(RetryLookup.make()),
-    SubmittedForm: ($, { engine, fileName, category, media }) =>
+    SubmittedForm: ($, { engine, fileName, category, media, subtitleFiles }) =>
       $.evolve({ error: () => null }).run(
-        AddPage.make({ pendingId: $.props.pendingId, fileName, category, engine, media }),
+        AddPage.make({
+          pendingId: $.props.pendingId,
+          fileName,
+          category,
+          engine,
+          media,
+          subtitleFiles,
+        }),
       ),
     ClickedOpenSettings: ($) => $.run(OpenSettings.make()),
     SucceededAddPage: ($, { jobId }) => $.emit(ConfirmPageEvents.Added({ jobId })),
-    FailedAddPage: ($, { reason }) => $.evolve({ error: () => reason }),
+    FailedAddPage: ($, { reason, sentFiles }) =>
+      $.evolve({ error: () => reason, sentFiles: (sent) => [...sent, ...sentFiles] }),
   },
   view: (h, model) => {
     const { props } = h;
@@ -301,7 +397,7 @@ export const ConfirmPageNoDeps = Html.component({
             busy: h.isRunning(RetryLookup),
             onClick: ConfirmPageMessage.ClickedRetry(),
           }),
-          props.isLink
+          props.kind === "link"
             ? button(h, {
                 kind: "text",
                 label: "Download as a file",

@@ -60,7 +60,7 @@ export interface TakeFormOptions<M> {
 const FOLD_AFTER = 6;
 
 /** A choice's radio or checkbox, with its label after it. */
-const choice = <M>(
+export const choice = <M>(
   h: Html.H<M>,
   options: {
     readonly type: "radio" | "checkbox";
@@ -97,7 +97,7 @@ const choice = <M>(
 };
 
 /** A group of choices with its legend first. */
-const group = <M>(h: Html.H<M>, key: string, legend: string, describedBy?: string) =>
+export const group = <M>(h: Html.H<M>, key: string, legend: string, describedBy?: string) =>
   h.fieldset
     .key(key)
     .class("min-w-0 space-y-2")

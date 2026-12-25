@@ -226,6 +226,22 @@ tell them apart afterwards. Keys that had `admin` lose key management: run `admi
 the dashboard instead. All other keys keep working, and the database migrates
 itself on the first start.
 
+## Streams on a page
+
+In the extension's settings, **Find streams** lists the HLS (`.m3u8`) and DASH (`.mpd`) videos a page
+plays. It is off until you turn it on, and Chrome then asks to let Hoard access all sites. The
+extension reads the addresses and headers of what a page loads, never its contents, keeps the list
+in memory and sends nothing to the server until you download one.
+
+- The number on the toolbar icon is how many were found. Play the video first: a page usually asks
+  for its stream only then. The popup lists each player's main address; the single qualities it loads
+  afterwards are under **Other addresses**.
+- Downloading one opens the usual window, named after the page. Subtitles inside the stream can be
+  embedded; subtitle files the page loaded separately are saved beside the video, such as
+  `Film.en.vtt`, where players find them.
+- **Catch downloads automatically** in the popup pauses it and forgets what was found.
+- Protected streams (DRM) can't be downloaded.
+
 ## End-to-end test
 
 `bun run e2e` drives the real thing: a headless Chromium loads the built
@@ -235,7 +251,8 @@ hand-over, pause, resume, a restart mid-download, a byte-for-byte match,
 removing a download from the extension's window, a refused 30 MB body without a key, key deletion closing a live
 stream while that key's download still completes intact, removing jobs with and
 without their files, a speed limit set through the settings API that reaches
-aria2 and slows the download (and turning it off and applying it), and that no
+aria2 and slows the download (and turning it off and applying it), a stream found on
+a page and saved with its subtitles, and that no
 cookie or key leaks into the server log.
 
 ```sh

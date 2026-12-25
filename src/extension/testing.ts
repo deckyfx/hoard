@@ -12,12 +12,19 @@ import {
   CaptureSwitch,
   CookieJar,
   ExtensionPage,
+  FeatureStore,
   HostAccess,
   PendingDownloads,
   SettingsStore,
 } from "./shared/Browser.ts";
 import { clientConfig, HoardClient } from "./shared/HoardClient.ts";
-import type { PendingDownload, Settings } from "./shared/Settings.ts";
+import {
+  type Features,
+  NO_FEATURES,
+  type PendingDownload,
+  type Settings,
+} from "./shared/Settings.ts";
+import { type FoundStream, offer } from "./shared/streams.ts";
 import { ALL_SITES } from "./shared/url.ts";
 
 /** Saved settings that the fake server accepts. */
@@ -96,6 +103,10 @@ export interface Setup {
   readonly pauseUnreadable?: boolean;
   /** The address of the tab the popup is over; `null` for a tab without one. */
   readonly tabUrl?: string | null;
+  /** The automatic features turned on. */
+  readonly features?: Features;
+  /** What the worker found on the tab's page. */
+  readonly found?: ReadonlyArray<FoundStream>;
 }
 
 /** The fake browser: its Layers, and what they recorded. */
@@ -116,6 +127,8 @@ export const testBrowser = ({
   pauseFails = false,
   pauseUnreadable = false,
   tabUrl = "https://www.youtube.com/watch?v=abc",
+  features = NO_FEATURES,
+  found = [],
 }: Setup = {}) => {
   const state = {
     settings: Option.fromNullishOr(settings),
@@ -137,6 +150,8 @@ export const testBrowser = ({
     paused,
     /** Download windows opened, by the pending id each shows. */
     windows: [] as Array<string>,
+    features,
+    found,
   };
   const everySite = () => ALL_SITES.every((site) => state.granted.has(site));
   const app = createApp(runtime);
@@ -203,7 +218,30 @@ export const testBrowser = ({
               state.paused = next;
             }),
     }),
+    Layer.succeed(FeatureStore, {
+      load: Effect.sync(() => state.features),
+      save: (next) => Effect.sync(() => void (state.features = next)),
+    }),
     Layer.succeed(ActiveTab, {
+      found: Effect.sync(() => state.found),
+      sendStream: (url) =>
+        Effect.sync(() => {
+          const stream = state.found.find((one) => one.url === url);
+          if (stream === undefined) return false;
+          const id = `stream-${state.windows.length + 1}`;
+          state.pending.set(id, {
+            kind: "stream",
+            url,
+            pageUrl: tabUrl ?? "",
+            frameUrl: stream.origin,
+            storeId: "0",
+            partitionKey: null,
+            title: "A film",
+            subtitles: offer(state.found).subtitles.map((one) => one.url),
+          });
+          state.windows.push(id);
+          return true;
+        }),
       sendPage: Effect.sync(() => {
         if (tabUrl === null) return false;
         const id = `page-${state.windows.length + 1}`;

@@ -3,13 +3,16 @@
  * toolbar button opens its popup (`action.default_popup`) by itself.
  *
  * Both menu items are sent by hand, so neither looks at the popup's pause
- * switch: it pauses only what Hoard would catch on its own.
+ * switch: it pauses only what Hoard would catch on its own, such as streams.
  */
 import { confirmInWindow, partitionOf, storeOf } from "../shared/handoffWindow.ts";
 import { handoffFrom, pageHandoffFrom } from "./handoff.ts";
+import { findStreams } from "./sniff.ts";
 
 const MENU_ID = "download-with-hoard";
 const PAGE_MENU_ID = "send-page-to-hoard";
+
+findStreams();
 
 chrome.runtime.onInstalled.addListener(({ reason }) => {
   // Menu items outlive the worker, so they are made once per install or update.

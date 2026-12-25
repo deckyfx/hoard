@@ -222,6 +222,66 @@ const clickDownload = async (
   return popup;
 };
 
+/** The subtitle file the stream's page loads. */
+const SUBTITLES = "WEBVTT\n\n00:00.000 --> 00:02.000\nHello\n";
+
+/**
+ * Turns "Find streams" on, opens a page that plays one, and downloads it from
+ * the popup. Paused, as the step before leaves it, nothing is found.
+ */
+const findStream = async (context: BrowserContext, base: string, url: string): Promise<void> => {
+  const options = await context.newPage();
+  await options.goto(`${base}/options/index.html`);
+  await options.getByRole("switch", { name: "Find streams" }).click();
+  await options.getByRole("switch", { name: "Find streams", checked: true }).waitFor();
+  await options.close();
+
+  // Opened as a page, the popup asks for the active tab, which is then the site's.
+  const popup = await context.newPage();
+  await popup.goto(`${base}/popup/index.html`);
+  const site = await context.newPage();
+  const visit = async () => {
+    await site.goto(url);
+    await site.locator("body[data-loaded]").waitFor();
+    await site.bringToFront();
+    // The worker notes what it saw just after the page has it.
+    await site.waitForTimeout(500);
+    await popup.reload();
+  };
+  await visit();
+  await popup.getByText("None found yet").waitFor();
+  await popup.getByRole("switch", { name: "Catch downloads automatically" }).click();
+  await popup
+    .getByRole("switch", { name: "Catch downloads automatically", checked: true })
+    .waitFor();
+
+  await visit();
+  await popup.getByText("Other addresses (1)").waitFor();
+  // Pausing forgets what was found; the page finds it again.
+  const capture = popup.getByRole("switch", { name: "Catch downloads automatically" });
+  await capture.click();
+  await popup
+    .getByRole("switch", { name: "Catch downloads automatically", checked: false })
+    .waitFor();
+  await popup.waitForTimeout(500);
+  await popup.reload();
+  await popup.getByText("None found yet").waitFor();
+  await capture.click();
+  await popup
+    .getByRole("switch", { name: "Catch downloads automatically", checked: true })
+    .waitFor();
+  await visit();
+  await popup.getByText("Other addresses (1)").waitFor();
+  const opened = context.waitForEvent("page", { timeout: 10_000 });
+  await popup.getByRole("button", { name: "Download master.m3u8" }).click();
+  const window = await opened;
+  await window.getByRole("radio", { name: "Video", exact: true }).waitFor({ timeout: 60_000 });
+  await window.getByRole("checkbox", { name: "en.vtt", checked: true }).waitFor();
+  await window.getByRole("button", { name: /^Download / }).click();
+  await window.getByRole("status").filter({ hasText: "Done" }).waitFor({ timeout: 60_000 });
+  for (const page of [window, site, popup]) await page.close();
+};
+
 /** Waits until the page's title, which Chrome shows on the window, reads `title`. */
 const titled = (page: Page, title: string) =>
   page.waitForFunction((expected) => document.title === expected, title, { timeout: 10_000 });
@@ -317,17 +377,46 @@ const scenario = async (workdir: string, tools: Tools) => {
         clip,
       ]);
       if (made.exitCode !== 0) fail("ffmpeg could not make the clip for the yt-dlp step");
+      // The same clip as a stream, with its main address and one quality.
+      const cut = Bun.spawnSync(
+        [
+          tools.media.ffmpeg,
+          ...["-loglevel", "error", "-i", clip, "-c", "copy", "-f", "hls", "-hls_time", "1"],
+          ...["-hls_list_size", "0", "-master_pl_name", "master.m3u8", "quality.m3u8"],
+        ],
+        { cwd: workdir },
+      );
+      if (cut.exitCode !== 0) fail("ffmpeg could not cut the clip into a stream");
       mediaSite = Bun.serve({
         port: 0,
         hostname: "127.0.0.1",
         // A page with the clip in it, as a site shows a video; anything else is the clip itself.
-        fetch: (request) =>
-          new URL(request.url).pathname === "/watch/page.html"
-            ? new Response(
-                '<html><head><title>E2E concert</title></head><body><video src="/watch/clip.mp4"></video></body></html>',
-                { headers: { "content-type": "text/html" } },
-              )
-            : new Response(Bun.file(clip), { headers: { "content-type": "video/mp4" } }),
+        fetch: (request) => {
+          const { pathname } = new URL(request.url);
+          const html = (body: string) =>
+            new Response(body, { headers: { "content-type": "text/html" } });
+          if (pathname === "/watch/page.html") {
+            return html(
+              '<html><head><title>E2E concert</title></head><body><video src="/watch/clip.mp4"></video></body></html>',
+            );
+          }
+          // Loads what a player would: the stream, one quality of it, and subtitles.
+          if (pathname === "/stream/page.html") {
+            return html(
+              `<html><head><title>E2E film</title></head><body><script type="module">
+                for (const file of ["master.m3u8", "quality.m3u8", "en.vtt"]) await fetch(file);
+                document.title = "E2E film";
+                document.body.dataset.loaded = "";
+              </script></body></html>`,
+            );
+          }
+          if (pathname === "/stream/en.vtt") {
+            return new Response(SUBTITLES, { headers: { "content-type": "text/vtt" } });
+          }
+          const piece = /^\/stream\/((?:master|quality\d*)\.(?:m3u8|ts))$/.exec(pathname)?.[1];
+          if (piece !== undefined) return new Response(Bun.file(join(workdir, piece)));
+          return new Response(Bun.file(clip), { headers: { "content-type": "video/mp4" } });
+        },
       });
     }
     // No HOARD_SECRET and no key made beforehand: a first start has nothing to prepare.
@@ -357,7 +446,10 @@ const scenario = async (workdir: string, tools: Tools) => {
     const manifest: Manifest = await Bun.file(manifestPath).json();
     await Bun.write(
       manifestPath,
-      JSON.stringify({ ...manifest, host_permissions: ["http://*/*", "https://*/*"] }),
+      JSON.stringify({
+        ...manifest,
+        host_permissions: ["http://*/*", "https://*/*"],
+      }),
     );
     // Playwright's own headless mode cannot load extensions; the new headless
     // mode can, hence `headless: false` plus the flag.
@@ -779,7 +871,9 @@ const scenario = async (workdir: string, tools: Tools) => {
       await popupPage.goto(`${base}/popup/index.html`);
       // The switch shows the stored state, which is read again after the click.
       await popupPage.getByRole("switch", { name: "Catch downloads automatically" }).click();
-      await popupPage.getByText("Paused: Hoard catches nothing on its own").waitFor();
+      await popupPage
+        .getByRole("switch", { name: "Catch downloads automatically", checked: false })
+        .waitFor();
       await popupPage.close();
       const opened = context.waitForEvent("page", { timeout: 10_000 });
       await worker.evaluate(async (url) => {
@@ -811,6 +905,17 @@ const scenario = async (workdir: string, tools: Tools) => {
       step(
         'with capture paused, "Send page to Hoard" looks the page up, offers its choices and saves the video',
       );
+
+      await findStream(context, base, `http://127.0.0.1:${mediaSite.port}/stream/page.html`);
+      const saved = join(downloads, "Video/E2E film");
+      if (!existsSync(`${saved}.mp4`)) fail("the stream saved no video");
+      for (let tries = 0; tries < 50 && !existsSync(`${saved}.en.vtt`); tries += 1) {
+        await Bun.sleep(200);
+      }
+      if ((await Bun.file(`${saved}.en.vtt`).text()) !== SUBTITLES) {
+        fail("the stream's subtitles were not saved beside it");
+      }
+      step("a stream found on a page is saved from the popup, with its subtitles beside it");
     }
 
     const secret = readFileSync(join(dataDir, "secret.key"), "utf8").trim();

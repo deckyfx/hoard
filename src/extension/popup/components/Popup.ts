@@ -10,15 +10,16 @@ import { CARD, HINT } from "../../../ui/tokens.ts";
 import { ActiveTab } from "../../shared/Browser.ts";
 import { GetPaused, SetPaused } from "../../shared/capture.ts";
 import { OpenDashboard, OpenSettings } from "../../shared/commands.ts";
+import { GetFeatures } from "../../shared/features.ts";
 import {
   Connection,
   connectionPill,
   GetConnection,
   GetDashboard,
-  serverOf,
 } from "../../shared/connection.ts";
 import { brandMark, pill, spinner } from "../../shared/parts.ts";
-import { versionNote } from "../../shared/versions.ts";
+import { type FoundStream, offer, shortName } from "../../shared/streams.ts";
+import { GetStreams } from "../queries/GetStreams.ts";
 
 /** Facts the popup reacts to. */
 export const PopupMessage = UiSchema.TaggedEnum({
@@ -26,6 +27,7 @@ export const PopupMessage = UiSchema.TaggedEnum({
   ClickedOpenSettings: {},
   ClickedSendPage: {},
   SentPage: {},
+  ClickedStream: { url: Schema.String },
   FailedSendPage: { reason: Schema.String },
   ToggledPaused: {},
 });
@@ -57,57 +59,139 @@ export class SendThisPage extends Command.Service<SendThisPage>()("extension/Sen
   );
 }
 
+/** Hands a stream found on the tab's page to the download window. */
+export class SendStream extends Command.Service<SendStream>()("extension/SendStream", {
+  args: { url: Schema.String },
+  success: PopupMessage,
+}) {
+  /** Runs over {@link ActiveTab}. */
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const tab = yield* ActiveTab;
+      return ({ url }) =>
+        tab.sendStream(url).pipe(
+          Effect.match({
+            onSuccess: (sent) =>
+              sent
+                ? PopupMessage.SentPage()
+                : PopupMessage.FailedSendPage({
+                    reason: "That page is gone. Play the video again, then reopen this.",
+                  }),
+            onFailure: ({ reason }) => PopupMessage.FailedSendPage({ reason }),
+          }),
+        );
+    }),
+  );
+}
+
 type H = Html.H<typeof PopupMessage.Type>;
 
 /** The host of an address, which is what a person recognises. */
 export const hostOf = (server: string): string => URL.parse(server)?.host ?? server;
 
-/** What the popup says under its header, for each state, and what to do next. */
-const details = (h: H, connection: Connection, extensionVersion: string, hintId: string) => {
-  const server = serverOf(connection);
-  const address =
-    server === null || server === ""
-      ? null
-      : h.div.children(
-          h.p
-            .class(
-              "text-[0.6875rem] font-semibold tracking-wider text-slate-500 uppercase dark:text-slate-400",
-            )
-            .children("Server"),
-          h.p
-            .class("mt-0.5 truncate font-mono text-sm font-medium")
-            .attr("title", server)
-            .children(hostOf(server)),
-        );
-  const line = (text: string) => h.p.class(HINT).attr("id", hintId).children(text);
+/**
+ * What stands in the way, and what to do next; nothing while all is well, as
+ * the pill in the header says so already.
+ */
+const trouble = (h: H, connection: Connection, hintId: string) => {
+  const card = (server: string | null, text: string) =>
+    h.section
+      .class(`${CARD} space-y-1 p-4`)
+      .attr("aria-label", "Connection")
+      .children(
+        server === null || server === ""
+          ? null
+          : h.p
+              .class("truncate font-mono text-sm font-medium")
+              .attr("title", server)
+              .children(hostOf(server)),
+        h.p.class(HINT).attr("id", hintId).children(text),
+      );
   return Connection.match(connection, {
-    NoServer: () =>
-      line(
-        "Set the server address and API key in the settings, then right-click a link and choose Download with Hoard.",
+    NoServer: () => card(null, "Set the server address and API key in the settings first."),
+    Unreachable: ({ server, reason }) => card(server, reason),
+    WrongKey: ({ server }) =>
+      card(
+        server,
+        "The server refused the saved API key. Make a new one in the dashboard, under API keys, and save it in the settings.",
       ),
-    Unreachable: ({ reason }) => h.div.class("space-y-2").children(address, line(reason)),
-    WrongKey: () =>
-      h.div
-        .class("space-y-2")
-        .children(
-          address,
-          line(
-            "The server refused the saved API key. Make a new one in the dashboard, under API keys, and save it in the settings.",
-          ),
-        ),
-    Connected: ({ version }) => {
-      const note = versionNote(extensionVersion, version);
-      return h.div
-        .class("space-y-2")
-        .children(
-          address,
-          line(
-            "Send this page to look it up and pick what to take, or right-click a link, image or video and choose Download with Hoard.",
-          ),
-          note === null ? null : Notice(h, "warning").children(note),
-        );
-    },
+    Connected: () => null,
   });
+};
+
+/** One address found on the page, with its button. */
+const streamRow = (h: H, stream: FoundStream, sending: boolean) => {
+  const name = shortName(stream.url);
+  return h.li
+    .key(stream.url)
+    .class("flex items-center gap-2 py-1.5")
+    .children(
+      h.span
+        .class(
+          "shrink-0 rounded bg-emerald-50 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300",
+        )
+        .children(stream.kind.toUpperCase()),
+      h.div
+        .class("min-w-0 flex-1")
+        .attr("title", stream.url)
+        .children(
+          h.p.class("truncate text-sm font-medium").children(name),
+          h.p.class(`truncate text-xs ${HINT}`).children(new URL(stream.url).host),
+        ),
+      button(h, {
+        kind: "icon",
+        label: `Download ${name}`,
+        icon: "download",
+        softDisabled: sending,
+        onClick: PopupMessage.ClickedStream({ url: stream.url }),
+      }),
+    );
+};
+
+/** The streams found on this page; their qualities, loaded later, are folded away. */
+const streamsCard = (
+  h: H,
+  titleId: string,
+  found: ReadonlyArray<FoundStream>,
+  sending: boolean,
+) => {
+  const { streams, others, subtitles } = offer(found);
+  const list = (some: ReadonlyArray<FoundStream>) =>
+    h.ul
+      .class("divide-y divide-slate-200 dark:divide-slate-800")
+      .children(some.map((stream) => streamRow(h, stream, sending)));
+  return h.section
+    .class(`${CARD} p-4`)
+    .attr("aria-labelledby", titleId)
+    .children(
+      h.h2.class("text-sm font-medium").attr("id", titleId).children("Streams on this page"),
+      streams.length === 0
+        ? h.p
+            .class(`mt-0.5 ${HINT}`)
+            .children("None found yet. Play the video, then open this again.")
+        : h.div
+            .class("mt-1 max-h-64 overflow-y-auto")
+            .children(
+              list(streams),
+              others.length === 0
+                ? null
+                : h.details
+                    .class("mt-1 text-sm")
+                    .children(
+                      h.summary
+                        .class(`cursor-pointer ${HINT}`)
+                        .children(`Other addresses (${others.length})`),
+                      list(others),
+                    ),
+            ),
+      streams.length === 0 || subtitles.length === 0
+        ? null
+        : h.p
+            .class(`mt-2 text-xs ${HINT}`)
+            .children(
+              `${subtitles.length} subtitle ${subtitles.length === 1 ? "file" : "files"} found: pick them in the next step.`,
+            ),
+    );
 };
 
 /** The toolbar popup, without its Layers, for tests. */
@@ -123,11 +207,15 @@ export const PopupNoDeps = Html.component({
     connection: { query: GetConnection, args: () => ({}) },
     dashboard: { query: GetDashboard, args: () => ({}) },
     paused: { query: GetPaused, args: () => ({}) },
+    features: { query: GetFeatures, args: () => ({}) },
+    streams: { query: GetStreams, args: () => ({}) },
   },
 }).make({
   init: () => ({ sendError: null }),
   update: {
     ClickedSendPage: ($) => $.evolve({ sendError: () => null }).run(SendThisPage.make()),
+    ClickedStream: ($, { url }) =>
+      $.evolve({ sendError: () => null }).run(SendStream.make({ url })),
     // The window opens, and Chrome closes the popup.
     SentPage: ($) => $.model,
     FailedSendPage: ($, { reason }) => $.evolve({ sendError: () => reason }),
@@ -156,6 +244,11 @@ export const PopupNoDeps = Html.component({
     const paused = AsyncResult.isSuccess(h.queries.paused) ? h.queries.paused.value : undefined;
     const switchId = h.id("active");
     const switchHint = h.id("active-hint");
+    const features = Option.getOrNull(AsyncResult.value(h.queries.features));
+    const found = Option.getOrElse(
+      AsyncResult.value(h.queries.streams),
+      (): ReadonlyArray<FoundStream> => [],
+    );
     return h.main
       .class(
         "space-y-3 bg-linear-to-br from-emerald-50 via-white to-slate-100 p-4 dark:from-emerald-950/50 dark:via-slate-950 dark:to-slate-900",
@@ -182,39 +275,35 @@ export const PopupNoDeps = Html.component({
                 : pill(h, connectionPill(connection)),
             ),
         ),
+        connection === null ? null : trouble(h, connection, hintId),
+        features?.streams === true
+          ? streamsCard(h, h.id("streams"), found, h.isRunning(SendStream))
+          : null,
         h.section
-          .class(`${CARD} p-4`)
-          .attr("aria-label", "Connection")
-          .children(
-            connection === null
-              ? h.p.class(HINT).children("Asking the server…")
-              : details(h, connection, h.props.extensionVersion, hintId),
-          ),
-        h.section
-          .class(`${CARD} flex items-start gap-3 p-4`)
+          .class(`${CARD} flex items-center gap-3 p-4`)
           .attr("aria-label", "Automatic capture")
           .children(
-            h.div.class("min-w-0 flex-1").children(
-              h.label
-                .class("text-sm font-medium")
-                .attr("for", switchId)
-                .children("Catch downloads automatically"),
-              h.p
-                .class(`mt-0.5 ${HINT}`)
-                .attr("id", switchHint)
-                .children(
-                  paused === null
-                    ? "Chrome could not read this switch. Reopen this popup to try again."
-                    : paused === true
-                      ? "Paused: Hoard catches nothing on its own, so another download manager can. Send this page and the right-click items still work."
-                      : "Turn off to leave downloads to another download manager. Send this page and the right-click items always work. Nothing is caught automatically yet.",
-                ),
-            ),
+            h.div
+              .class("min-w-0 flex-1")
+              .children(
+                h.label
+                  .class("text-sm font-medium")
+                  .attr("for", switchId)
+                  .children("Catch downloads automatically"),
+                paused === null
+                  ? h.p
+                      .class(`mt-0.5 ${HINT}`)
+                      .attr("id", switchHint)
+                      .children(
+                        "Chrome could not read this switch. Reopen this popup to try again.",
+                      )
+                  : null,
+              ),
             toggleSwitch(h, {
               id: switchId,
               checked: paused === false,
               disabled: paused === undefined || paused === null || h.isRunning(SetPaused),
-              describedBy: switchHint,
+              ...(paused === null ? { describedBy: switchHint } : {}),
               onChange: PopupMessage.ToggledPaused(),
             }),
           ),
@@ -274,6 +363,9 @@ export const Popup = PopupNoDeps.pipe(
       GetConnection.layer,
       GetDashboard.layer,
       GetPaused.layer,
+      GetFeatures.layer,
+      GetStreams.layer,
+      SendStream.layer,
       SetPaused.layer,
       OpenDashboard.layer,
       OpenSettings.layer,

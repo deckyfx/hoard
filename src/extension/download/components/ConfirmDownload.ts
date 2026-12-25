@@ -58,12 +58,13 @@ export const ConfirmDownloadNoDeps = Html.component({
               "Hoard can only download web addresses. This media is built by the page itself.",
             );
           }
-          // A link or a page: looked up first, then its choices.
+          // A link, a page or a stream: looked up first, then its choices.
           return ConfirmPage(h, {
             props: {
               pendingId: h.props.pendingId,
               url: pending.url,
-              isLink: pending.kind !== "page",
+              kind: pending.kind ?? "link",
+              subtitleFiles: pending.subtitles ?? [],
               suggestedName,
               configured,
               cookieAccess,
