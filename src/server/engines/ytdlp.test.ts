@@ -499,7 +499,6 @@ const setup = (
           cacheDir: join(root, "cache"),
         },
         allowedHosts: ALLOWED,
-        concurrency: 3,
       },
       { lookup, retryWaitSeconds: 0 },
     ).pipe(Layer.provide(repository.layer), Layer.provide(settings.layer)),

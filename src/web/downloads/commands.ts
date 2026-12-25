@@ -3,7 +3,11 @@ import { Effect, Schema } from "effect";
 import { Command } from "effect/ui";
 
 import { Clipboard } from "../shared/CopyButton.ts";
+import { makeTurns } from "../shared/turns.ts";
 import { ListKeys } from "../keys/queries/ListKeys.ts";
+import type { ApiError } from "../../domain/ApiError.ts";
+import type { Job } from "../../domain/Job.ts";
+import { placesAfterMove, queueOf } from "../../domain/queue.ts";
 import { type Batch, DownloadsMessage, RunAction } from "./components/model.ts";
 import { ListJobs } from "./queries/ListJobs.ts";
 import { JobsApi } from "./services/JobsApi.ts";
@@ -25,6 +29,80 @@ export class ControlJob extends Command.Service<ControlJob>()("downloads/Control
             onSuccess: () => DownloadsMessage.SucceededControlJob({ id, batch }),
             onFailure: ({ status, reason }) =>
               DownloadsMessage.FailedControlJob({ id, batch, status, reason }),
+          }),
+        );
+    }),
+  );
+}
+
+/** What to say once the job `id` moved, with its place among `jobs` while it waits. */
+const movedText = (jobs: ReadonlyArray<Job>, id: string, name: string): string => {
+  const waiting = queueOf(jobs);
+  const at = waiting.findIndex((job) => job.id === id);
+  return at === -1
+    ? `Moved ${name} in the queue.`
+    : `Moved ${name} to number ${at + 1} of ${waiting.length} in the queue.`;
+};
+
+/**
+ * Makes `move`, then says where the job stands now, not where it was sent: jobs may have started
+ * meanwhile. The move is done by then, so a `list` not read in time only leaves the number out.
+ */
+export const moveAndTell = (
+  move: Effect.Effect<Job, ApiError>,
+  list: Effect.Effect<ReadonlyArray<Job>, ApiError>,
+  { id, name }: { readonly id: string; readonly name: string },
+): Effect.Effect<string, ApiError> =>
+  move.pipe(
+    Effect.andThen(
+      list.pipe(
+        Effect.timeout("3 seconds"),
+        Effect.orElseSucceed(() => []),
+      ),
+    ),
+    Effect.map((jobs) => movedText(jobs, id, name)),
+  );
+
+/**
+ * Moves a waiting job in the queue. The list shows it moved at once; moves run
+ * one after the other, so the last one made is the one that stays, and one made
+ * is sent even if the page is left.
+ */
+export class MoveJob extends Command.Service<MoveJob>()("downloads/MoveJob", {
+  args: {
+    id: Schema.String,
+    /** The job to go before, or `null` for the end of the queue. */
+    before: Schema.NullOr(Schema.String),
+    /** What to call it once it moved. */
+    name: Schema.String,
+  },
+  success: DownloadsMessage,
+  invalidates: () => [ListJobs],
+  optimistic: ({ id, before }) => [
+    ListJobs.patch({}, (jobs) => {
+      const target = jobs.find((job) => job.id === before) ?? null;
+      const places = new Map(
+        placesAfterMove(jobs, id, target).map((place) => [place.id, place.queuePosition]),
+      );
+      return jobs.map((job) => {
+        const queuePosition = places.get(job.id);
+        return queuePosition === undefined ? job : { ...job, queuePosition };
+      });
+    }),
+  ],
+}) {
+  /** Runs through {@link JobsApi}. */
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* JobsApi;
+      const inTurn = yield* makeTurns;
+      return ({ id, before, name }) =>
+        // Only the move takes a turn and its time limit; the list is read after it.
+        moveAndTell(inTurn(api.move(id, before)), api.list, { id, name }).pipe(
+          Effect.match({
+            onSuccess: (announcement) => DownloadsMessage.SucceededMoveJob({ announcement }),
+            onFailure: ({ status, reason }) =>
+              DownloadsMessage.FailedControlJob({ id, batch: null, status, reason }),
           }),
         );
     }),

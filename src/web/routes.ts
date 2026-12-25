@@ -9,22 +9,23 @@ import { SortDirection, SortKey } from "./downloads/sort.ts";
  * the page, so these are plain paths. The extension links to `/keys`.
  *
  * The downloads page keeps its view and its sort in the address, so a link
- * or a reload shows the same list. Each has a default that the address
- * leaves out: `/` is every download, newest first.
+ * or a reload shows the same list. What is usual the address leaves out: `/`
+ * is every download, newest first, and `/?view=unfinished` the queue in order.
  *
- * `/settings` is the address the settings had as one page: the app replaces
- * it with the speed limit page, so old links keep working.
+ * `/settings` lists the settings pages. `/settings/speed-limit` is an old
+ * address: the app replaces it with the Speed & queue page, so links keep working.
  */
 export const AppRoute = Route.union({
   Downloads: Route.make("/", {
     search: {
       view: DownloadsView.pipe(Schema.withDecodingDefaultKey(Effect.succeed("all" as const))),
-      sort: SortKey.pipe(Schema.withDecodingDefaultKey(Effect.succeed("added" as const))),
+      sort: Schema.optionalKey(SortKey),
       dir: SortDirection.pipe(Schema.withDecodingDefaultKey(Effect.succeed("desc" as const))),
     },
   }),
   Keys: Route.make("/keys"),
   Settings: Route.make("/settings"),
+  Speed: Route.make("/settings/speed"),
   SpeedLimit: Route.make("/settings/speed-limit"),
   Tools: Route.make("/settings/tools"),
   About: Route.make("/settings/about"),

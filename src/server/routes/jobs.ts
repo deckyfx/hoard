@@ -6,6 +6,7 @@ import {
   cookieBytes,
   type CreateJob,
   DASHBOARD,
+  isFinished,
   type Job,
   type JobCreator,
   type JobNotFound,
@@ -88,6 +89,9 @@ const createBody = t.Object({
 });
 
 /** What a lookup takes: the address and what reaches its site, as for a job. */
+/** The waiting job to go before, or `null` for the end of the queue. */
+const moveBody = t.Object({ before: t.Union([t.Null(), t.String({ maxLength: 64 })]) });
+
 const resolveBody = t.Object(address);
 
 /** The cookies' size, checked before the job or lookup is touched. */
@@ -145,6 +149,10 @@ const jobEvents = (changes: Stream.Stream<Job, JobNotFound>) => {
  * will not fetch, 422 `LookupFailed` when the lookup fails (a playlist among them), 429
  * `LookupBusy` when as many lookups as allowed (`LOOKUP_LIMITS`) are running already.
  *
+ * `POST /api/jobs/:id/move` `{before}` moves a waiting job in the queue, to just
+ * before the job `before` names or to the end for `null`: 404 when either is
+ * gone, 409 `InvalidJobState` when the job is no longer waiting.
+ *
  * `DELETE /api/jobs/:id[?deleteFile=true]` removes a job in any state and answers
  * `{ removed: true, file }`, `file` being what happened to its files (see
  * `RemovedFile`); 404 for no such job, 409 `FileRefused` when the file may not be
@@ -190,7 +198,12 @@ export const jobRoutes = (access: Access) =>
     )
     .get("/jobs", async ({ request, set, status }) => {
       const result = await access.authorize({ request, set }, "caller", () =>
-        Jobs.use((jobs) => jobs.list).pipe(Effect.map((all) => all.slice(0, LIMITS.listedJobs))),
+        // An unfinished job is always listed: the ones added first are the next to start.
+        Jobs.use((jobs) => jobs.list).pipe(
+          Effect.map((all) =>
+            all.filter((job, index) => index < LIMITS.listedJobs || !isFinished(job.state)),
+          ),
+        ),
       );
       return result.ok ? result.value : status(result.code, result.body);
     })
@@ -212,6 +225,16 @@ export const jobRoutes = (access: Access) =>
       );
       return result.ok ? result.value : status(result.code, result.body);
     })
+    .post(
+      "/jobs/:id/move",
+      async ({ request, set, params, body, status }) => {
+        const result = await access.authorize({ request, set }, "caller", () =>
+          Jobs.use((jobs) => jobs.move(params.id, body.before)),
+        );
+        return result.ok ? result.value : status(result.code, result.body);
+      },
+      { body: moveBody },
+    )
     .delete("/jobs/:id", async ({ request, set, params, query, status }) => {
       const result = await access.authorize({ request, set }, "caller", () =>
         deleteFileOf(query["deleteFile"]).pipe(

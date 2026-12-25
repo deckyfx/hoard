@@ -27,10 +27,10 @@ do it before you expose the port. The key has 192 random bits and that strength 
 its protection: a wrong key is refused at once, and there is deliberately no
 back-off on it, so nobody without the key can ever delay the person who has it.
 
-An optional `.env` beside `compose.yaml` changes the port (`HOARD_PORT`), the
-hosts that may be private (`ALLOWED_HOSTS`) and the concurrency
-(`MAX_CONCURRENT`); copy `.env.example` and uncomment what you need. Hoard
-starts without it.
+An optional `.env` beside `compose.yaml` changes the port (`HOARD_PORT`) and the
+hosts that may be private (`ALLOWED_HOSTS`); copy `.env.example` and uncomment
+what you need. Hoard starts without it. How many downloads run at once is set in
+the dashboard, under **Settings → Speed & queue**.
 
 `build: ..` in `compose.yaml` builds from the repository root, so it works only inside the
 repository. On another machine, copy the whole repository there, or load a prebuilt image on
@@ -192,9 +192,9 @@ checking the file's contents.
 
 ## Speed limit
 
-Set the download speed limit in the dashboard's sidebar under **Settings → Speed
-limit** (`/settings/speed-limit`), or from the Limit control on the total-speed
-card (`PUT /api/settings` with the admin's session does the same, see the main
+Set the download speed limit in the dashboard under **Settings → Speed & queue**
+(`/settings/speed`), or from the Limit control on the floating total-speed card
+(`PATCH /api/settings` with the admin's session does the same, see the main
 README). It is per
 download, not a total, and stored in the database, not in `.env`. Downloads take a
 change when they start or resume; "apply" (`POST /api/settings/apply`) restarts

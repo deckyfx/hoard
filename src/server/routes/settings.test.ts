@@ -37,41 +37,64 @@ describe("settings", () => {
     const { app, admin } = await signedIn();
     expect(await (await call(app, "/api/settings", admin)).json()).toEqual({
       downloadSpeedLimit: null,
+      simultaneousDownloads: 3,
     });
 
     const put = await call(app, "/api/settings", {
-      method: "PUT",
+      method: "PATCH",
       body: { downloadSpeedLimit: 262_144 },
       ...admin,
     });
     expect(put.status).toBe(200);
-    expect(await put.json()).toEqual({ downloadSpeedLimit: 262_144 });
+    expect(await put.json()).toEqual({ downloadSpeedLimit: 262_144, simultaneousDownloads: 3 });
     expect(await (await call(app, "/api/settings", admin)).json()).toEqual({
       downloadSpeedLimit: 262_144,
+      simultaneousDownloads: 3,
     });
 
     const off = await call(app, "/api/settings", {
-      method: "PUT",
+      method: "PATCH",
       body: { downloadSpeedLimit: null },
       ...admin,
     });
-    expect(await off.json()).toEqual({ downloadSpeedLimit: null });
+    expect(await off.json()).toEqual({ downloadSpeedLimit: null, simultaneousDownloads: 3 });
   });
 
   test("take limits from 1 KiB/s to 10 GiB/s, whole bytes only", async () => {
     const { app, admin } = await signedIn();
     const put = (downloadSpeedLimit: unknown) =>
-      call(app, "/api/settings", { method: "PUT", body: { downloadSpeedLimit }, ...admin });
+      call(app, "/api/settings", { method: "PATCH", body: { downloadSpeedLimit }, ...admin });
     for (const good of [SPEED_LIMIT.min, SPEED_LIMIT.max]) {
       expect((await put(good)).status).toBe(200);
     }
     for (const bad of [SPEED_LIMIT.min - 1, SPEED_LIMIT.max + 1, 0, -5, 2048.5, "fast", true]) {
       expect([bad, (await put(bad)).status]).toEqual([bad, 422]);
     }
-    const missing = await call(app, "/api/settings", { method: "PUT", body: {}, ...admin });
-    expect(missing.status).toBe(422);
     expect(await (await call(app, "/api/settings", admin)).json()).toEqual({
       downloadSpeedLimit: SPEED_LIMIT.max,
+      simultaneousDownloads: 3,
+    });
+  });
+
+  test("take 1 to 9 downloads at once, and change only what is sent", async () => {
+    const { app, admin } = await signedIn();
+    const patch = (body: object) => call(app, "/api/settings", { method: "PATCH", body, ...admin });
+    for (const bad of [0, 10, 2.5, null, "many"]) {
+      expect([bad, (await patch({ simultaneousDownloads: bad })).status]).toEqual([bad, 422]);
+    }
+    await patch({ downloadSpeedLimit: 65_536 });
+    expect(await (await patch({ simultaneousDownloads: 9 })).json()).toEqual({
+      downloadSpeedLimit: 65_536,
+      simultaneousDownloads: 9,
+    });
+    expect(await (await patch({ downloadSpeedLimit: null })).json()).toEqual({
+      downloadSpeedLimit: null,
+      simultaneousDownloads: 9,
+    });
+    // Nothing sent, nothing changed.
+    expect(await (await patch({})).json()).toEqual({
+      downloadSpeedLimit: null,
+      simultaneousDownloads: 9,
     });
   });
 
@@ -79,12 +102,12 @@ describe("settings", () => {
     const { app } = await signedIn();
     expect((await call(app, "/api/settings", { key: TEST_KEY })).status).toBe(401);
     for (const body of [{ downloadSpeedLimit: 4096 }, { downloadSpeedLimit: "nonsense" }, {}]) {
-      const put = await call(app, "/api/settings", { method: "PUT", key: TEST_KEY, body });
+      const put = await call(app, "/api/settings", { method: "PATCH", key: TEST_KEY, body });
       expect(put.status).toBe(401);
     }
     const apply = await call(app, "/api/settings/apply", { method: "POST", key: TEST_KEY });
     expect(apply.status).toBe(401);
-    expect((await call(app, "/api/settings", { method: "PUT", body: {} })).status).toBe(401);
+    expect((await call(app, "/api/settings", { method: "PATCH", body: {} })).status).toBe(401);
   });
 
   test("refuse a signed-in change from another site", async () => {
@@ -92,7 +115,7 @@ describe("settings", () => {
     for (const origin of [undefined, "http://evil.example"]) {
       const extra = origin ? { origin } : {};
       const put = await call(app, "/api/settings", {
-        method: "PUT",
+        method: "PATCH",
         body: { downloadSpeedLimit: 4096 },
         cookie: admin.cookie,
         ...extra,
@@ -107,6 +130,7 @@ describe("settings", () => {
     }
     expect(await (await call(app, "/api/settings", admin)).json()).toEqual({
       downloadSpeedLimit: null,
+      simultaneousDownloads: 3,
     });
   });
 });
@@ -117,7 +141,7 @@ describe("applying settings", () => {
     cleanups.push(() => rmSync(downloadDir, { recursive: true, force: true }));
     const engine = fakeEngine();
     const runtime = ManagedRuntime.make(
-      jobCoreLayer({ downloadDir, secret: "apply-secret-apply-secret-apply", concurrency: 1 }).pipe(
+      jobCoreLayer({ downloadDir, secret: "apply-secret-apply-secret-apply" }).pipe(
         Layer.provide(engine.layer),
         Layer.provideMerge(fakeLookup().layer),
         Layer.provide(hostGuardLayer([], async () => ["93.184.216.34"])),
@@ -133,13 +157,19 @@ describe("applying settings", () => {
       const response = await call(app, "/api/jobs", { method: "POST", key: TEST_KEY, body });
       return ((await response.json()) as { id: string }).id;
     };
+    // One at a time, so the second download waits.
+    await call(app, "/api/settings", {
+      method: "PATCH",
+      body: { simultaneousDownloads: 1 },
+      ...admin,
+    });
     const running = await add("a");
     await add("b");
     await eventually(() => engine.running.has(running));
     expect(engine.started.map((job) => job.speedLimit)).toEqual([null]);
 
     await call(app, "/api/settings", {
-      method: "PUT",
+      method: "PATCH",
       body: { downloadSpeedLimit: 65_536 },
       ...admin,
     });

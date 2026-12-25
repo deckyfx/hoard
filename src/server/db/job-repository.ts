@@ -38,6 +38,7 @@ const toChanges = (
   referer: patch.referer,
   userAgent: patch.userAgent,
   cookies: patch.cookies,
+  queuePosition: patch.queuePosition,
 });
 
 /** {@link JobRepository} on SQLite. */
@@ -88,6 +89,15 @@ export const makeJobRepository = (db: BunSQLiteDatabase): JobRepository["Service
         // The update is committed by now, so a busy log only warns.
         return changes.cookies === null ? Effect.andThen(emptyLog, updated) : updated;
       }),
+
+    reorder: (places) =>
+      Effect.sync(() =>
+        db.transaction((tx) => {
+          for (const { id, queuePosition } of places) {
+            tx.update(jobs).set({ queuePosition }).where(eq(jobs.id, id)).run();
+          }
+        }),
+      ),
 
     remove: (id) =>
       Effect.suspend(() => {

@@ -26,12 +26,18 @@ export const none = (h: H, words: string) =>
     h.span.class("sr-only").children(words),
   );
 
-/** The state as an icon and a word. */
-export const statusLabel = (h: H, state: JobState) => {
+/** The state as an icon and a word; `place` is a card's place in the queue, a table's has a column. */
+export const statusLabel = (h: H, state: JobState, place: number | null = null) => {
   const look = STATE_LOOK[state];
   return h.span
     .class(`inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap ${look.tone}`)
-    .children(icon(h, look.icon, { size: "size-4", spin: look.spin ?? false }), STATE_LABEL[state]);
+    .children(
+      icon(h, look.icon, { size: "size-4", spin: look.spin ?? false }),
+      STATE_LABEL[state],
+      place === null
+        ? null
+        : h.span.class("queue-place font-normal tabular-nums").children(`· number ${place}`),
+    );
 };
 
 /** The bar and its numbers. */

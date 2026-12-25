@@ -65,7 +65,7 @@ reviews:
         migrations or for code that supports the old and the new release at once, and do
         not ask for documentation of where rollback stops working or of what a restored
         backup brings back. This holds for every migration, 0004 (jobs' engine and media)
-        included, and for an aria2-only install alike, and for jobs stored with engine
+        and 0006 (queue places and downloads at once) included, and for an aria2-only install alike, and for jobs stored with engine
         `auto` or with subtitles in `media`, which an older release does not know.
 
         The extension and the server are released together. An extension installed from an
@@ -297,8 +297,20 @@ reviews:
 
         Settled design for settings and the speed limit, so do not report it: settings live in
         the database (one row, id 1), not in the environment, because they change while the
-        server runs; `GET`, `PUT` and `POST /api/settings/apply` are admin only, and the PUT
-        replaces the whole object. The limit is per download, not a total: aria2 runs one
+        server runs; `GET`, `PATCH` and `POST /api/settings/apply` are admin only, and the PATCH
+        changes only the settings sent (none is allowed, and changes nothing). How many
+        downloads run at once is 1 to 9, 3 by default, with no "unlimited"; it replaced the
+        MAX_CONCURRENT variable without a fallback, so the first start after the upgrade runs up
+        to 3 whatever that variable said (accepted: pre-1.0 breaking change, in the notes). It is
+        read on each scheduling pass, the last value read standing in, logged, when storage fails;
+        the next pass (any job change, or saving again) reads it afresh, and no retry is added for
+        that. Lowering it stops no running download. Jobs that ran when Hoard stopped wait at the
+        place they had; nothing promises them the front.
+        The queue is one list for everybody: each job keeps a `queuePosition`, new and resumed
+        jobs go to the end, only `queued` jobs move, and a move hands the waiting jobs' own
+        positions out again in one transaction under the scheduler's lock. The numbers only
+        order the jobs; they have gaps, and a job that started keeps its own. `before` naming a
+        job that is no longer waiting is allowed on purpose (it may have started a moment ago). The limit is per download, not a total: aria2 runs one
         process per job, without RPC (see the cookie rule in src/server/engines/aria2.ts), and
         takes `--max-download-limit` on its command line, so a total across downloads would
         need aria2's RPC to rebalance running ones, which is a later step. The job core reads the
@@ -358,6 +370,21 @@ reviews:
         instants, so the suite passes in any timezone. Accepted by the owner: the Add URL
         dialog's picture is the lookup's thumbnail, loaded by the browser straight from its site
         with no referrer, outside the server's host guard, as a video site's own page does.
+
+        Settled design for the sidebar and the queue, so do not report it: the settings are an
+        area of their own with their own menu, reached from one fixed Settings link; the old
+        `/settings/speed-limit` address leads to `/settings/speed`. Unfinished always opens in
+        queue order, which is not kept in the address nor carried to the other views. Rows drag
+        by a handle, only in that order; the row menu does the same for keyboards and touch, and
+        the other orders and All offer Move to top alone. The speed card's open state and whether
+        it shows belong to one browser, not to the account.
+        Settings saves and queue moves each take turns in one queue shared by all pages
+        (src/web/shared/turns.ts). A call without an answer gives way after 30 seconds. Should
+        the network still deliver that one later, it applies then, and may replace a newer
+        choice or move, while the page keeps showing the old value until it reads again. That
+        is accepted: it needs a request that stalls that long and still arrives, and the choice
+        can be made again. Do not ask for sequence numbers, versions or cancellation for it, for
+        settings or for moves.
     - path: "src/server/tools/**"
       instructions: >-
         The Tools page's version checks are diagnostics, read once at start. Accepted by

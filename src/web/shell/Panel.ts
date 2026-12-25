@@ -8,6 +8,8 @@ import type { Html } from "effect/ui/html";
 
 import { button } from "../../ui/IconButton.ts";
 import { icon } from "../../ui/icons.ts";
+import { FOCUS } from "../../ui/tokens.ts";
+import { AppRoute } from "../routes.ts";
 
 /** A phone-sized window, where pages use their compact top bar. `styles.css` uses the same width. */
 export const PHONE = "(width < 40rem)";
@@ -38,6 +40,15 @@ export const topBar = <M>(
     ),
     ...children,
   );
+
+/** On a narrow screen, a settings page's way back to the list of them; the sidebar has the menu elsewhere. */
+export const settingsLink = <M>(h: Html.H<M>) =>
+  h.a
+    .class(
+      `settings-link min-h-10 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-slate-700 dark:text-slate-200 pointer-coarse:min-h-11 ${FOCUS}`,
+    )
+    .attr("href", AppRoute.Settings.href())
+    .children(icon(h, "back", { size: "size-4" }), "Settings");
 
 /** A thin vertical rule between groups of a bar. */
 export const separator = <M>(h: Html.H<M>) =>
@@ -75,7 +86,7 @@ export const statusBar = <M>(
     .class("status-bar")
     .children(
       h.p.class("flex min-w-0 items-center gap-x-3 truncate").children(...left),
-      h.p.class("ml-auto flex shrink-0 items-center gap-x-3").children(...right),
+      h.p.class("status-facts").children(...right),
     );
 
 /** What {@link searchField} draws. */

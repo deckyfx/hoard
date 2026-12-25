@@ -1,18 +1,19 @@
-import { Layer, Option } from "effect";
+import { Layer, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Head } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 
-import type { ServerSettings } from "../../../domain/Settings.ts";
+import type { ServerSettings, SettingsChange } from "../../../domain/Settings.ts";
 import { Notice } from "../../../ui/Notice.ts";
 import { plural } from "../../downloads/list.ts";
 import { isSignedOut } from "../../shared/request.ts";
-import { panel, topBar, viewHeader } from "../../shell/Panel.ts";
+import { panel, settingsLink, topBar, viewHeader } from "../../shell/Panel.ts";
 import { ApplySettings, SaveSettings } from "../commands.ts";
 import { GetSettings } from "../queries/GetSettings.ts";
 import { SettingsApi } from "../services/SettingsApi.ts";
 import { formatLimit, limitError, parseLimit, splitLimit } from "../speedLimit.ts";
 import { AmountRef, limitForm } from "../views/LimitForm.ts";
+import { indicatorCard, queueCard } from "../views/QueueCard.ts";
 import { SettingsEvents, SettingsMessage, SettingsModel, SettingsNotice } from "./model.ts";
 
 export { SettingsEvents, SettingsMessage } from "./model.ts";
@@ -46,11 +47,18 @@ const focusAmount = HtmlCommand.focus(AmountRef, () => SettingsMessage.FocusedAm
 export const restoreSettings = (model: SettingsModel): SettingsModel => ({
   ...model,
   notice: SettingsNotice.Idle(),
+  // Its save's reply does not come back with it, so the saved number shows.
+  atOnce: null,
+  queueNotice: SettingsNotice.Idle(),
 });
 
-/** The Speed limit page, without its Layers, for tests. */
-export const SpeedLimitNoDeps = Html.component({
-  name: "SpeedLimit",
+/** The Speed & queue page, without its Layers, for tests. */
+export const SpeedQueueNoDeps = Html.component({
+  name: "SpeedQueue",
+  props: Schema.Struct({
+    /** The speed indicator shows in this browser; the shell keeps the choice. */
+    showSpeed: Schema.Boolean,
+  }),
   model: SettingsModel,
   message: SettingsMessage,
   events: SettingsEvents,
@@ -76,6 +84,9 @@ export const SpeedLimitNoDeps = Html.component({
     edited: false,
     submitted: null,
     notice: SettingsNotice.Idle(),
+    atOnce: null,
+    choice: 0,
+    queueNotice: SettingsNotice.Idle(),
   }),
   update: {
     // Each result refreshes an untouched form, as when the speed card changed the limit; an
@@ -115,7 +126,7 @@ export const SpeedLimitNoDeps = Html.component({
           ? ({ ok: true, bytes: null } as const)
           : parseLimit($.model.amount, $.model.unit);
       if (!parsed.ok) return $.evolve({ error: parsed.error }).run(focusAmount);
-      const settings: ServerSettings = { downloadSpeedLimit: parsed.bytes };
+      const settings: SettingsChange = { downloadSpeedLimit: parsed.bytes };
       // Kept as edited while the save runs, so no refetch replaces the draft before the server
       // has taken it; what was sent is kept to compare with when the save succeeds.
       const { mode, amount, unit } = $.model;
@@ -157,6 +168,36 @@ export const SpeedLimitNoDeps = Html.component({
             submitted: null,
             notice: () => SettingsNotice.Refused({ reason }),
           }),
+    // Saved as it is chosen, apart from the limit's form, whose draft stays as it is.
+    ChoseAtOnce: ($, { count }) => {
+      const choice = $.model.choice + 1;
+      return $.evolve({ atOnce: count, choice, queueNotice: () => SettingsNotice.Idle() }).run(
+        SaveSettings.make({ settings: { simultaneousDownloads: count } }).pipe(
+          Command.match({
+            onSuccess: (saved) =>
+              SettingsMessage.SucceededSaveAtOnce({ choice, count: saved.simultaneousDownloads }),
+            onFailure: ({ status, reason }) =>
+              SettingsMessage.FailedSaveAtOnce({ choice, status, reason }),
+          }),
+        ),
+      );
+    },
+    // The reply to an earlier choice says nothing: a later one is on its way.
+    SucceededSaveAtOnce: ($, { choice, count }) =>
+      choice === $.model.choice
+        ? $.evolve({
+            atOnce: null,
+            queueNotice: () =>
+              SettingsNotice.Done({ text: `Saved: up to ${plural(count, "download")} at once.` }),
+          })
+        : $.model,
+    FailedSaveAtOnce: ($, { choice, status, reason }) => {
+      if (status === 401) return $.emit(SettingsEvents.LostSession());
+      return choice === $.model.choice
+        ? $.evolve({ atOnce: null, queueNotice: () => SettingsNotice.Refused({ reason }) })
+        : $.model;
+    },
+    ToggledShowSpeed: ($, { shown }) => $.emit(SettingsEvents.ChangedShowSpeed({ shown })),
     ClickedApply: ($) =>
       $.evolve({ notice: () => SettingsNotice.Idle() }).run(
         ApplySettings.make().pipe(
@@ -176,25 +217,43 @@ export const SpeedLimitNoDeps = Html.component({
     LostSession: ($) => $.emit(SettingsEvents.LostSession()),
     ClickedOpenNavigation: ($) => $.emit(SettingsEvents.OpenedNavigation()),
   },
-  head: () => [Head.title("Speed limit")],
+  head: () => [Head.title("Speed & queue")],
   view: (h, model) => {
     const saved = Option.match(AsyncResult.value(h.queries.settings), {
       onNone: () => undefined,
       onSome: (settings) => settings.downloadSpeedLimit,
     });
+    const atOnce =
+      model.atOnce ??
+      Option.getOrUndefined(
+        Option.map(
+          AsyncResult.value(h.queries.settings),
+          (settings) => settings.simultaneousDownloads,
+        ),
+      );
     return panel(
       h,
-      topBar(h, SettingsMessage.ClickedOpenNavigation()),
+      topBar(h, SettingsMessage.ClickedOpenNavigation(), settingsLink(h)),
       viewHeader(
         h,
-        "Speed limit",
-        saved === undefined ? "Loading…" : `Each download: ${formatLimit(saved)}`,
+        "Speed & queue",
+        saved === undefined || atOnce === undefined
+          ? "Loading…"
+          : `Each download: ${formatLimit(saved)} · ${atOnce} at once`,
       ),
       h.div
         .class("list-scroller")
-        .attrs({ role: "region", "aria-label": "Speed limit", tabindex: "0" })
+        .attrs({ role: "region", "aria-label": "Speed & queue", tabindex: "0" })
         .children(
-          h.div.class("settings-grid").children(
+          h.div.class("settings-grid settings-columns").children(
+            h.div
+              .class("space-y-4")
+              .children(
+                saved === undefined && AsyncResult.isFailure(h.queries.settings)
+                  ? null
+                  : queueCard(h, atOnce, model.queueNotice),
+                indicatorCard(h, h.props.showSpeed),
+              ),
             AsyncResult.isFailure(h.queries.settings) && saved === undefined
               ? Notice(h, "danger", { announce: true }).children(
                   Option.match(AsyncResult.error(h.queries.settings), {
@@ -204,7 +263,8 @@ export const SpeedLimitNoDeps = Html.component({
                 )
               : limitForm(h, model, {
                   saved,
-                  saving: h.isRunning(SaveSettings),
+                  // A change of the number at once saves too, and leaves the form alone.
+                  saving: model.submitted !== null && h.isRunning(SaveSettings),
                   applying: h.isRunning(ApplySettings),
                 }),
           ),
@@ -213,8 +273,8 @@ export const SpeedLimitNoDeps = Html.component({
   },
 });
 
-/** The Speed limit page with its Layers. The root provides the Eden client. */
-export const SpeedLimit = SpeedLimitNoDeps.pipe(
+/** The Speed & queue page with its Layers. The root provides the Eden client. */
+export const SpeedQueue = SpeedQueueNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(GetSettings.layer, SaveSettings.layer, ApplySettings.layer).pipe(
       Layer.provide(SettingsApi.layer),

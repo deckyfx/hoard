@@ -29,12 +29,12 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** The server says an admin exists already. */
   AlreadySetUp: {},
   /** The shell stored a new theme or sidebar choice. */
-  ChangedPrefs: Prefs.fields,
+  ChangedPrefs: { prefs: Prefs },
 });
 
-/** The speed limit page for the old `/settings` address, else `null`. */
+/** The Speed & queue page for the address it had as the Speed limit page, else `null`. */
 const settingsMoved = (route: AppRoute): AppRoute | null =>
-  route._tag === "Settings" ? AppRoute.SpeedLimit() : null;
+  route._tag === "SpeedLimit" ? AppRoute.Speed() : null;
 
 /** Replaces the current history entry with `route`, reporting nothing back. */
 const replaceWith = (route: AppRoute) => Router.replace(AppRoute, route).pipe(Command.asNoop);
@@ -42,8 +42,8 @@ const replaceWith = (route: AppRoute) => Router.replace(AppRoute, route).pipe(Co
 /**
  * Where the address should be, or `null` when it is right. With no admin every
  * path is the setup wizard; with one, `/setup` is only for the wizard still
- * running, and sends everybody else to the dashboard. The old `/settings`
- * address is the speed limit page now.
+ * running, and sends everybody else to the dashboard. The old
+ * `/settings/speed-limit` address is the Speed & queue page now.
  */
 export const redirectFor = (
   route: AppRoute,
@@ -91,6 +91,9 @@ export const AppNoDeps = Html.component({
     prefs: Prefs,
   }),
   message: AppMessage,
+  // The address and the choices stored in this browser say it all; an older copy of them, kept
+  // in history, must not come back with a reload.
+  restore: false,
   queries: {
     session: {
       query: GetSession,
@@ -133,8 +136,7 @@ export const AppNoDeps = Html.component({
       $.evolve({ settingUp: false, route: AppRoute.Downloads() }).run(
         replaceWith(AppRoute.Downloads()),
       ),
-    ChangedPrefs: ($, { theme, collapsed, folded }) =>
-      $.evolve({ prefs: () => ({ theme, collapsed, folded }) }),
+    ChangedPrefs: ($, { prefs }) => $.evolve({ prefs: () => prefs }),
     AlreadySetUp: ($) => $.evolve({ settingUp: false }).run(RecheckSession.make()),
   },
   subscriptions: ({ model }) => [
@@ -200,8 +202,7 @@ export const AppNoDeps = Html.component({
                   },
                   onEmit: {
                     LostSession: () => AppMessage.LostSession(),
-                    ChangedPrefs: ({ theme, collapsed, folded }) =>
-                      AppMessage.ChangedPrefs({ theme, collapsed, folded }),
+                    ChangedPrefs: ({ prefs }) => AppMessage.ChangedPrefs({ prefs }),
                   },
                 }),
         });

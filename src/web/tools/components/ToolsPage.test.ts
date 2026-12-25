@@ -10,7 +10,7 @@ import type { ToolInfo } from "../../../domain/Tools.ts";
 import { TEST_TOOLS } from "../../../server/testing.ts";
 import { App } from "../../App.ts";
 import { AppRoute } from "../../routes.ts";
-import { navSections } from "../../shell/Nav.ts";
+import { settingsSections } from "../../shell/Nav.ts";
 import { eventually, type ServerSetup, testServer } from "../../testing.ts";
 import { ToolsEvents, ToolsPage, ToolsPageNoDeps } from "./ToolsPage.ts";
 
@@ -271,13 +271,15 @@ const run = <E>(
 };
 
 describe("Tools: in the dashboard", () => {
-  test("is listed under Settings between Speed limit and About", () => {
-    const settings = navSections(AppRoute.Tools(), { views: null, keys: null }).find(
-      (section) => section.key === "settings",
-    );
-    expect(settings?.items.map((item) => [item.label, item.icon, item.current])).toEqual([
+  test("is listed among the settings pages", () => {
+    const settings = settingsSections(AppRoute.Tools(), { keys: null });
+    expect(
+      settings
+        .flatMap((section) => section.items)
+        .map((item) => [item.label, item.icon, item.current]),
+    ).toEqual([
+      ["Speed & queue", "limit", false],
       ["API keys", "key", false],
-      ["Speed limit", "limit", false],
       ["Tools", "tools", true],
       ["About", "about", false],
     ]);
@@ -288,7 +290,7 @@ describe("Tools: in the dashboard", () => {
       Effect.gen(function* () {
         const page = yield* mountApp;
         yield* eventually(page.expect(role("heading", { name: "Tools", level: 1 })).toExist());
-        const section = role("list", { name: "Settings" });
+        const section = role("list", { name: "System" });
         yield* page
           .expect(Locator.inside(section, link("Tools")))
           .toHaveAttribute("href", "/settings/tools");

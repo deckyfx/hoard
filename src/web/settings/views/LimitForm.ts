@@ -130,14 +130,14 @@ const amountRow = (h: H, model: SettingsModel) => {
 
 /** The card with the speed limit form. */
 export const limitForm = (h: H, model: SettingsModel, state: LimitFormState) => {
-  const headingId = h.id("downloads-heading");
+  const headingId = h.id("limit-heading");
   const hintId = h.id("limit-hint");
   const locked = state.saving || state.saved === undefined;
   return h.section
     .class(`${CARD} p-5`)
     .attr("aria-labelledby", headingId)
     .children(
-      h.h2.class("text-base font-semibold").attr("id", headingId).children("Downloads"),
+      h.h2.class("text-base font-semibold").attr("id", headingId).children("Speed limit"),
       h.form
         .class("mt-4 space-y-5")
         .attrs({ novalidate: "", "aria-labelledby": headingId })

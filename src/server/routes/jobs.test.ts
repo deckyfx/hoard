@@ -35,6 +35,7 @@ const job: Job = {
   createdAt: "2026-01-01T00:00:00.000Z",
   createdBy: "laptop",
   createdByKeyId: 1,
+  queuePosition: 1,
 };
 
 /** A job that never changes, watched with keys of the real store. */
@@ -53,6 +54,8 @@ const paused = () => {
         resume: () => Effect.die("unused"),
         remove: () => Effect.die("unused"),
         restartRunning: () => Effect.die("unused"),
+        move: () => Effect.die("unused"),
+        settingsChanged: Effect.void,
         watch: () =>
           Stream.succeed(job).pipe(
             Stream.concat(Stream.never),
@@ -154,6 +157,8 @@ describe("request limits", () => {
             resume: () => Effect.die("unused"),
             remove: () => Effect.die("unused"),
             restartRunning: () => Effect.die("unused"),
+            move: () => Effect.die("unused"),
+            settingsChanged: Effect.void,
             watch: () => Stream.succeed(job),
           }),
         ),
@@ -304,6 +309,8 @@ describe("looking an address up", () => {
           resume: () => Effect.die("unused"),
           remove: () => Effect.die("unused"),
           restartRunning: () => Effect.die("unused"),
+          move: () => Effect.die("unused"),
+          settingsChanged: Effect.void,
           watch: () => Stream.die("unused"),
         }),
       ),
@@ -506,6 +513,33 @@ describe("event stream", () => {
   });
 });
 
+describe("moving a job in the queue", () => {
+  test("needs a key or the admin, and answers 404, 409 and 422 for what cannot move", async () => {
+    const app = createApp(testRuntime());
+    const add = async (name: string) => {
+      const body = { url: `https://files.example/${name}` };
+      const response = await call(app, "/api/jobs", { method: "POST", key: TEST_KEY, body });
+      return ((await response.json()) as { id: string }).id;
+    };
+    const first = await add("a");
+    const second = await add("b");
+    const move = (id: string, body: object, key: string | undefined = TEST_KEY) =>
+      call(app, `/api/jobs/${id}/move`, { method: "POST", key, body });
+    const moved = await move(second, { before: first });
+    expect(moved.status).toBe(200);
+    expect(await moved.json()).toMatchObject({ id: second, queuePosition: 1 });
+    const listed = (await (await call(app, "/api/jobs", { key: TEST_KEY })).json()) as Job[];
+    expect(listed.find((job) => job.id === first)?.queuePosition).toBe(2);
+
+    expect((await move(second, { before: null }, "hk_wrong")).status).toBe(401);
+    expect((await move("gone", { before: null })).status).toBe(404);
+    expect((await move(second, { before: "gone" })).status).toBe(404);
+    expect((await move(second, {})).status).toBe(422);
+    await call(app, `/api/jobs/${second}/pause`, { method: "POST", key: TEST_KEY });
+    expect((await move(second, { before: null })).status).toBe(409);
+  });
+});
+
 describe("removing a job", () => {
   /** Jobs that record each removal; `refuse` makes the file one Hoard may not delete. */
   const removals = (refuse = false) => {
@@ -531,6 +565,8 @@ describe("removing a job", () => {
             } as const);
           },
           restartRunning: () => Effect.die("unused"),
+          move: () => Effect.die("unused"),
+          settingsChanged: Effect.void,
           watch: () => Stream.succeed(job),
         }),
       ),

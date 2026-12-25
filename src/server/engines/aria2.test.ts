@@ -34,6 +34,7 @@ import {
   request,
   startJobs,
 } from "../jobs/testKit.testing.ts";
+import { DEFAULT_SETTINGS } from "../../domain/Settings.ts";
 import { content, startFixture, startTrap } from "./fixture.testing.ts";
 
 setDefaultTimeout(60_000);
@@ -103,7 +104,7 @@ afterAll(async () => {
 const setup = (options: { lookup?: Lookup; aria2cPath?: string; concurrency?: number } = {}) => {
   const downloadDir = mkdtempSync(join(root, "downloads-"));
   const repository = memoryRepository();
-  const settings = memorySettings();
+  const settings = memorySettings({ simultaneousDownloads: options.concurrency ?? 3 });
   const start = () => {
     const jobs = startJobs(
       jobsLayerWith(
@@ -119,7 +120,6 @@ const setup = (options: { lookup?: Lookup; aria2cPath?: string; concurrency?: nu
             cacheDir: join(downloadDir, ".cache"),
           },
           allowedHosts: ALLOWED,
-          concurrency: options.concurrency ?? 3,
         },
         { lookup: options.lookup ?? lookup, retryWaitSeconds: 0 },
       ).pipe(Layer.provide(repository.layer), Layer.provide(settings.layer)),
@@ -565,13 +565,13 @@ describe("pause, restart and remove", () => {
 
   test("the speed limit reaches aria2's command line, and applying it restarts aria2", async () => {
     const test = setup();
-    test.settings.control.current = { downloadSpeedLimit: 200_000 };
+    test.settings.control.current = { ...DEFAULT_SETTINGS, downloadSpeedLimit: 200_000 };
     const { jobs, id } = await startSlow(test);
     const limits = () =>
       aria2Processes().map(({ command }) => /--max-download-limit=(\d+)/.exec(command)?.[1]);
     expect(limits()).toEqual(["200000"]);
 
-    test.settings.control.current = { downloadSpeedLimit: null };
+    test.settings.control.current = { ...DEFAULT_SETTINGS, downloadSpeedLimit: null };
     expect(await jobs.run((service) => service.restartRunning("all"))).toBe(1);
     // The restart returns once the new aria2 is forked, not once it runs. The old one
     // has stopped by now, so it stores no more progress: bytes past this count can

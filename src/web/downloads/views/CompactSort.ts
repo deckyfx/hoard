@@ -2,7 +2,7 @@
 import type { DownloadsRoute } from "../../routes.ts";
 import { menu } from "../../shared/Menu.ts";
 import { DownloadsMessage, type H, type Model } from "../components/model.ts";
-import { FIRST_DIRECTION, SORT_LABEL, SortDirection, SortKey } from "../sort.ts";
+import { FIRST_DIRECTION, SORT_LABEL, SortDirection, sortKeysOf, sortOf } from "../sort.ts";
 
 /** The id of the sort control's menu, among the rows' menus. */
 export const SORT_MENU = "::sort";
@@ -13,7 +13,7 @@ export const SORT_MENU = "::sort";
  * heads do. CSS shows it only while the list is cards.
  */
 export const compactSort = (h: H, model: Model, route: DownloadsRoute) => {
-  const { sort, dir } = route.search;
+  const { sort, dir } = sortOf(route.search);
   return h.div.class("compact-sort").children(
     menu(h, {
       id: SORT_MENU,
@@ -25,7 +25,7 @@ export const compactSort = (h: H, model: Model, route: DownloadsRoute) => {
         icon: dir === "asc" ? "sortAscending" : "sortDescending",
       },
       items: [
-        ...SortKey.literals.map((key) => ({
+        ...sortKeysOf(route.search.view).map((key) => ({
           label: SORT_LABEL[key],
           checked: key === sort,
           onClick: DownloadsMessage.ChoseSort({
@@ -33,7 +33,8 @@ export const compactSort = (h: H, model: Model, route: DownloadsRoute) => {
             dir: key === sort ? dir : FIRST_DIRECTION[key],
           }),
         })),
-        ...SortDirection.literals.map((each, index) => ({
+        // The queue has one order only.
+        ...(sort === "queue" ? [] : SortDirection.literals).map((each, index) => ({
           label: each === "asc" ? "Ascending" : "Descending",
           checked: each === dir,
           separated: index === 0,

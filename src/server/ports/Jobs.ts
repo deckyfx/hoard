@@ -59,6 +59,13 @@ export class Jobs extends Context.Service<
      *   too: they are being looked up, and their download starts later.
      */
     restartRunning(which: "all" | "ytdlp"): Effect.Effect<number>;
+    /**
+     * Moves a waiting job in the queue, to just before another one, or to the
+     * end for `null`. Before one that has just started is the front.
+     */
+    move(id: string, before: string | null): Effect.Effect<Job, JobNotFound | InvalidJobState>;
+    /** Starts waiting jobs if the settings now let more run. */
+    readonly settingsChanged: Effect.Effect<void>;
     /** The job now, then every change. Ends once the job is finished or removed. */
     watch(id: string): Stream.Stream<Job, JobNotFound>;
   }

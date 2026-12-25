@@ -658,12 +658,12 @@ const scenario = async (workdir: string, tools: Tools) => {
     const asAdmin = { cookie: adminSession, origin: address, "content-type": "application/json" };
     const setLimit = (downloadSpeedLimit: number | null) =>
       fetch(`${address}/api/settings`, {
-        method: "PUT",
+        method: "PATCH",
         headers: asAdmin,
         body: JSON.stringify({ downloadSpeedLimit }),
       });
     const limitedByKey = await fetch(`${address}/api/settings`, {
-      method: "PUT",
+      method: "PATCH",
       headers: { ...asKey, "content-type": "application/json" },
       body: JSON.stringify({ downloadSpeedLimit: LIMIT }),
     });

@@ -37,6 +37,7 @@ import { ServerAddress } from "./setup/services/SetupApi.ts";
 import { BatchDeadline } from "./downloads/components/model.ts";
 import { Clipboard } from "./shared/CopyButton.ts";
 import { type Prefs, Preferences } from "./shell/Preferences.ts";
+import { lastPlace, placesAfterMove } from "../domain/queue.ts";
 import { fakeLookup } from "../server/jobs/testKit.testing.ts";
 
 /** Ids of the keys every test database holds, in the order they were made. */
@@ -58,6 +59,7 @@ export const job = (fields: Partial<Job> & Pick<Job, "id">): Job => ({
   createdAt: "2026-12-20T10:00:00.000Z",
   createdBy: "dashboard",
   createdByKeyId: null,
+  queuePosition: 1,
   ...fields,
 });
 
@@ -72,6 +74,7 @@ export const EVERY_STATE: ReadonlyArray<Job> = [
     speedBps: 8 * 1024 ** 2,
     createdBy: "laptop",
     createdByKeyId: LAPTOP_KEY_ID,
+    queuePosition: 1,
   }),
   job({ id: "queued", fileName: "queued.zip", createdBy: "laptop", createdByKeyId: LAPTOP_KEY_ID }),
   job({
@@ -82,6 +85,7 @@ export const EVERY_STATE: ReadonlyArray<Job> = [
     doneBytes: 250,
     createdBy: "desktop",
     createdByKeyId: DESKTOP_KEY_ID,
+    queuePosition: 1,
   }),
   job({ id: "done", fileName: "done.pdf", state: "done", sizeBytes: 2048, doneBytes: 2048 }),
   job({
@@ -107,13 +111,23 @@ const seededJobs = (seed: ReadonlyArray<Job>, missing: ReadonlySet<string>) =>
         const found = jobs.get(id);
         return found ? Effect.succeed(found) : Effect.fail(new JobNotFound({ id }));
       });
-    const move = (id: string, allowed: (state: JobState) => boolean, state: JobState) =>
+    const change = (
+      id: string,
+      allowed: (state: JobState) => boolean,
+      state: JobState,
+      queuePosition?: number,
+    ) =>
       get(id).pipe(
         Effect.flatMap((found) => {
           if (!allowed(found.state)) {
             return Effect.fail(new InvalidJobState({ id, state: found.state }));
           }
-          const next = { ...found, state, speedBps: 0 };
+          const next = {
+            ...found,
+            state,
+            speedBps: 0,
+            queuePosition: queuePosition ?? found.queuePosition,
+          };
           jobs.set(id, next);
           return Effect.succeed(next);
         }),
@@ -136,14 +150,27 @@ const seededJobs = (seed: ReadonlyArray<Job>, missing: ReadonlySet<string>) =>
             tags: [...input.tags],
             createdAt: new Date().toISOString(),
             ...creator,
+            queuePosition: lastPlace([...jobs.values()]),
           });
           jobs.set(created.id, created);
           return Effect.succeed(created);
         }),
       get,
       list: Effect.sync(() => [...jobs.values()].reverse()),
-      pause: (id) => move(id, (state) => unfinished(state) && state !== "paused", "paused"),
-      resume: (id) => move(id, (state) => state === "paused", "queued"),
+      pause: (id) => change(id, (state) => unfinished(state) && state !== "paused", "paused"),
+      resume: (id) =>
+        change(id, (state) => state === "paused", "queued", lastPlace([...jobs.values()])),
+      move: (id, before) =>
+        Effect.gen(function* () {
+          const job = yield* get(id);
+          if (job.state !== "queued") return yield* new InvalidJobState({ id, state: job.state });
+          const target = before === null ? null : yield* get(before);
+          for (const place of placesAfterMove([...jobs.values()], id, target)) {
+            jobs.set(place.id, { ...(yield* get(place.id)), queuePosition: place.queuePosition });
+          }
+          return yield* get(id);
+        }),
+      settingsChanged: Effect.void,
       remove: (id, { deleteFile }) =>
         get(id).pipe(
           Effect.map((found) => {
@@ -306,6 +333,12 @@ export const testServer = ({
     if (response.status !== 200) throw new Error(`Sign-in refused: ${response.status}`);
   };
 
+  /** Pauses or resumes a job, as another tab would. */
+  const controlJob = async (id: string, action: "pause" | "resume"): Promise<void> => {
+    const response = await send(`${TEST_ORIGIN}/api/jobs/${id}/${action}`, { method: "POST" });
+    if (response.status !== 200) throw new Error(`The ${action} was refused: ${response.status}`);
+  };
+
   /** Deletes a key, as another tab would. */
   const deleteKey = async (name: string): Promise<void> => {
     const response = await send(`${TEST_ORIGIN}/api/keys/${name}`, { method: "DELETE" });
@@ -315,7 +348,7 @@ export const testServer = ({
   /** Sets the speed limit, as another tab would. */
   const setLimit = async (bytes: number | null): Promise<void> => {
     const response = await send(`${TEST_ORIGIN}/api/settings`, {
-      method: "PUT",
+      method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ downloadSpeedLimit: bytes }),
     });
@@ -345,6 +378,7 @@ export const testServer = ({
     state,
     layer,
     signIn,
+    controlJob,
     deleteKey,
     setLimit,
     createKey,

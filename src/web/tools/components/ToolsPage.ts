@@ -12,7 +12,7 @@ import { ListJobs } from "../../downloads/queries/ListJobs.ts";
 import { JobsApi } from "../../downloads/services/JobsApi.ts";
 import { waiting } from "../../shared/parts.ts";
 import { isSignedOut } from "../../shared/request.ts";
-import { panel, topBar, viewHeader } from "../../shell/Panel.ts";
+import { panel, settingsLink, topBar, viewHeader } from "../../shell/Panel.ts";
 import { CheckTool, RecheckEjs, RemoveUpdate, SaveEjs, UpdateTool } from "../commands.ts";
 import { GetEjs } from "../queries/GetEjs.ts";
 import { ListTools } from "../queries/ListTools.ts";
@@ -244,7 +244,7 @@ export const ToolsPageNoDeps = Html.component({
       });
     return panel(
       h,
-      topBar(h, ToolsMessage.ClickedOpenNavigation()),
+      topBar(h, ToolsMessage.ClickedOpenNavigation(), settingsLink(h)),
       viewHeader(h, "Tools", "The programs Hoard runs downloads with, and their updates."),
       h.div
         .class("list-scroller")

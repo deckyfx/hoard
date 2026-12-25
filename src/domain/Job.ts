@@ -36,7 +36,7 @@ export const LIMITS = {
   fileNameLength: 255,
   /** Jobs that are queued, running or paused. */
   unfinishedJobs: 500,
-  /** Jobs returned by the list route, newest first. */
+  /** Jobs returned by the list route, newest first; unfinished ones beyond it are listed too. */
   listedJobs: 200,
   /** Progress streams one API key or one admin session may hold open at once. */
   streamsPerCaller: 32,
@@ -165,6 +165,11 @@ export const Job = Schema.Struct({
    * is a deleted key. `null` when no key did.
    */
   createdByKeyId: Schema.NullOr(Schema.Finite),
+  /**
+   * Its place in the queue: of the `queued` jobs, the lowest starts first. The
+   * numbers only order the jobs; they are not 1, 2, 3.
+   */
+  queuePosition: Schema.Finite,
 });
 
 /** Decoded form of {@link Job}. */

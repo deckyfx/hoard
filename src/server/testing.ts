@@ -26,6 +26,7 @@ import { hashSecret } from "./auth/secret.ts";
 import { type Storage, storageContext } from "./db/index.ts";
 import { migrateDatabase } from "./db/migrate.ts";
 import { admins, apiKeys } from "./db/schema.ts";
+import { lastPlace, placesAfterMove } from "../domain/queue.ts";
 import { fakeLookup } from "./jobs/testKit.testing.ts";
 import { Jobs } from "./ports/Jobs.ts";
 import type { PageLookup } from "./ports/PageLookup.ts";
@@ -285,13 +286,18 @@ const fakeJobs = Layer.sync(Jobs, () => {
       return job ? Effect.succeed(job) : Effect.fail(new JobNotFound({ id }));
     });
   /** Moves a job to `state` when it is in one of `from`. */
-  const move = (id: string, from: ReadonlyArray<JobState>, state: JobState) =>
+  const change = (
+    id: string,
+    from: ReadonlyArray<JobState>,
+    state: JobState,
+    queuePosition?: number,
+  ) =>
     get(id).pipe(
       Effect.flatMap((job) => {
         if (!from.includes(job.state)) {
           return Effect.fail(new InvalidJobState({ id, state: job.state }));
         }
-        const next = { ...job, state };
+        const next = { ...job, state, queuePosition: queuePosition ?? job.queuePosition };
         jobs.set(id, next);
         return Effect.succeed(next);
       }),
@@ -314,14 +320,26 @@ const fakeJobs = Layer.sync(Jobs, () => {
           error: null,
           createdAt: new Date().toISOString(),
           ...creator,
+          queuePosition: lastPlace([...jobs.values()]),
         };
         jobs.set(job.id, job);
         return job;
       }),
     get,
     list: Effect.sync(() => [...jobs.values()].reverse()),
-    pause: (id) => move(id, ["queued", "downloading"], "paused"),
-    resume: (id) => move(id, ["paused"], "queued"),
+    pause: (id) => change(id, ["queued", "downloading"], "paused"),
+    resume: (id) => change(id, ["paused"], "queued", lastPlace([...jobs.values()])),
+    move: (id, before) =>
+      Effect.gen(function* () {
+        const job = yield* get(id);
+        if (job.state !== "queued") return yield* new InvalidJobState({ id, state: job.state });
+        const target = before === null ? null : yield* get(before);
+        for (const place of placesAfterMove([...jobs.values()], id, target)) {
+          jobs.set(place.id, { ...(yield* get(place.id)), queuePosition: place.queuePosition });
+        }
+        return yield* get(id);
+      }),
+    settingsChanged: Effect.void,
     // Files are not modelled: a finished job's file is "deleted" whenever asked.
     remove: (id, { deleteFile }) =>
       get(id).pipe(

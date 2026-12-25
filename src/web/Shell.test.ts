@@ -4,11 +4,14 @@ import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay, TestMediaQueries } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
+import type { ServerSettings } from "../domain/Settings.ts";
 import { version } from "../../package.json" with { type: "json" };
-import { App } from "./App.ts";
+import { App, AppNoDeps } from "./App.ts";
 import { AppRoute } from "./routes.ts";
-import { NARROW, Shell, ShellEvents } from "./Shell.ts";
-import type { Prefs } from "./shell/Preferences.ts";
+import { PHONE } from "./shell/Panel.ts";
+import { follow } from "./downloads/testing.ts";
+import { NARROW, Shell, ShellEvents, ShellNoDeps } from "./Shell.ts";
+import { DEFAULT_PREFS, type Prefs } from "./shell/Preferences.ts";
 import { EVERY_STATE, eventually, type ServerSetup, testServer } from "./testing.ts";
 
 const role = HtmlLocator.role;
@@ -47,7 +50,7 @@ describe("Shell: the sidebar", () => {
     run({ jobs: EVERY_STATE, url: "/?view=unfinished" }, () =>
       Effect.gen(function* () {
         const page = yield* mountApp;
-        for (const name of ["All 5", "Finished 1", "API keys 2", "Speed limit", "About"]) {
+        for (const name of ["All 5", "Finished 1", "Settings"]) {
           yield* eventually(page.expect(link(name)).toHaveAttribute("aria-current", false));
         }
         // Unfinished is every state but done, a failed job too.
@@ -79,7 +82,6 @@ describe("Shell: the sidebar", () => {
         const page = yield* mountApp;
         yield* eventually(page.expect(role("heading", { name: "API keys", level: 1 })).toExist());
         yield* eventually(page.expect(link("API keys 2")).toHaveAttribute("aria-current", "page"));
-        yield* page.expect(link("All 5")).toHaveAttribute("aria-current", false);
         yield* page
           .expect(Locator.inside(Locator.className("top-bar"), button("New key")))
           .toExist();
@@ -94,7 +96,12 @@ describe("Shell: the sidebar", () => {
   test("shows the total speed, what runs, and a line of the last minute", () =>
     run({ jobs: EVERY_STATE }, () =>
       Effect.gen(function* () {
-        const page = yield* mountShell({ theme: "system", collapsed: false, folded: [] });
+        const page = yield* mountShell({
+          ...DEFAULT_PREFS,
+          theme: "system",
+          collapsed: false,
+          folded: [],
+        });
         const card = Locator.className("speed-card");
         yield* eventually(page.expect(Locator.inside(card, Locator.text("8.0"))).toExist());
         yield* page.expect(Locator.inside(card, Locator.text("MiB/s"))).toExist();
@@ -110,44 +117,91 @@ describe("Shell: the sidebar", () => {
     ));
 });
 
-describe("Shell: the Settings section and the speed limit", () => {
-  test("Settings holds API keys, Speed limit and About, each with its own address", () =>
-    run({ url: "/settings/speed-limit" }, () =>
+describe("Shell: the settings area and the speed limit", () => {
+  test("has its own menu under a way back, each page with its own address", () =>
+    run({ jobs: EVERY_STATE, url: "/settings/speed" }, () =>
       Effect.gen(function* () {
         const page = yield* mountApp;
         yield* eventually(
-          page.expect(role("heading", { name: "Speed limit", level: 1 })).toExist(),
+          page.expect(role("heading", { name: "Speed & queue", level: 1 })).toExist(),
         );
-        const section = role("list", { name: "Settings" });
+        for (const [section, name, href] of [
+          ["General", "Speed & queue", "/settings/speed"],
+          ["Access", "API keys 2", "/keys"],
+          ["System", "Tools", "/settings/tools"],
+          ["System", "About", "/settings/about"],
+        ] as const) {
+          yield* eventually(
+            page
+              .expect(Locator.inside(role("list", { name: section }), link(name)))
+              .toHaveAttribute("href", href),
+          );
+        }
+        yield* page.expect(link("Speed & queue")).toHaveAttribute("aria-current", "page");
         yield* page
-          .expect(Locator.inside(section, link("API keys 2")))
-          .toHaveAttribute("href", "/keys");
-        yield* page
-          .expect(Locator.inside(section, link("Speed limit")))
-          .toHaveAttribute("href", "/settings/speed-limit");
-        yield* page.expect(link("Speed limit")).toHaveAttribute("aria-current", "page");
-        yield* page
-          .expect(Locator.inside(section, link("About")))
-          .toHaveAttribute("href", "/settings/about");
-        // The speed limit page holds the form, not the version.
+          .expect(Locator.inside(sidebar, link("Settings")))
+          .toHaveAttribute("aria-current", "true");
+        // The downloads' views step aside for it.
+        yield* page.expect(link("All 5")).toBeAbsent();
+        // The page holds the form, not the version.
         yield* page.expect(role("radio", { name: "Off" })).toExist();
         yield* page
           .expect(Locator.inside(Locator.tag("main"), Locator.attr("data-version")))
           .toBeAbsent();
+
+        yield* page.expect(link("Back to downloads")).toHaveAttribute("href", "/");
+        yield* follow(AppRoute.Downloads.href());
+        yield* eventually(page.expect(link("All 5")).toHaveAttribute("aria-current", "page"));
+        yield* page.expect(link("Back to downloads")).toBeAbsent();
+        yield* page
+          .expect(Locator.inside(sidebar, link("Settings")))
+          .toHaveAttribute("href", "/settings/speed");
       }),
     ));
 
-  test("the old /settings address leads to the speed limit page", () =>
-    run({ url: "/settings" }, () =>
+  test("/settings lists the pages, which is where the drawer's Settings goes", () =>
+    run({ jobs: EVERY_STATE }, () =>
+      Effect.gen(function* () {
+        yield* TestMediaQueries.set(NARROW, true);
+        const page = yield* mountApp;
+        yield* eventually(page.expect(role("heading", { name: "All downloads" })).toExist());
+        yield* page.click(button("Open navigation"));
+        const drawer = role("dialog", { name: "Navigation" });
+        const settings = Locator.inside(drawer, link("Settings"));
+        yield* page.expect(settings).toHaveAttribute("href", "/settings");
+        yield* page.click(settings);
+        yield* follow(AppRoute.Settings.href());
+        yield* eventually(page.expect(role("heading", { name: "Settings", level: 1 })).toExist());
+        yield* page.expect(drawer).toBeAbsent();
+        const main = Locator.tag("main");
+        for (const [name, href] of [
+          [/^Speed & queue /, "/settings/speed"],
+          [/^API keys /, "/keys"],
+          [/^Tools /, "/settings/tools"],
+          [/^About /, "/settings/about"],
+        ] as const) {
+          yield* page.expect(Locator.inside(main, link(name))).toHaveAttribute("href", href);
+        }
+        // Each page leads back to the list.
+        yield* follow(AppRoute.About.href());
+        yield* eventually(page.expect(role("heading", { name: "About", level: 1 })).toExist());
+        yield* page
+          .expect(Locator.inside(main, link("Settings")))
+          .toHaveAttribute("href", "/settings");
+      }),
+    ));
+
+  test("the old speed limit address leads to Speed & queue", () =>
+    run({ url: "/settings/speed-limit" }, () =>
       Effect.gen(function* () {
         const page = yield* mountApp;
         yield* eventually(
-          page.expect(role("heading", { name: "Speed limit", level: 1 })).toExist(),
+          page.expect(role("heading", { name: "Speed & queue", level: 1 })).toExist(),
         );
         yield* eventually(
-          Effect.map(Router.props(AppRoute), ({ route }) => expect(route._tag).toBe("SpeedLimit")),
+          Effect.map(Router.props(AppRoute), ({ route }) => expect(route._tag).toBe("Speed")),
         );
-        yield* page.expect(link("Speed limit")).toHaveAttribute("aria-current", "page");
+        yield* page.expect(link("Speed & queue")).toHaveAttribute("aria-current", "page");
       }),
     ));
 
@@ -184,7 +238,7 @@ describe("Shell: the Settings section and the speed limit", () => {
         server.state.fail.set("/api/jobs", 500);
         server.state.fail.set("/api/keys", 500);
         const page = yield* mountShell(
-          { theme: "system", collapsed: false, folded: [] },
+          { ...DEFAULT_PREFS, theme: "system", collapsed: false, folded: [] },
           AppRoute.About(),
         );
         yield* eventually(
@@ -198,7 +252,12 @@ describe("Shell: the Settings section and the speed limit", () => {
   test("the speed card's Limit shows the limit and sets a preset or Off at once", () =>
     run({ jobs: EVERY_STATE }, (server) =>
       Effect.gen(function* () {
-        const page = yield* mountShell({ theme: "system", collapsed: false, folded: [] });
+        const page = yield* mountShell({
+          ...DEFAULT_PREFS,
+          theme: "system",
+          collapsed: false,
+          folded: [],
+        });
         const card = Locator.className("speed-card");
         yield* eventually(page.expect(Locator.inside(card, button("Limit: Off"))).toExist());
         yield* page.click(button("Limit: Off"));
@@ -207,7 +266,7 @@ describe("Shell: the Settings section and the speed limit", () => {
           .toHaveAttribute("aria-checked", "true");
         yield* page.click(role("menuitemradio", { name: "1 MiB/s" }));
         yield* eventually(page.expect(button("Limit: 1 MiB/s")).toExist());
-        expect(server.requests).toContain("PUT /api/settings");
+        expect(server.requests).toContain("PATCH /api/settings");
 
         yield* page.click(button("Limit: 1 MiB/s"));
         yield* page
@@ -218,7 +277,7 @@ describe("Shell: the Settings section and the speed limit", () => {
       }),
     ));
 
-  test("Custom… goes to the Speed limit page", () =>
+  test("Custom… goes to the Speed & queue page", () =>
     run({ jobs: EVERY_STATE }, () =>
       Effect.gen(function* () {
         const page = yield* mountApp;
@@ -226,17 +285,22 @@ describe("Shell: the Settings section and the speed limit", () => {
         yield* page.click(button("Limit: Off"));
         yield* page.click(button("Custom…"));
         yield* eventually(
-          page.expect(role("heading", { name: "Speed limit", level: 1 })).toExist(),
+          page.expect(role("heading", { name: "Speed & queue", level: 1 })).toExist(),
         );
         const { route } = yield* Router.props(AppRoute);
-        expect(route._tag).toBe("SpeedLimit");
+        expect(route._tag).toBe("Speed");
       }),
     ));
 
   test("a limit the server refuses says so in the page", () =>
     run({ jobs: EVERY_STATE }, (server) =>
       Effect.gen(function* () {
-        const page = yield* mountShell({ theme: "system", collapsed: false, folded: [] });
+        const page = yield* mountShell({
+          ...DEFAULT_PREFS,
+          theme: "system",
+          collapsed: false,
+          folded: [],
+        });
         yield* eventually(page.expect(button("Limit: Off")).toExist());
         server.state.fail.set("/api/settings", 500);
         yield* page.click(button("Limit: Off"));
@@ -255,38 +319,25 @@ describe("Shell: the Settings section and the speed limit", () => {
 
 describe("Shell: folding sections", () => {
   const downloads = button("Downloads");
-  const settings = button("Settings");
 
   test("a heading folds its links and unfolds them, and the choice is kept", () =>
     run({ jobs: EVERY_STATE }, (server) =>
       Effect.gen(function* () {
-        const page = yield* mountShell({ theme: "system", collapsed: false, folded: [] });
-        yield* page.expect(settings).toHaveAttribute("aria-expanded", "true");
-        yield* page.expect(settings).toHaveAttribute("aria-controls", /.+/);
-        yield* eventually(page.expect(link("API keys 2")).toExist());
-
-        yield* page.click(settings);
-        yield* page.expect(settings).toHaveAttribute("aria-expanded", "false");
-        for (const name of ["API keys 2", "Speed limit", "About"]) {
-          yield* page.expect(link(name)).toBeAbsent();
-        }
-        // The other section stays as it was.
+        const page = yield* mountShell(DEFAULT_PREFS);
         yield* page.expect(downloads).toHaveAttribute("aria-expanded", "true");
-        yield* page.expect(link("Finished 1")).toExist();
-        expect(server.state.prefs.at(-1)).toEqual({
-          theme: "system",
-          collapsed: false,
-          folded: ["settings"],
-        });
+        yield* page.expect(downloads).toHaveAttribute("aria-controls", /.+/);
+        yield* eventually(page.expect(link("Finished 1")).toExist());
 
-        yield* page.click(settings);
-        yield* page.expect(settings).toHaveAttribute("aria-expanded", "true");
-        yield* page.expect(link("About")).toExist();
-        expect(server.state.prefs.at(-1)).toEqual({
-          theme: "system",
-          collapsed: false,
-          folded: [],
-        });
+        yield* page.click(downloads);
+        yield* page.expect(downloads).toHaveAttribute("aria-expanded", "false");
+        yield* page.expect(link("Finished 1")).toBeAbsent();
+        expect(server.state.prefs.at(-1)).toEqual({ ...DEFAULT_PREFS, folded: ["downloads"] });
+        // Settings is outside the sections, so it always shows.
+        yield* page.expect(link("Settings")).toExist();
+
+        yield* page.click(downloads);
+        yield* page.expect(link("Finished 1")).toExist();
+        expect(server.state.prefs.at(-1)).toEqual(DEFAULT_PREFS);
       }),
     ));
 
@@ -294,26 +345,37 @@ describe("Shell: folding sections", () => {
     run({ jobs: EVERY_STATE }, () =>
       Effect.gen(function* () {
         const page = yield* mountShell(
-          { theme: "system", collapsed: false, folded: ["downloads", "settings"] },
-          AppRoute.Downloads({ search: { view: "finished", sort: "added", dir: "desc" } }),
+          { ...DEFAULT_PREFS, folded: ["downloads"] },
+          AppRoute.Downloads({ search: { view: "finished", dir: "desc" } }),
         );
         yield* page.expect(downloads).toHaveAttribute("aria-expanded", "false");
         yield* eventually(page.expect(link("Finished 1")).toHaveAttribute("aria-current", "page"));
         yield* page.expect(link("All 5")).toBeAbsent();
         yield* page.expect(link("Unfinished 4")).toBeAbsent();
-        // Nothing of the Settings section is the current page: its list hides whole.
-        yield* page.expect(role("list", { name: "Settings" })).toBeAbsent();
+      }),
+    ));
+
+  test("the settings' headings are plain: nothing there folds", () =>
+    run({}, () =>
+      Effect.gen(function* () {
+        const page = yield* mountShell(DEFAULT_PREFS, AppRoute.About());
+        yield* page.expect(role("heading", { name: "System", level: 2 })).toExist();
+        yield* page.expect(button("System")).toBeAbsent();
       }),
     ));
 
   test("the icon rail ignores folding: every link shows, and no heading button", () =>
     run({ jobs: EVERY_STATE }, () =>
       Effect.gen(function* () {
-        const page = yield* mountShell({ theme: "system", collapsed: true, folded: ["settings"] });
-        yield* eventually(page.expect(link("API keys 2")).toExist());
-        yield* page.expect(link("About")).toExist();
-        yield* page.expect(settings).toBeAbsent();
-        yield* page.expect(role("heading", { name: "Settings", level: 2 })).toExist();
+        const page = yield* mountShell({
+          ...DEFAULT_PREFS,
+          collapsed: true,
+          folded: ["downloads"],
+        });
+        yield* eventually(page.expect(link("Finished 1")).toExist());
+        yield* page.expect(link("Settings")).toExist();
+        yield* page.expect(downloads).toBeAbsent();
+        yield* page.expect(role("heading", { name: "Downloads", level: 2 })).toExist();
       }),
     ));
 
@@ -321,19 +383,72 @@ describe("Shell: folding sections", () => {
     run({ jobs: EVERY_STATE }, (server) =>
       Effect.gen(function* () {
         yield* TestMediaQueries.set(NARROW, true);
-        const page = yield* mountShell({ theme: "system", collapsed: true, folded: ["settings"] });
+        const page = yield* mountShell({ ...DEFAULT_PREFS, collapsed: true });
         const drawer = role("dialog", { name: "Navigation" });
         yield* page.click(button("Open navigation"));
         const inDrawer = <L extends Parameters<typeof Locator.inside>[1]>(target: L) =>
           Locator.inside(drawer, target);
-        yield* page.expect(inDrawer(settings)).toHaveAttribute("aria-expanded", "false");
-        yield* page.expect(inDrawer(link("About"))).toBeAbsent();
         yield* page.click(inDrawer(downloads));
         yield* page.expect(inDrawer(downloads)).toHaveAttribute("aria-expanded", "false");
         yield* page.expect(inDrawer(link("Finished 1"))).toBeAbsent();
         // Folding doesn't close the drawer.
         yield* page.expect(drawer).toExist();
-        expect(server.state.prefs.at(-1)?.folded).toEqual(["settings", "downloads"]);
+        expect(server.state.prefs.at(-1)?.folded).toEqual(["downloads"]);
+      }),
+    ));
+});
+
+describe("Shell: the speed card", () => {
+  const card = Locator.className("speed-card");
+  const shrink = button("Shrink the total speed");
+  const fab = role("button", { name: "Total speed 8.0 MiB/s. Show details" });
+
+  test("shrinks to a round button with the speed and opens again, and the choice is kept", () =>
+    run({ jobs: EVERY_STATE }, (server) =>
+      Effect.gen(function* () {
+        const page = yield* mountShell(DEFAULT_PREFS);
+        yield* page.click(shrink);
+        yield* page.expect(card).toBeAbsent();
+        yield* eventually(page.expect(fab).toHaveAttribute("aria-expanded", "false"));
+        expect(server.state.prefs.at(-1)).toEqual({ ...DEFAULT_PREFS, speedOpen: false });
+        yield* page.click(fab);
+        yield* page.expect(card).toExist();
+        expect(server.state.prefs.at(-1)).toEqual({ ...DEFAULT_PREFS, speedOpen: true });
+      }),
+    ));
+
+  test("the stored choices win over the ones a history entry was left with, after a reload", () => {
+    // The app and the shell keep nothing in history; the pages in them do.
+    expect(AppNoDeps.definition.restore).toBe(false);
+    expect(ShellNoDeps.definition.restore).toBe(false);
+  });
+
+  test("starts closed on a phone, unless it was opened there before", () =>
+    run({ jobs: EVERY_STATE }, () =>
+      Effect.gen(function* () {
+        yield* TestMediaQueries.set(PHONE, true);
+        const page = yield* mountShell(DEFAULT_PREFS);
+        yield* eventually(page.expect(fab).toExist());
+        yield* page.expect(card).toBeAbsent();
+        const opened = yield* mountShell({ ...DEFAULT_PREFS, speedOpen: true });
+        yield* eventually(opened.expect(card).toExist());
+      }),
+    ));
+
+  test("hidden by the setting, the status bar shows the total speed", () =>
+    run({ jobs: EVERY_STATE, url: "/settings/speed" }, (server) =>
+      Effect.gen(function* () {
+        const page = yield* mountApp;
+        yield* eventually(page.expect(card).toExist());
+        yield* page.change(role("checkbox", { name: "Show speed indicator" }), { checked: false });
+        yield* page.expect(card).toBeAbsent();
+        expect(server.state.prefs.at(-1)).toEqual({ ...DEFAULT_PREFS, showSpeed: false });
+        yield* page.expect(link("Back to downloads")).toHaveAttribute("href", "/");
+        yield* follow(AppRoute.Downloads.href());
+        yield* eventually(
+          page.expect(Locator.attr("data-total-speed")).toHaveText("Total: 8.0 MiB/s"),
+        );
+        yield* page.expect(card).toBeAbsent();
       }),
     ));
 });
@@ -342,12 +457,22 @@ describe("Shell: collapsing", () => {
   test("collapses to a rail, and keeps the choice", () =>
     run({ jobs: EVERY_STATE }, (server) =>
       Effect.gen(function* () {
-        const page = yield* mountShell({ theme: "dark", collapsed: false, folded: [] });
+        const page = yield* mountShell({
+          ...DEFAULT_PREFS,
+          theme: "dark",
+          collapsed: false,
+          folded: [],
+        });
         yield* page.expect(Locator.className("shell")).toHaveAttribute("data-collapsed", false);
         yield* page.click(button("Collapse sidebar"));
         yield* page.expect(Locator.className("shell")).toHaveAttribute("data-collapsed", "");
         yield* page.expect(button("Expand sidebar")).toHaveAttribute("aria-expanded", "false");
-        expect(server.state.prefs.at(-1)).toEqual({ theme: "dark", collapsed: true, folded: [] });
+        expect(server.state.prefs.at(-1)).toEqual({
+          ...DEFAULT_PREFS,
+          theme: "dark",
+          collapsed: true,
+          folded: [],
+        });
         // The labels stay for screen readers, and the links keep their names.
         yield* eventually(page.expect(link("All 5")).toExist());
       }),
@@ -356,11 +481,17 @@ describe("Shell: collapsing", () => {
   test("starts collapsed when that was stored", () =>
     run({ jobs: EVERY_STATE }, (server) =>
       Effect.gen(function* () {
-        const page = yield* mountShell({ theme: "system", collapsed: true, folded: [] });
+        const page = yield* mountShell({
+          ...DEFAULT_PREFS,
+          theme: "system",
+          collapsed: true,
+          folded: [],
+        });
         yield* page.expect(Locator.className("shell")).toHaveAttribute("data-collapsed", "");
         yield* page.click(button("Expand sidebar"));
         yield* page.expect(Locator.className("shell")).toHaveAttribute("data-collapsed", false);
         expect(server.state.prefs.at(-1)).toEqual({
+          ...DEFAULT_PREFS,
           theme: "system",
           collapsed: false,
           folded: [],
@@ -373,7 +504,12 @@ describe("Shell: the theme", () => {
   test("is chosen from a menu, applied and kept", () =>
     run({}, (server) =>
       Effect.gen(function* () {
-        const page = yield* mountShell({ theme: "system", collapsed: false, folded: [] });
+        const page = yield* mountShell({
+          ...DEFAULT_PREFS,
+          theme: "system",
+          collapsed: false,
+          folded: [],
+        });
         const dark = role("menuitemradio", { name: "Dark" });
         yield* page.expect(dark).toBeAbsent();
         yield* page.click(button("Theme: System"));
@@ -382,7 +518,12 @@ describe("Shell: the theme", () => {
           .toHaveAttribute("aria-checked", "true");
         yield* page.click(dark);
         yield* page.expect(dark).toBeAbsent();
-        expect(server.state.prefs.at(-1)).toEqual({ theme: "dark", collapsed: false, folded: [] });
+        expect(server.state.prefs.at(-1)).toEqual({
+          ...DEFAULT_PREFS,
+          theme: "dark",
+          collapsed: false,
+          folded: [],
+        });
         yield* page.click(button("Theme: Dark"));
         yield* page.expect(dark).toHaveAttribute("aria-checked", "true");
       }),
@@ -394,7 +535,12 @@ describe("Shell: the narrow screen's drawer", () => {
     run({ jobs: EVERY_STATE }, () =>
       Effect.gen(function* () {
         yield* TestMediaQueries.set(NARROW, true);
-        const page = yield* mountShell({ theme: "system", collapsed: true, folded: [] });
+        const page = yield* mountShell({
+          ...DEFAULT_PREFS,
+          theme: "system",
+          collapsed: true,
+          folded: [],
+        });
         const drawer = role("dialog", { name: "Navigation" });
         yield* page.expect(drawer).toBeAbsent();
 
@@ -417,7 +563,12 @@ describe("Shell: the narrow screen's drawer", () => {
     run({ jobs: EVERY_STATE }, (server) =>
       Effect.gen(function* () {
         yield* TestMediaQueries.set(NARROW, true);
-        const page = yield* mountShell({ theme: "system", collapsed: false, folded: [] });
+        const page = yield* mountShell({
+          ...DEFAULT_PREFS,
+          theme: "system",
+          collapsed: false,
+          folded: [],
+        });
         const drawer = role("dialog", { name: "Navigation" });
         yield* page.click(button("Open navigation"));
         yield* page.click(Locator.inside(drawer, button("owner")));
@@ -433,35 +584,16 @@ describe("Shell: the narrow screen's drawer", () => {
       }),
     ));
 
-  test("a limit chosen from the drawer closes it before saving; a refusal shows in the page", () =>
-    run({ jobs: EVERY_STATE }, (server) =>
-      Effect.gen(function* () {
-        yield* TestMediaQueries.set(NARROW, true);
-        const page = yield* mountShell({ theme: "system", collapsed: false, folded: [] });
-        const drawer = role("dialog", { name: "Navigation" });
-        yield* page.click(button("Open navigation"));
-        yield* eventually(page.expect(Locator.inside(drawer, button("Limit: Off"))).toExist());
-        server.state.fail.set("/api/settings", 500);
-        yield* page.click(Locator.inside(drawer, button("Limit: Off")));
-        yield* page.click(role("menuitemradio", { name: "5 MiB/s" }));
-        yield* page.expect(drawer).toBeAbsent();
-        yield* eventually(
-          page
-            .expect(role("alert"))
-            .toHaveText(
-              "The speed limit was not changed. The server hit an unexpected error. Its log has the details.",
-            ),
-        );
-        server.state.fail.clear();
-        expect(server.requests).toContain("PUT /api/settings");
-      }),
-    ));
-
   test("the drawer's brand link closes the drawer as it goes", () =>
     run({ jobs: EVERY_STATE }, () =>
       Effect.gen(function* () {
         yield* TestMediaQueries.set(NARROW, true);
-        const page = yield* mountShell({ theme: "system", collapsed: false, folded: [] });
+        const page = yield* mountShell({
+          ...DEFAULT_PREFS,
+          theme: "system",
+          collapsed: false,
+          folded: [],
+        });
         const drawer = role("dialog", { name: "Navigation" });
         yield* page.click(button("Open navigation"));
         yield* page.click(Locator.inside(drawer, link("Hoard, all downloads")));
@@ -472,11 +604,70 @@ describe("Shell: the narrow screen's drawer", () => {
   test("signs out from the account menu", () =>
     run({}, (server) =>
       Effect.gen(function* () {
-        const page = yield* mountShell({ theme: "system", collapsed: false, folded: [] });
+        const page = yield* mountShell({
+          ...DEFAULT_PREFS,
+          theme: "system",
+          collapsed: false,
+          folded: [],
+        });
         yield* page.expect(Locator.inside(sidebar, button("Sign out"))).toBeAbsent();
         yield* page.click(button("owner"));
         yield* page.click(button("Sign out"));
         yield* eventually(Effect.sync(() => expect(server.requests).toContain("POST /api/logout")));
+      }),
+    ));
+});
+
+describe("Shell: saves of the settings", () => {
+  const atOnce = role("combobox", { name: "Downloads at once" });
+  /** The settings the server holds now, read as another tab would. */
+  const stored = (server: Server) =>
+    Effect.promise(async () => {
+      const response = await server.app.handle(
+        new Request("http://hoard.test/api/settings", {
+          headers: { cookie: server.state.cookie ?? "" },
+        }),
+      );
+      return (await response.json()) as ServerSettings;
+    });
+
+  test("choices made just before leaving the page are saved, the last one last", () =>
+    run({ jobs: EVERY_STATE, url: "/settings/speed" }, (server) =>
+      Effect.gen(function* () {
+        const page = yield* mountApp;
+        yield* eventually(page.expect(atOnce).toHaveValue("3"));
+        server.state.slow.set("/api/settings", 200);
+        yield* page.change(atOnce, "5");
+        yield* page.change(atOnce, "7");
+        yield* follow("/keys");
+        yield* page.expect(atOnce).toBeAbsent();
+        yield* eventually(
+          Effect.map(stored(server), (settings) => expect(settings.simultaneousDownloads).toBe(7)),
+        );
+      }),
+    ));
+
+  test("a limit set from the speed card after a slow save of the form is the one that stays", () =>
+    run({ jobs: EVERY_STATE, url: "/settings/speed" }, (server) =>
+      Effect.gen(function* () {
+        const page = yield* mountApp;
+        yield* eventually(page.expect(atOnce).toHaveValue("3"));
+        yield* page.type(role("textbox", { name: "Speed" }), "7");
+        yield* eventually(page.expect(button("Limit: Off")).toExist());
+        server.state.slow.set("/api/settings", 300);
+        yield* page.submit(Locator.tag("form"));
+        // Were it sent at once, it would arrive before the form's.
+        server.state.slow.clear();
+        yield* page.click(button("Limit: Off"));
+        yield* page.click(role("menuitemradio", { name: "1 MiB/s" }));
+        const patches = () => server.requests.filter((one) => one === "PATCH /api/settings").length;
+        yield* eventually(Effect.sync(() => expect(patches()).toBe(2)));
+        yield* eventually(
+          Effect.map(stored(server), (settings) =>
+            expect(settings.downloadSpeedLimit).toBe(1024 ** 2),
+          ),
+        );
+        yield* eventually(page.expect(button("Limit: 1 MiB/s")).toExist());
       }),
     ));
 });

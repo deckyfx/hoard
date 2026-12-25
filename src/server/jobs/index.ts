@@ -20,7 +20,6 @@ export interface JobsConfig {
   readonly ytdlp: YtdlpSource;
   /** Hosts allowed although they resolve to private addresses. */
   readonly allowedHosts: ReadonlyArray<string>;
-  readonly concurrency: number;
 }
 
 /** What tests replace. */

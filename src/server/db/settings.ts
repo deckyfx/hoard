@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { Effect, Schema } from "effect";
 
-import { DEFAULT_SETTINGS, ServerSettings } from "../../domain/Settings.ts";
+import { DEFAULT_SETTINGS, ServerSettings, SettingsChange } from "../../domain/Settings.ts";
 import { EjsEngine } from "../../domain/Tools.ts";
 import type { Settings } from "../ports/Settings.ts";
 import { settings } from "./schema.ts";
@@ -16,29 +16,44 @@ const ROW_ID = 1;
  */
 const decode = Schema.decodeUnknownSync(ServerSettings);
 
+/** Checks a change before it is stored. Fields it does not name are absent, not `undefined`. */
+const decodeChange = Schema.decodeUnknownSync(SettingsChange);
+
+/** The settings a row holds. */
+const settingsOf = (row: typeof settings.$inferSelect | undefined): ServerSettings =>
+  row
+    ? decode({
+        downloadSpeedLimit: row.downloadSpeedLimit,
+        simultaneousDownloads: row.simultaneousDownloads,
+      })
+    : DEFAULT_SETTINGS;
+
 /** Checks the stored EJS runtime the same way. */
 const decodeEngine = Schema.decodeUnknownSync(EjsEngine);
 
 /**
- * {@link Settings} on SQLite: one row. The speed limit is written whole; the
- * EJS runtime, chosen on the Tools page, on its own.
+ * {@link Settings} on SQLite: one row, each setting written on its own; the
+ * EJS runtime is chosen on the Tools page.
  */
 export const makeSettings = (db: BunSQLiteDatabase): Settings["Service"] => ({
   get: Effect.sync(() => {
-    const row = db.select().from(settings).where(eq(settings.id, ROW_ID)).all()[0];
-    return row ? decode({ downloadSpeedLimit: row.downloadSpeedLimit }) : DEFAULT_SETTINGS;
+    return settingsOf(db.select().from(settings).where(eq(settings.id, ROW_ID)).all()[0]);
   }),
 
-  set: (next) =>
+  set: (change) =>
     Effect.sync(() => {
-      const values = { downloadSpeedLimit: decode(next).downloadSpeedLimit };
+      const values = decodeChange(change);
+      // Drizzle rejects an update that sets nothing.
+      if (Object.keys(values).length === 0) {
+        return settingsOf(db.select().from(settings).where(eq(settings.id, ROW_ID)).all()[0]);
+      }
       const [row] = db
         .insert(settings)
         .values({ id: ROW_ID, ...values })
         .onConflictDoUpdate({ target: settings.id, set: values })
         .returning()
         .all();
-      return decode({ downloadSpeedLimit: row?.downloadSpeedLimit ?? null });
+      return settingsOf(row);
     }),
 
   ejsEngine: Effect.sync(() => {

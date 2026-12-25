@@ -81,6 +81,8 @@
   }
 
   .panel {
+    /* The speed card floats inside it. */
+    position: relative;
     /* The page's own width, which the view header's controls follow. */
     container-name: panel;
     container-type: inline-size;
@@ -122,7 +124,8 @@
   }
 
   /* The drawer button shows only where the sidebar doesn't. */
-  .nav-toggle {
+  .nav-toggle,
+  .settings-link {
     display: none;
   }
 
@@ -144,6 +147,25 @@
     font-size: 0.75rem;
     color: light-dark(#64748b, #94a3b8);
     font-variant-numeric: tabular-nums;
+  }
+
+  .status-facts {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    column-gap: 0.75rem;
+    margin-inline-start: auto;
+  }
+
+  /* The notice of a long list is a sentence: it takes a line of its own where it does not fit. */
+  .status-bar:has([data-capped]) {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .status-bar:has([data-capped]) .status-facts {
+    flex-shrink: 1;
+    flex-wrap: wrap;
+    min-inline-size: 0;
   }
 
   /* The list's scroll box; the table switches to stacked rows by its width, not the window's. */
@@ -196,6 +218,10 @@
 
     .nav-toggle {
       display: contents;
+    }
+
+    .settings-link {
+      display: inline-flex;
     }
 
     .view-header {
@@ -341,17 +367,56 @@
     }
   }
 
-  .speed-card {
-    margin-block-start: 0.75rem;
-    padding: 0.75rem 0.875rem 0.625rem;
-    border: 1px solid var(--hairline);
-    border-radius: 0.75rem;
+  /* The total speed floats at the panel's bottom end, just above the status bar. */
+  .speed-float {
+    position: absolute;
+    z-index: 4;
+    inset-block-end: calc(3rem + env(safe-area-inset-bottom, 0px));
+    inset-inline-end: max(1rem, env(safe-area-inset-right, 0px));
+    border: 1px solid light-dark(#e2e8f0, #263041);
     background: var(--surface);
-    box-shadow: 0 1px 2px rgb(15 23 42 / 0.04);
+    box-shadow:
+      0 12px 28px -10px rgb(15 23 42 / 0.3),
+      0 2px 6px -2px rgb(15 23 42 / 0.12);
   }
 
-  .speed-card-rail {
-    padding: 0.5rem 0.25rem;
+  .speed-card {
+    inline-size: 14.5rem;
+    padding: 0.75rem 0.875rem 0.625rem;
+    border-radius: 0.875rem;
+  }
+
+  .speed-fab {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    inline-size: 3.5rem;
+    block-size: 3.5rem;
+    border-radius: 50%;
+    color: light-dark(#047857, #34d399);
+
+    &:hover {
+      background: light-dark(#f1f5f9, #1a2230);
+    }
+  }
+
+  /* The page's end stays clear of it, so the last row's menu is never covered. */
+  .shell[data-speed="closed"] .list-scroller {
+    padding-block-end: 5rem;
+  }
+
+  .shell[data-speed="open"] .list-scroller {
+    padding-block-end: 13.5rem;
+  }
+
+  /* A phone's Add button keeps the corner: the total speed sits above it, or above the selection bar. */
+  .shell:has(.fab) .speed-float {
+    inset-block-end: calc(7.25rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .shell:has(.selection-bar) .speed-float {
+    inset-block-end: calc(4.25rem + env(safe-area-inset-bottom, 0px));
   }
 
   /* The sparkline: one line in the accent over a soft area, across the whole card. */
@@ -531,6 +596,12 @@
     & .c-check {
       inline-size: 3.25rem;
     }
+    & .c-queue {
+      inline-size: 5.5rem;
+      padding-inline: 0 0.5rem;
+      font-variant-numeric: tabular-nums;
+      color: light-dark(#475569, #94a3b8);
+    }
     & .c-tile {
       inline-size: 3.25rem;
       padding-inline: 0 0.25rem;
@@ -589,6 +660,61 @@
       inline-size: 9rem;
       text-align: end;
     }
+  }
+
+  /* A waiting download's number, and the handle it is dragged by. */
+  .queue-cell {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+
+  .queue-number {
+    min-inline-size: 1.25rem;
+    font-weight: 500;
+  }
+
+  .queue-handle {
+    display: inline-grid;
+    place-items: center;
+    inline-size: 1.75rem;
+    block-size: 2rem;
+    border-radius: 0.375rem;
+    color: light-dark(#94a3b8, #64748b);
+    cursor: grab;
+    user-select: none;
+
+    &:hover {
+      background: var(--row-hover);
+      color: light-dark(#334155, #e2e8f0);
+    }
+
+    &:active {
+      cursor: grabbing;
+    }
+
+    /* A finger can't drag it, and the menu moves the row instead. */
+    @media (hover: none) {
+      display: none;
+    }
+  }
+
+  /* The row being dragged fades; a line shows where it would land. */
+  .jobs tbody tr[data-dragged] > td {
+    opacity: 0.45;
+  }
+
+  .jobs tbody tr[data-drop="before"] > td {
+    box-shadow: inset 0 2px 0 light-dark(#059669, #34d399);
+  }
+
+  .jobs tbody tr[data-drop="after"] > td {
+    box-shadow: inset 0 -2px 0 light-dark(#059669, #34d399);
+  }
+
+  /* The table has a column for the place; the cards say it beside the state. */
+  .queue-place {
+    display: none;
   }
 
   /* The tile beside a name: a tinted rounded square with the kind's icon. */
@@ -819,7 +945,7 @@
   }
 
   /* ---------------------------------------------------------------------
-   * The settings pages (Speed limit, About): their cards, full width.
+   * The settings pages (Speed & queue, About): their cards, full width.
    * ------------------------------------------------------------------- */
 
   .settings-grid {
@@ -830,6 +956,15 @@
 
     @container list (width < 40rem) {
       padding-inline: 1rem;
+    }
+  }
+
+  /* Cards side by side where there is room for two. */
+  .settings-columns {
+    align-items: start;
+
+    @container list (width >= 60rem) {
+      grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
     }
   }
 }
@@ -917,6 +1052,12 @@
       grid-area: check;
       align-self: start;
       margin-inline-start: -0.5rem;
+    }
+    & .c-queue {
+      display: none !important;
+    }
+    & .queue-place {
+      display: inline;
     }
     & .c-tile {
       grid-area: tile;
@@ -1290,6 +1431,14 @@
 /* The list ends clear of the floating button, so the last card's actions stay reachable. */
 .list-scroller.has-fab {
   padding-block-end: 5.5rem;
+
+  .shell[data-speed="closed"] & {
+    padding-block-end: 9.5rem;
+  }
+
+  .shell[data-speed="open"] & {
+    padding-block-end: 17.5rem;
+  }
 }
 
 /*

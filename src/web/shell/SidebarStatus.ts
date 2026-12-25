@@ -1,85 +1,9 @@
-/** The sidebar's live parts: the total speed card and whether the server answers. */
+/** The sidebar's live part: whether the server answers, and its version. */
 import type { AsyncResult } from "effect/reactivity";
-import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
 import type { ApiError } from "../../domain/ApiError.ts";
 import type { Health } from "../../domain/Health.ts";
-import { speedParts } from "../shared/format.ts";
-import { sparkline } from "../shared/Sparkline.ts";
-
-/** What the speed card shows. */
-export interface SpeedFacts {
-  readonly samples: ReadonlyArray<number>;
-  readonly bps: number;
-  readonly downloading: number;
-  readonly queued: number;
-}
-
-/**
- * The total speed: a large number, a sparkline of the last minute, what runs,
- * and `limit` under them (the speed limit's control). The rail shows the number only.
- */
-export const speedCard = <M>(
-  h: Html.H<M>,
-  speed: SpeedFacts | null,
-  rail: boolean,
-  prefix: string,
-  limit: View.Input<M, never> = null,
-) => {
-  const [value, unit] = speedParts(speed?.bps ?? 0);
-  const titleId = h.id(prefix, "speed-title");
-  if (rail) {
-    return h.section
-      .class("speed-card speed-card-rail")
-      .attrs({ "aria-labelledby": titleId, title: `Total speed ${value} ${unit}` })
-      .children(
-        h.h2.class("sr-only").attr("id", titleId).children("Total speed"),
-        h.p
-          .class("flex flex-col items-center leading-none tabular-nums")
-          .children(
-            h.span.class("text-sm font-semibold text-slate-900 dark:text-white").children(value),
-            h.span.class("mt-0.5 text-[0.625rem] text-slate-500").children(unit),
-          ),
-      );
-  }
-  const peak = Math.max(0, ...(speed?.samples ?? []));
-  const [peakValue, peakUnit] = speedParts(peak);
-  return h.section
-    .class("speed-card")
-    .attr("aria-labelledby", titleId)
-    .children(
-      h.h2
-        .class(
-          "text-[0.6875rem] font-semibold tracking-wider text-slate-500 uppercase dark:text-slate-400",
-        )
-        .attr("id", titleId)
-        .children("Total speed"),
-      h.p
-        .class("mt-1 flex items-baseline gap-1 tabular-nums")
-        .children(
-          h.span
-            .class("text-2xl font-semibold tracking-tight text-slate-950 dark:text-white")
-            .children(value),
-          h.span.class("text-sm text-slate-500 dark:text-slate-400").children(unit),
-        ),
-      h.div
-        .class("mt-2")
-        .children(
-          sparkline(
-            h,
-            speed?.samples ?? [],
-            `Total speed over the last minute, peak ${peakValue} ${peakUnit}`,
-          ),
-        ),
-      h.p
-        .class("mt-2 text-xs text-slate-500 tabular-nums dark:text-slate-400")
-        .children(
-          speed === null ? "…" : `${speed.downloading} downloading · ${speed.queued} queued`,
-        ),
-      limit,
-    );
-};
 
 /**
  * Whether the server answers: a dot and words, never colour alone, and the

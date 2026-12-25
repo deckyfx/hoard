@@ -8,6 +8,9 @@ export const SPEED_LIMIT = {
   max: 10 * 1024 ** 3,
 } as const;
 
+/** How many downloads may run at once. */
+export const SIMULTANEOUS = { min: 1, max: 9 } as const;
+
 /**
  * The server's settings, changed by an admin in the dashboard and kept in the
  * database. Not environment variables: they change while the server runs.
@@ -23,13 +26,32 @@ export const ServerSettings = Schema.Struct({
   downloadSpeedLimit: Schema.NullOr(
     Schema.Int.check(Schema.isBetween({ minimum: SPEED_LIMIT.min, maximum: SPEED_LIMIT.max })),
   ),
+  /**
+   * How many downloads run at once; the others wait in the queue. Lowering it
+   * stops nothing: no other starts until fewer than this run.
+   */
+  simultaneousDownloads: Schema.Int.check(
+    Schema.isBetween({ minimum: SIMULTANEOUS.min, maximum: SIMULTANEOUS.max }),
+  ),
 });
 
 /** Decoded form of {@link ServerSettings}. */
 export type ServerSettings = typeof ServerSettings.Type;
 
 /** What a new server starts with. */
-export const DEFAULT_SETTINGS: ServerSettings = { downloadSpeedLimit: null };
+export const DEFAULT_SETTINGS: ServerSettings = {
+  downloadSpeedLimit: null,
+  simultaneousDownloads: 3,
+};
+
+/** Some of the settings, to store; the others stay as they are. */
+export const SettingsChange = Schema.Struct({
+  downloadSpeedLimit: Schema.optionalKey(ServerSettings.fields.downloadSpeedLimit),
+  simultaneousDownloads: Schema.optionalKey(ServerSettings.fields.simultaneousDownloads),
+});
+
+/** Decoded form of {@link SettingsChange}. */
+export type SettingsChange = typeof SettingsChange.Type;
 
 /** The answer of `POST /api/settings/apply`. */
 export const AppliedSettings = Schema.Struct({

@@ -77,7 +77,6 @@ const main = async (args: ReadonlyArray<string>): Promise<void> => {
         // restart. The cache is shared by all jobs, beside the database, so it outlives images.
         ytdlp: ytdlpFromToolPaths(paths, join(dataDir, "cache", "yt-dlp")),
         allowedHosts: envConfig.ALLOWED_HOSTS,
-        concurrency: envConfig.MAX_CONCURRENT,
       });
     }),
   );
