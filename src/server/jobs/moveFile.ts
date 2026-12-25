@@ -21,8 +21,13 @@ const NO_HARD_LINKS: ReadonlySet<string> = new Set(["EPERM", "ENOTSUP", "EOPNOTS
 export const errorCode = (error: unknown): string =>
   error instanceof Error && "code" in error ? String(error.code) : "";
 
-/** Moves `source` to `target` only if `target` does not exist. */
-const moveExclusive = (source: string, target: string): boolean => {
+/**
+ * Moves `source` to `target` only if `target` does not exist.
+ *
+ * @param ownsSource - The caller deletes `source` afterwards if it could not be
+ *   removed. Otherwise the move is undone and throws, so no copy is left behind.
+ */
+const moveExclusive = (source: string, target: string, ownsSource: boolean): boolean => {
   let linked = false;
   try {
     linkSync(source, target);
@@ -33,11 +38,13 @@ const moveExclusive = (source: string, target: string): boolean => {
     if (!NO_HARD_LINKS.has(code)) throw error;
   }
   if (linked) {
-    // The file is at `target` now, so nothing from here on may fail the move.
     try {
       unlinkSync(source);
-    } catch {
-      // Removing the staging folder, which follows a download, deletes it or reports.
+    } catch (error) {
+      if (!ownsSource && errorCode(error) !== "ENOENT") {
+        unlinkSync(target);
+        throw error;
+      }
     }
     return true;
   }
@@ -80,7 +87,9 @@ const openFolder = (directory: string, folder: string): string => {
  * Moves a file into a category's folder under a free name: `name`, or with a
  * counter, `name (1).ext`. Synchronous, so it cannot be interrupted halfway.
  *
- * @param before - Called with each name just before it is tried.
+ * @param options.before - Called with each name just before it is tried.
+ * @param options.ownsSource - The caller deletes `source` afterwards if the move
+ *   could not, as with a staging folder. Without it such a move is undone and throws.
  * @returns The name it got.
  */
 export const moveInto = (
@@ -88,13 +97,13 @@ export const moveInto = (
   directory: string,
   folder: string,
   name: string,
-  before: (fileName: string) => void = () => {},
+  options: { readonly before?: (fileName: string) => void; readonly ownsSource?: boolean } = {},
 ): string => {
   const target = openFolder(directory, folder);
   for (let n = 0; n < 10_000; n += 1) {
     const fileName = n === 0 ? name : numberedFileName(name, n);
-    before(fileName);
-    if (moveExclusive(source, join(target, fileName))) return fileName;
+    options.before?.(fileName);
+    if (moveExclusive(source, join(target, fileName), options.ownsSource === true)) return fileName;
   }
   throw new Error("No free file name");
 };

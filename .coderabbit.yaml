@@ -272,7 +272,9 @@ reviews:
         editing a category's folder or extensions, and deleting a category move no files and
         change no other job's category. Any key may list categories and set a job's category,
         as it may delete a job's file; only the admin changes the categories themselves. Moving
-        a finished file has the same accepted races as deleting one. Hoard never removes a
+        a finished file has the same accepted races as deleting one: a save that fails moves it
+        back, but Hoard being killed in the instant between the move and the save leaves the job
+        naming the old place, with no journal of intended moves, by design. Hoard never removes a
         category's folder, not even an empty one.
 
         Settled design for removing jobs, so do not report it: `DELETE /api/jobs/:id` is open to

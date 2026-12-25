@@ -16,7 +16,7 @@ import {
   Stream,
 } from "effect";
 
-import { CategoryNotFound, detectCategory } from "../../domain/Category.ts";
+import { CategoryNotFound, detectCategory, OTHER } from "../../domain/Category.ts";
 import {
   type Cookie,
   type CreateJob,
@@ -379,9 +379,9 @@ export const jobCoreLayer = (
           const recategorized = ({ fileName }: EngineProgress) =>
             Effect.gen(function* () {
               if (fileName === null || fileName === sortedBy) return {};
-              const category = yield* categoryFor(yield* Effect.orDie(find(record.id)), fileName);
-              sortedBy = fileName;
-              return { category };
+              return {
+                category: yield* categoryFor(yield* Effect.orDie(find(record.id)), fileName),
+              };
             });
           yield* engine.download(engineRequest(settled, cookies, speedLimit)).pipe(
             Stream.runForEach((progress) =>
@@ -391,6 +391,8 @@ export const jobCoreLayer = (
                 Effect.flatMap((sorted) =>
                   save(record.id, { ...progressPatch(progress), ...sorted }),
                 ),
+                // Only once it is stored, so the next snapshot tries a refused one again.
+                Effect.tap(() => Effect.sync(() => (sortedBy = progress.fileName ?? sortedBy))),
                 Effect.catchDefect(() =>
                   Effect.logWarning(`Job ${record.id}: a progress update was not stored`),
                 ),
@@ -430,9 +432,15 @@ export const jobCoreLayer = (
 
       /** Writes an outcome that is still owed, before anything else changes the job. */
       const flush = (id: string) =>
-        Effect.suspend(() => {
+        Effect.gen(function* () {
           const patch = unrecorded.get(id);
-          return patch ? writeOutcome(id, patch) : Effect.void;
+          if (patch === undefined) return;
+          const { category } = patch;
+          // Its category may have been deleted since; its file is where it was put all the same.
+          const gone =
+            category !== undefined &&
+            !(yield* categories.list).some((known) => known.id === category);
+          yield* writeOutcome(id, gone ? { ...patch, category: OTHER } : patch);
         });
 
       /** Puts a finished transfer into the download folder. */
@@ -842,11 +850,19 @@ export const jobCoreLayer = (
                   }),
               });
               if (move.kind === "refused") return yield* new FileRefused({ reason: move.reason });
+              if (move.kind === "missing") return toJob(yield* save(id, chosen));
+              const placed = { folder, fileName: move.fileName };
               return toJob(
-                yield* save(id, {
-                  ...chosen,
-                  ...(move.kind === "moved" ? { folder, fileName: move.fileName } : {}),
-                }),
+                yield* save(id, { ...chosen, ...placed }).pipe(
+                  // The job still says where the file was, so back it goes.
+                  Effect.onError(() =>
+                    Effect.try(() => movePublishedFile(downloadDir, placed, record.folder)).pipe(
+                      Effect.catch(() =>
+                        Effect.logError(`Job ${id}: its file could not be moved back`),
+                      ),
+                    ),
+                  ),
+                ),
               );
             }),
           ),

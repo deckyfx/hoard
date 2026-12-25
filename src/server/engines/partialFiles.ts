@@ -188,10 +188,12 @@ export const publishStaged = (
 
   const name = sanitizeFileName(entry) ?? "download";
   const folder = folderFor(name);
-  const fileName = moveInto(source, directory, folder, name, (tried) =>
+  const fileName = moveInto(source, directory, folder, name, {
     // Noted before the move, so a crash right after it is still recognised.
-    writeRecord(staging, `${stats.size}\n${tried}\n${folder}`),
-  );
+    before: (tried) => writeRecord(staging, `${stats.size}\n${tried}\n${folder}`),
+    // The whole staging folder goes next.
+    ownsSource: true,
+  });
   dropStaging(staging);
   return { fileName, folder, sizeBytes: stats.size };
 };

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+  readdirSync,
   chmodSync,
   existsSync,
   lstatSync,
@@ -199,5 +200,21 @@ describe("a file in a category's folder", () => {
     expect(() => movePublishedFile(downloads, inside, "Video")).toThrow();
     expect(existsSync(join(downloads, "inside.bin"))).toBe(true);
     expect(existsSync(join(outside, "inside.bin"))).toBe(false);
+  });
+
+  // Root may remove files from a read-only folder.
+  test.skipIf(process.getuid?.() === 0)("that can't leave its folder leaves no copy", () => {
+    const { downloads } = folders();
+    const video = join(downloads, "Video");
+    mkdirSync(video);
+    writeFileSync(join(video, "a.bin"), "video");
+    chmodSync(video, 0o555);
+    try {
+      expect(() => movePublishedFile(downloads, stored, "Music")).toThrow();
+      expect(readdirSync(join(downloads, "Music"))).toEqual([]);
+      expect(existsSync(join(video, "a.bin"))).toBe(true);
+    } finally {
+      chmodSync(video, 0o755);
+    }
   });
 });

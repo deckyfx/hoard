@@ -1512,6 +1512,59 @@ describe("sorting into categories", () => {
     expect(existsSync(join(downloadDir, "Video", "film.mkv"))).toBe(true);
   });
 
+  test("a move that storage refuses to record is undone", async () => {
+    const { jobs, id, downloadDir, repository } = await finished("film.mkv");
+    repository.faults.updates = 1;
+    await expect(jobs.run((service) => service.setCategory(id, "music"))).rejects.toThrow();
+    expect(existsSync(join(downloadDir, "Video", "film.mkv"))).toBe(true);
+    expect(existsSync(join(downloadDir, "Music", "film.mkv"))).toBe(false);
+    expect(await jobs.run((service) => service.setCategory(id, "music"))).toMatchObject({
+      folder: "Music",
+      fileName: "film.mkv",
+    });
+  });
+
+  test("a category storage refused with one snapshot is told again with the next", async () => {
+    const { engine, repository, start, create } = setup();
+    const jobs = start();
+    const { id } = await create(jobs, "get.zip");
+    await eventually(() => engine.running.has(id));
+    const film = { fileName: "film.mkv", sizeBytes: 9, speedBps: 1 };
+    repository.faults.updates = 1;
+    engine.progress(id, { ...film, doneBytes: 1 });
+    engine.progress(id, { ...film, doneBytes: 2 });
+    expect((await jobs.until(id, (next) => next.doneBytes === 2)).category).toBe("video");
+  });
+
+  test("an outcome recorded late goes to Other when its category was deleted meanwhile", async () => {
+    const { categories, engine, repository, start, create } = setup({ sort: true });
+    const comics = {
+      id: "comics",
+      name: "Comics",
+      icon: "book",
+      extensions: ["cbz"],
+      folder: "Comics",
+      builtIn: false,
+    } as const;
+    const builtIn = categories.control.current;
+    categories.control.current = [comics, ...builtIn];
+    const jobs = start();
+    const { id } = await create(jobs, "a.cbz");
+    await eventually(() => engine.running.has(id));
+    engine.progress(id, { fileName: "a.cbz", sizeBytes: 5, doneBytes: 5, speedBps: 0 });
+    await jobs.until(id, (next) => next.doneBytes === 5);
+    repository.faults.updates = 1_000_000;
+    engine.complete(id);
+    await eventually(() => repository.faults.updates < 1_000_000);
+    categories.control.current = builtIn;
+    repository.faults.updates = 0;
+    expect(await jobs.until(id, (next) => next.state === "done")).toMatchObject({
+      category: "other",
+      folder: "Comics",
+      fileName: "a.cbz",
+    });
+  });
+
   test("a new job can't name a category that is not there", async () => {
     const { repository, start } = setup();
     const jobs = start();
