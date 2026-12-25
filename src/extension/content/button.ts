@@ -62,6 +62,10 @@ const makeButton = (name: string, paths: ReadonlyArray<string>, onPress: () => v
   return button;
 };
 
+/** Whether this script still belongs to the running extension: an update cuts it off. */
+const isAlive = (): boolean =>
+  (chrome.runtime as { readonly id?: string } | undefined)?.id !== undefined;
+
 /** Asks the worker; `undefined` once the extension was updated under the page. */
 const send = async <A>(message: PageMessage): Promise<A | undefined> => {
   try {
@@ -71,12 +75,49 @@ const send = async <A>(message: PageMessage): Promise<A | undefined> => {
   }
 };
 
+/** How far up a video's player is looked for. */
+const PARENTS = 8;
+
+/** The part two boxes share. */
+const shared = (a: DOMRect, b: DOMRect): DOMRect => {
+  const left = Math.max(a.left, b.left);
+  const top = Math.max(a.top, b.top);
+  return new DOMRect(
+    left,
+    top,
+    Math.max(Math.min(a.right, b.right) - left, 0),
+    Math.max(Math.min(a.bottom, b.bottom) - top, 0),
+  );
+};
+
+const bigEnough = ({ width, height }: DOMRect): boolean =>
+  width >= SMALLEST.width && height >= SMALLEST.height;
+
+/**
+ * The part of a video its player lets through. A player may park its video out
+ * of sight until it plays, as YouTube does: then the player's own box counts.
+ */
+const boxOf = (video: HTMLVideoElement): DOMRect => {
+  let box = video.getBoundingClientRect();
+  if (!bigEnough(box)) return box;
+  let parent = video.parentElement;
+  for (let up = 0; up < PARENTS && parent !== null && parent !== document.body; up += 1) {
+    const { overflowX, overflowY } = getComputedStyle(parent);
+    const clip = parent.getBoundingClientRect();
+    if (overflowX !== "visible" && overflowY !== "visible" && bigEnough(clip)) {
+      const part = shared(box, clip);
+      box = bigEnough(part) ? part : clip;
+    }
+    parent = parent.parentElement;
+  }
+  return box;
+};
+
 /** Where the video is, when a button on it could be seen; `null` otherwise. */
 const placeOf = (video: HTMLVideoElement): DOMRect | null => {
-  const box = video.getBoundingClientRect();
+  const box = boxOf(video);
   const seen =
-    box.width >= SMALLEST.width &&
-    box.height >= SMALLEST.height &&
+    bigEnough(box) &&
     box.bottom > 0 &&
     box.right > 0 &&
     box.top < innerHeight &&
@@ -204,15 +245,21 @@ const start = (): void => {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") void ask();
   });
-  setInterval(() => {
+  const looking = setInterval(() => {
+    if (!isAlive()) {
+      // The extension was updated: its new script puts up a button that works.
+      clearInterval(looking);
+      look = null;
+      return clear();
+    }
     if (document.visibilityState === "visible") drawSoon();
   }, LOOK_MS);
   void ask();
 };
 
 // Pages already open get the script a second time when the switch is turned on again.
-const page = globalThis as typeof globalThis & { hoardButton?: true };
-if (page.hoardButton === undefined) {
-  page.hoardButton = true;
+const page = globalThis as typeof globalThis & { hoardButton?: () => boolean };
+if (page.hoardButton?.() !== true) {
+  page.hoardButton = isAlive;
   start();
 }

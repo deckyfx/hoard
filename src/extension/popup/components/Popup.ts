@@ -168,7 +168,9 @@ const streamsCard = (
       streams.length === 0
         ? h.p
             .class(`mt-0.5 ${HINT}`)
-            .children("None found yet. Play the video, then open this again.")
+            .children(
+              "None found yet. On YouTube and similar sites, use Send this page. Elsewhere, play the video, then open this again.",
+            )
         : h.div
             .class("mt-1 max-h-64 overflow-y-auto")
             .children(

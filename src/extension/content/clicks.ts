@@ -3,7 +3,7 @@
  * which key was held at a click, so a held key can leave a download to the
  * browser. A click without one is told only after a click with one, which it undoes.
  */
-const page = globalThis as typeof globalThis & { hoardClicks?: true };
+const page = globalThis as typeof globalThis & { hoardClicks?: () => boolean };
 
 let told = false;
 
@@ -20,7 +20,8 @@ const onClick = (event: MouseEvent): void => {
 };
 
 // Pages already open get the script a second time when the switch is turned on again.
-if (page.hoardClicks === undefined) {
-  page.hoardClicks = true;
+if (page.hoardClicks?.() !== true) {
+  page.hoardClicks = () =>
+    (chrome.runtime as { readonly id?: string } | undefined)?.id !== undefined;
   addEventListener("click", onClick, true);
 }

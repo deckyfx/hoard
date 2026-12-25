@@ -21,22 +21,30 @@ const SCRIPTS: ReadonlyArray<{
   { id: "button", file: "content/button.js", needed: ({ button }) => button },
 ];
 
-/** Puts a script into the pages already open; Chrome only adds it to those opened later. */
-const inject = async (file: string): Promise<void> => {
-  const tabs = await chrome.tabs.query({ url: [...ALL_SITES], discarded: false });
-  await Promise.allSettled(
-    tabs.map(({ id }) =>
-      id === undefined
-        ? undefined
-        : chrome.scripting.executeScript({ target: { tabId: id, allFrames: true }, files: [file] }),
-    ),
-  );
+/**
+ * Puts scripts into the pages already open; Chrome only adds them to those
+ * opened later. Not waited for: a tab that hangs never answers.
+ */
+const inject = async (files: Array<string>): Promise<void> => {
+  for (const { id } of await chrome.tabs.query({ url: [...ALL_SITES], discarded: false })) {
+    if (id === undefined) continue;
+    chrome.scripting
+      .executeScript({
+        target: { tabId: id, allFrames: true },
+        files,
+        // Else it waits for the page to load, which some never finish.
+        injectImmediately: true,
+      })
+      // Pages Chrome keeps extensions out of, such as its Web Store.
+      .catch(() => undefined);
+  }
 };
 
 const follow = async (): Promise<void> => {
   const items = await chrome.storage.local.get<Record<string, Partial<Features>>>(FEATURES_KEY);
   const features = { ...NO_FEATURES, ...items[FEATURES_KEY] };
   const registered = (await chrome.scripting.getRegisteredContentScripts()).map(({ id }) => id);
+  const added: Array<string> = [];
   for (const { id, file, needed } of SCRIPTS) {
     if (!needed(features)) {
       if (registered.includes(id)) await chrome.scripting.unregisterContentScripts({ ids: [id] });
@@ -44,9 +52,10 @@ const follow = async (): Promise<void> => {
       await chrome.scripting.registerContentScripts([
         { id, js: [file], matches: [...ALL_SITES], allFrames: true, runAt: "document_start" },
       ]);
-      await inject(file);
+      added.push(file);
     }
   }
+  if (added.length > 0) await inject(added);
 };
 
 /** One change at a time, so two cannot register the same script. */
