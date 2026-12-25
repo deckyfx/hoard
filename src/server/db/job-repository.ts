@@ -30,7 +30,6 @@ const toChanges = (
   media: patch.media,
   fileName: patch.fileName,
   state: patch.state,
-  tags: patch.tags,
   category: patch.category,
   categoryChosen: patch.categoryChosen,
   folder: patch.folder,

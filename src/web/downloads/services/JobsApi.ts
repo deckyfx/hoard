@@ -20,7 +20,8 @@ export interface NewJob {
   readonly url: string;
   /** Blank lets the server pick the name. */
   readonly fileName: string;
-  readonly tags: ReadonlyArray<string>;
+  /** A category's id, or `null` to leave it to the server. */
+  readonly category: string | null;
   readonly engine: JobEngine;
   /** What a streaming download takes; `null` for a direct file. */
   readonly media: Media | null;
@@ -55,6 +56,14 @@ const explainControl: Explain = ({ status, detail }) => {
   return null;
 };
 
+/** What a refused change of category means. A 409 is a file that could not go along: nothing changed. */
+const explainCategory: Explain = ({ status, error, detail }) => {
+  if (status === 409 && detail !== null) return `${detail}. The download keeps its category.`;
+  if (error === "CategoryNotFound") return "That category is deleted already. Pick another one.";
+  if (status === 404) return "That download is gone from the server.";
+  return null;
+};
+
 /** What a refused removal means. A 409 is a file Hoard may not delete: nothing changed. */
 const explainRemove: Explain = ({ status, detail }) => {
   if (status === 409 && detail !== null) return `${detail}. The download stays in the list.`;
@@ -74,6 +83,8 @@ export class JobsApi extends Context.Service<
     control(id: string, action: RunAction): Effect.Effect<Job, ApiError>;
     /** Moves a waiting job to just before another one, or to the end for `null`. */
     move(id: string, before: string | null): Effect.Effect<Job, ApiError>;
+    /** Puts a job in a category; a finished one's file moves to its folder, while that is on. */
+    setCategory(id: string, category: string): Effect.Effect<Job, ApiError>;
     /**
      * Removes a job. An unfinished one is stopped and its partial files are
      * deleted; a finished one keeps its file unless `deleteFile`.
@@ -88,16 +99,16 @@ export class JobsApi extends Context.Service<
       const client = yield* ApiClient;
       return {
         list: request(() => client.api.jobs.get()),
-        create: ({ url, fileName, tags, engine, media }) => {
+        create: ({ url, fileName, category, engine, media }) => {
           const name = fileName.trim();
           return request(
             () =>
               client.api.jobs.post({
                 url: url.trim(),
-                tags: [...tags],
                 cookies: [],
                 engine,
                 ...(media === null ? {} : { media: wireMedia(media) }),
+                ...(category === null ? {} : { category }),
                 ...(name === "" ? {} : { fileName: name }),
               }),
             explainCreate,
@@ -112,6 +123,8 @@ export class JobsApi extends Context.Service<
           request(() => client.api.jobs({ id })[action].post(), explainControl),
         move: (id, before) =>
           request(() => client.api.jobs({ id }).move.post({ before }), explainControl),
+        setCategory: (id, category) =>
+          request(() => client.api.jobs({ id }).category.post({ category }), explainCategory),
         remove: (id, deleteFile) =>
           request(
             () =>

@@ -9,7 +9,7 @@ import { TestMediaQueries } from "effect/ui/html/testing";
 import { TestHost } from "effect/ui/testing";
 
 import { ApiClient } from "../client/ApiClient.ts";
-import { BUILT_IN_CATEGORIES } from "../domain/Category.ts";
+import { BUILT_IN_CATEGORIES, detectCategory } from "../domain/Category.ts";
 import {
   DEFAULT_MEDIA,
   InvalidJobState,
@@ -52,8 +52,8 @@ export const job = (fields: Partial<Job> & Pick<Job, "id">): Job => ({
   media: null,
   fileName: null,
   state: "queued",
-  tags: [],
-  category: "other",
+  // As the server tells it from the name.
+  category: detectCategory(BUILT_IN_CATEGORIES, { fileName: fields.fileName ?? null }),
   folder: "",
   sizeBytes: null,
   doneBytes: 0,
@@ -150,7 +150,7 @@ const seededJobs = (seed: ReadonlyArray<Job>, missing: ReadonlySet<string>) =>
             // As the real service: yt-dlp's default choice, and no choice for aria2.
             media: input.engine === "ytdlp" ? (input.media ?? DEFAULT_MEDIA) : null,
             fileName: input.fileName ?? null,
-            tags: [...input.tags],
+            ...(input.category === undefined ? {} : { category: input.category }),
             createdAt: new Date().toISOString(),
             ...creator,
             queuePosition: lastPlace([...jobs.values()]),

@@ -13,7 +13,7 @@ import { fakeLookup } from "../../../server/jobs/testKit.testing.ts";
 
 const role = HtmlLocator.role;
 const name = role("textbox", { name: "File name" });
-const tags = role("textbox", { name: "Tags (optional)" });
+const category = role("combobox", { name: "Category" });
 const download = role("button", { name: "Start download" });
 const status = role("status");
 
@@ -30,8 +30,7 @@ const oneJob = (state: JobState) => {
     media: null,
     fileName: "f.zip",
     state,
-    tags: [],
-    category: "other",
+    category: "compressed",
     folder: "",
     sizeBytes: 100,
     doneBytes: state === "done" ? 100 : 40,
@@ -102,7 +101,8 @@ describe("DownloadWindow", () => {
         const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
         yield* window.expect(name).toHaveValue("file.bin");
         yield* window.type(name, "q3.pdf");
-        yield* window.type(tags, "work, pdf");
+        yield* window.expect(category).toHaveValue("documents");
+        yield* window.change(category, "images");
         yield* window.click(download);
 
         yield* window.expect(status).toHaveText("Queued");

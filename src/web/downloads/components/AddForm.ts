@@ -2,7 +2,7 @@
  * The add dialog, in two steps. Step 1 asks only for the address; Continue
  * looks it up on the server. Step 2 shows what it is: a page with media
  * (Download video) with what to take from it, or a file (Download file) with
- * its size and whether it resumes, then the name and tags. Back returns to
+ * its size and whether it resumes, then the name and the category. Back returns to
  * step 1 with the address as typed. A child of the downloads page that owns
  * its form: what was typed, the requests in flight and the refusals. The page
  * opens it and hears when it closes or adds.
@@ -12,6 +12,7 @@ import { Command, Component, type Validation } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { FormFocusInvalid } from "effect/ui/kit";
 
+import { Category } from "../../../domain/Category.ts";
 import { JobEngine, Media } from "../../../domain/Job.ts";
 import { dialogActions, dialogTitle, modalDialog } from "../../../ui/Dialog.ts";
 import { field, firstError } from "../../../ui/form.ts";
@@ -19,14 +20,15 @@ import { button } from "../../../ui/IconButton.ts";
 import { liveRegion, Notice } from "../../../ui/Notice.ts";
 import { takeForm } from "../../../ui/TakeForm.ts";
 import {
+  categoryOf,
   downloadLabel,
   mediaOf,
   NO_CHOICES,
+  sentCategory,
   suggestedNameOf,
   toggleSubtitle,
 } from "../../../ui/takeModel.ts";
 import { HINT, INPUT } from "../../../ui/tokens.ts";
-import { parseTags } from "../list.ts";
 import { ListJobs } from "../queries/ListJobs.ts";
 import { JobsApi } from "../services/JobsApi.ts";
 import { AddFormEvents, AddFormMessage, AddModel, AddNotice, AddValidation } from "./addModel.ts";
@@ -38,7 +40,8 @@ export class AddJob extends Command.Service<AddJob>()("downloads/AddJob", {
   args: {
     url: Schema.String,
     fileName: Schema.String,
-    tags: Schema.Array(Schema.String),
+    /** `null` leaves it to the server. */
+    category: Schema.NullOr(Schema.String),
     engine: JobEngine,
     media: Schema.NullOr(Media),
   },
@@ -83,7 +86,7 @@ export class LookUpAddress extends Command.Service<LookUpAddress>()("downloads/L
 /** Root of the add form, to focus its first invalid field. */
 export const AddFormRef = Html.ref("AddForm", "form");
 
-const blank = AddValidation.init({ url: "", fileName: "", tags: "" });
+const blank = AddValidation.init({ url: "", fileName: "" });
 
 /** The dialog's Model before anything is typed. */
 const fresh: AddModel = {
@@ -132,12 +135,12 @@ const addressField = (h: Html.H<AddFormMessage>, model: AddModel) => {
   });
 };
 
-/** A checked field of step 2, for the shared form. */
-const checkedField = <A extends string>(name: "fileName" | "tags", state: Validation.Field<A>) => ({
+/** The file name, for the shared form. */
+const nameField = <A extends string>(state: Validation.Field<A>) => ({
   value: state.value,
   error: firstError(state),
-  onInput: (value: string) => AddFormMessage.ChangedField({ name, value }),
-  onBlur: AddFormMessage.LeftField({ name }),
+  onInput: (value: string) => AddFormMessage.ChangedField({ name: "fileName", value }),
+  onBlur: AddFormMessage.LeftField({ name: "fileName" }),
 });
 
 /** The dialog's title on each step. */
@@ -151,7 +154,11 @@ const titleOf = (model: AddModel): string =>
 /** The dialog, without its Layers, for tests. */
 export const AddFormNoDeps = Html.component({
   name: "AddForm",
-  props: Schema.Struct({ open: Schema.Boolean }),
+  props: Schema.Struct({
+    open: Schema.Boolean,
+    /** What a download can be put in; `null` while not known, which leaves it to the server. */
+    categories: Schema.NullOr(Schema.Array(Category)),
+  }),
   model: AddModel,
   message: AddFormMessage,
   events: AddFormEvents,
@@ -181,7 +188,7 @@ export const AddFormNoDeps = Html.component({
       if ($.model.looking) return $.model;
       const form = AddValidation.submit($.model.form);
       const { url } = AddValidation.validate(form).fields;
-      // Only what this step shows counts: a kept tag that breaks a rule is for step 2 to say.
+      // Only what this step shows counts: a kept name that breaks a rule is for step 2 to say.
       return url._tag === "Invalid"
         ? $.evolve({ form: () => form }).run(FormFocusInvalid.make({ ref: AddFormRef }))
         : $.evolve({ form: () => form, looking: true, notice: () => AddNotice.Idle() }).run(
@@ -190,19 +197,17 @@ export const AddFormNoDeps = Html.component({
     },
     // The answer fills the name with what the server suggests; what was chosen before goes,
     // as the address may be another one now.
-    SucceededLookup: ($, { url, resolved }) => {
-      const { fields } = AddValidation.validate($.model.form);
-      return $.evolve({
+    SucceededLookup: ($, { url, resolved }) =>
+      $.evolve({
         looking: false,
         step: "details",
         resolved: () => resolved,
         kind: () => null,
         height: () => null,
         subtitles: () => [],
-        form: () =>
-          AddValidation.init({ url, fileName: suggestedNameOf(resolved), tags: fields.tags.value }),
-      });
-    },
+        category: () => null,
+        form: () => AddValidation.init({ url, fileName: suggestedNameOf(resolved) }),
+      }),
     FailedLookup: ($, { status, reason }) =>
       status === 401
         ? $.evolve({ looking: false }).emit(AddFormEvents.LostSession())
@@ -217,6 +222,7 @@ export const AddFormNoDeps = Html.component({
       $.evolve({
         subtitles: (chosen) => toggleSubtitle(chosen, { lang, auto }),
       }),
+    ChoseCategory: ($, { category }) => $.evolve({ category: () => category }),
     SubmittedForm: ($) => {
       const resolved = $.model.resolved;
       if (resolved === null || $.model.adding) return $.model;
@@ -224,16 +230,18 @@ export const AddFormNoDeps = Html.component({
       return Option.match(AddValidation.validate(form).value, {
         onNone: () =>
           $.evolve({ form: () => form }).run(FormFocusInvalid.make({ ref: AddFormRef })),
-        onSome: ({ url, fileName, tags }) =>
-          $.evolve({ form: () => form, adding: true, notice: () => AddNotice.Idle() }).run(
+        onSome: ({ url, fileName = "" }) => {
+          const media = mediaOf($.model, resolved, url);
+          return $.evolve({ form: () => form, adding: true, notice: () => AddNotice.Idle() }).run(
             AddJob.make({
               url,
-              fileName: fileName ?? "",
-              tags: parseTags(tags ?? ""),
+              fileName,
+              category: sentCategory($.model, $.props.categories, { resolved, media, fileName }),
               engine: resolved.engine,
-              media: resolved.engine === "ytdlp" ? mediaOf($.model, resolved, url) : null,
+              media: resolved.engine === "ytdlp" ? media : null,
             }),
-          ),
+          );
+        },
       });
     },
     SucceededAddJob: ($, { job }) =>
@@ -245,6 +253,7 @@ export const AddFormNoDeps = Html.component({
         kind: () => null,
         height: () => null,
         subtitles: () => [],
+        category: () => null,
         adding: false,
         notice: () => AddNotice.Idle(),
       }).emit(AddFormEvents.Added({ job })),
@@ -258,6 +267,7 @@ export const AddFormNoDeps = Html.component({
     const resolved = model.step === "details" ? model.resolved : null;
     const { fields } = AddValidation.validate(model.form);
     const url = fields.url.value.trim();
+    const { categories } = h.props;
     return modalDialog(h, {
       titleId,
       // Drawn in the header below, so it stays in sight while the body scrolls.
@@ -293,8 +303,19 @@ export const AddFormNoDeps = Html.component({
                   resolved,
                   url,
                   media: mediaOf(model, resolved, url),
-                  fileName: checkedField("fileName", fields.fileName),
-                  tags: checkedField("tags", fields.tags),
+                  fileName: nameField(fields.fileName),
+                  category:
+                    categories === null
+                      ? null
+                      : {
+                          categories,
+                          chosen: categoryOf(model, categories, {
+                            resolved,
+                            media: mediaOf(model, resolved, url),
+                            fileName: fields.fileName.value,
+                          }),
+                          onChoose: (category) => AddFormMessage.ChoseCategory({ category }),
+                        },
                   disabled: model.adding,
                   onKind: (kind) => AddFormMessage.ChoseKind({ kind }),
                   onHeight: (height) => AddFormMessage.ChoseHeight({ height }),

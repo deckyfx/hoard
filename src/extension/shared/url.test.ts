@@ -6,7 +6,6 @@ import {
   keysPageUrl,
   normalizeServer,
   originPattern,
-  parseTags,
   pickTarget,
   referrerFor,
   suggestFileName,
@@ -116,11 +115,6 @@ describe("pickTarget", () => {
     expect(pickTarget(file, undefined)).toBe(file);
     expect(pickTarget(undefined, undefined)).toBeUndefined();
   });
-});
-
-test("parseTags drops blanks and repeats", () => {
-  expect(parseTags(" work, , books,work ,\u0001x")).toEqual(["work", "books", "x"]);
-  expect(parseTags("")).toEqual([]);
 });
 
 describe("dashboardUrl", () => {

@@ -143,7 +143,6 @@ export const TEST_PAGE: Resolved = {
     { lang: "de", name: "German", auto: true },
   ],
   suggestedName: "A concert.webm",
-  suggestedTags: ["music"],
   file: null,
 };
 
@@ -160,7 +159,6 @@ export const TEST_FILE: Resolved = {
   audio: null,
   subtitles: [],
   suggestedName: "file.bin",
-  suggestedTags: [],
   file: {
     host: "files.example",
     sizeBytes: 5_000_000,
@@ -350,7 +348,6 @@ export const startJobs = (layer: Layer.Layer<Jobs>) => {
 /** A job request with nothing optional set. */
 export const request = (url: string, extra: Partial<CreateJob> = {}): CreateJob => ({
   url,
-  tags: [],
   cookies: [],
   ...extra,
 });

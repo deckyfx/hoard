@@ -662,6 +662,29 @@
     }
   }
 
+  .categories {
+    & .c-tile {
+      inline-size: 3.5rem;
+    }
+    & .c-name {
+      inline-size: 24%;
+      overflow-wrap: anywhere;
+    }
+    & tbody :is(td, th) {
+      padding-block: 0.5rem;
+    }
+    & .c-extensions {
+      overflow-wrap: anywhere;
+    }
+    & .c-folder {
+      inline-size: 24%;
+      overflow-wrap: anywhere;
+    }
+    & .c-actions {
+      inline-size: 6.5rem;
+    }
+  }
+
   /* A waiting download's number, and the handle it is dragged by. */
   .queue-cell {
     display: inline-flex;
@@ -738,15 +761,6 @@
 
     & .sep {
       color: light-dark(#cbd5e1, #475569);
-    }
-  }
-
-  .tag {
-    color: light-dark(#475569, #cbd5e1);
-
-    &::before {
-      content: "#" / "";
-      color: light-dark(#94a3b8, #64748b);
     }
   }
 
@@ -1130,6 +1144,35 @@
     /* No hover on a card: the main action is always there. */
     & .row-action {
       opacity: 1;
+    }
+  }
+
+  .categories tbody tr {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "tile name actions"
+      "tile extensions extensions"
+      "tile folder folder";
+
+    & .c-tile {
+      grid-area: tile;
+      align-self: start;
+    }
+    & .c-name {
+      grid-area: name;
+    }
+    & .c-extensions {
+      grid-area: extensions;
+    }
+    & .c-folder {
+      grid-area: folder;
+    }
+    & .c-actions {
+      grid-area: actions;
+    }
+    & .c-folder::before {
+      content: attr(data-label) ": ";
+      color: light-dark(#64748b, #94a3b8);
     }
   }
 

@@ -114,7 +114,6 @@ describe("creating a job", () => {
     const { repository, engine, start, create } = setup();
     const jobs = start();
     const job = await create(jobs, "a.bin", {
-      tags: [" anime ", "anime", ""],
       referer: "http://files.example/page",
       userAgent: "Chrome",
       cookies: [cookie("files.example", "session", "s3cr3t-value")],
@@ -137,10 +136,8 @@ describe("creating a job", () => {
       "sizeBytes",
       "speedBps",
       "state",
-      "tags",
       "url",
     ]);
-    expect(job.tags).toEqual(["anime"]);
     expect(job.fileName).toBe("_.._etc_pass wd");
 
     const stored = repository.records.get(job.id);

@@ -32,7 +32,6 @@ export const LIMITS = {
   requestBytes: 1024 * 1024,
   /** All cookie fields of one job together, in UTF-8 bytes. */
   cookieBytes: 64 * 1024,
-  tagLength: 64,
   fileNameLength: 255,
   /** Jobs that are queued, running or paused. */
   unfinishedJobs: 500,
@@ -147,7 +146,6 @@ export const Job = Schema.Struct({
   /** Name in the download folder; `null` until the engine picks one. */
   fileName: Schema.NullOr(Schema.String),
   state: JobState,
-  tags: Schema.Array(Schema.String),
   /** A category's id, told from the file's name until a person chose one. */
   category: Schema.String,
   /** The folder a finished file is in, inside the download folder; empty for that folder itself. */
@@ -203,7 +201,6 @@ export const CreateJob = Schema.Struct({
   /** Only for `ytdlp`, which takes {@link DEFAULT_MEDIA} when it is absent; `auto` takes that too. */
   media: Schema.optionalKey(Media),
   fileName: Schema.optionalKey(Schema.String),
-  tags: Schema.Array(Schema.String),
   /** A category's id, which then stays; when absent the file's name says. */
   category: Schema.optionalKey(Schema.String),
   referer: Schema.optionalKey(Schema.String),

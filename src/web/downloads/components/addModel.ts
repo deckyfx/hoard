@@ -8,7 +8,6 @@ import { UiSchema, Validation } from "effect/ui";
 import { Job, LIMITS, Media } from "../../../domain/Job.ts";
 import { Resolved } from "../../../domain/Resolve.ts";
 import { TAKE_FIELDS } from "../../../ui/takeModel.ts";
-import { parseTags } from "../list.ts";
 
 /** Rules of the add form. */
 export const AddValidation = Validation.make(
@@ -30,21 +29,12 @@ export const AddValidation = Validation.make(
         ],
       ],
     },
-    tags: {
-      rules: [
-        [(text) => parseTags(text).length <= 32, "At most 32 tags"],
-        [
-          (text) => parseTags(text).every((tag) => tag.length <= LIMITS.tagLength),
-          `Each tag at most ${LIMITS.tagLength} characters`,
-        ],
-      ],
-    },
   },
   { mode: "onBlur" },
 );
 
 /** The fields of the add form. */
-export const FieldName = Schema.Literals(["url", "fileName", "tags"]);
+export const FieldName = Schema.Literals(["url", "fileName"]);
 
 /** Step 1 asks for the address; step 2 shows what it is and what to take from it. */
 export const AddStep = Schema.Literals(["address", "details"]);
@@ -63,6 +53,7 @@ export const AddFormMessage = UiSchema.TaggedEnum({
   /** A height the page offers, or `null` for the best when it names none. */
   ChoseHeight: { height: Schema.NullOr(Schema.Finite) },
   ToggledSubtitle: { lang: Schema.String, auto: Schema.Boolean },
+  ChoseCategory: { category: Schema.String },
   /** The download button on step 2. */
   SubmittedForm: {},
   SucceededAddJob: { job: Job },

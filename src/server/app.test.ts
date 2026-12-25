@@ -5,7 +5,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import { createApp } from "./app.ts";
 import { TEST_KEY, testRuntime } from "./testing.ts";
 
-const job = { url: "https://example.com/a.iso", tags: ["iso"], cookies: [] };
+const job = { url: "https://example.com/a.iso", cookies: [] };
 
 /** An Eden client over a fresh in-memory app, signed with `key`. */
 const client = (key?: string) =>

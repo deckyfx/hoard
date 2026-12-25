@@ -6,6 +6,8 @@ import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import type { ApiError } from "../../../domain/ApiError.ts";
 import type { Job } from "../../../domain/Job.ts";
 import { beforeForDrop, beforeForStep } from "../../../domain/queue.ts";
+import { categoriesOf, ListCategories } from "../../categories/queries/ListCategories.ts";
+import { CategoriesApi } from "../../categories/services/CategoriesApi.ts";
 import { ListKeys } from "../../keys/queries/ListKeys.ts";
 import { KeysApi } from "../../keys/services/KeysApi.ts";
 import { AppRoute, DownloadsRoute } from "../../routes.ts";
@@ -30,14 +32,16 @@ import {
   MoveJob,
   RefreshJobs,
   RemoveJob,
+  SetCategory,
 } from "../commands.ts";
-import { inView, matchesSearch, summarize, totalSpeed, viewInfo } from "../list.ts";
+import { isShown, matchesSearch, shownInfo, summarize, totalSpeed } from "../list.ts";
 import { ListJobs } from "../queries/ListJobs.ts";
 import { drifted, held, jobsOf, shownNow, tickedOf, toggleAll, toggleRow } from "../selection.ts";
 import { JobsApi } from "../services/JobsApi.ts";
 import { nextSort, sortAnnouncement, sortOf, sortSearch } from "../sort.ts";
 import { banners } from "../views/Banners.ts";
 import { type BulkFacts, clearListButton, selectionBar } from "../views/BulkActions.ts";
+import { categoryDialog } from "../views/CategoryDialog.ts";
 import { compactSort } from "../views/CompactSort.ts";
 import { removeDialog } from "../views/RemoveDialog.ts";
 import { listContent, listFacts, listStatus } from "../views/ListBody.ts";
@@ -98,6 +102,7 @@ export const DownloadsNoDeps = Html.component({
   queries: {
     jobs: { query: ListJobs, args: () => ({}), onChange: lostSession },
     keys: { query: ListKeys, args: () => ({}), onChange: lostSession },
+    categories: { query: ListCategories, args: () => ({}), onChange: lostSession },
     // The status bar shows the speed limit.
     settings: { query: GetSettings, args: () => ({}) },
   },
@@ -118,9 +123,9 @@ export const DownloadsNoDeps = Html.component({
         query: (query) => (matchesSearch(job, query) ? query : ""),
         announcement: `Added ${jobName(job)}.`,
       }).run(focusAdd);
-      return inView($.props.route.search.view, job.state)
+      return isShown($.props.route.search, job)
         ? next
-        : next.run(patch($.props.route, { view: undefined }));
+        : next.run(patch($.props.route, { view: undefined, category: undefined }));
     },
     // A single row's action: its reply goes to the row and the single banner, never a batch.
     ClickedControl: ($, { id, action }) =>
@@ -294,6 +299,36 @@ export const DownloadsNoDeps = Html.component({
         : $.model.menuFor === id
           ? $.evolve({ menuFor: null })
           : $.model,
+    ClickedCategory: ($, { id }) => {
+      const job = jobsOf($.queries.jobs).find((one) => one.id === id);
+      return job === undefined
+        ? $.model
+        : $.evolve({ categorizing: () => ({ id, category: job.category }), menuFor: null });
+    },
+    ChoseCategory: ($, { category }) =>
+      $.evolve({ categorizing: (open) => (open === null ? null : { ...open, category }) }),
+    ClosedCategoryDialog: ($) =>
+      $.model.categorizing === null ? $.model : $.evolve({ categorizing: null }),
+    SubmittedCategory: ($) => {
+      const { categorizing } = $.model;
+      const job = jobsOf($.queries.jobs).find(({ id }) => id === categorizing?.id);
+      const category = categoriesOf($.queries.categories)?.find(
+        ({ id }) => id === categorizing?.category,
+      );
+      const next = $.evolve({ categorizing: null, actionError: null, announcement: "" });
+      return job === undefined || category === undefined
+        ? next
+        : next.run(
+            SetCategory.make({
+              id: job.id,
+              name: jobName(job),
+              folder: job.folder,
+              category: category.id,
+              categoryName: category.name,
+            }),
+          );
+    },
+    SucceededSetCategory: ($, { announcement }) => $.evolve({ announcement }),
     ClickedCopyLink: ($, { url, name }) =>
       $.evolve({ menuFor: null, announcement: "" }).run(CopyLink.make({ url, name })),
     CopiedLink: ($, { name }) => $.evolve({ announcement: `Copied the link of ${name}.` }),
@@ -330,7 +365,9 @@ export const DownloadsNoDeps = Html.component({
           ),
         ]),
   ],
-  head: ($) => [Head.title(viewInfo($.props.route.search.view).title)],
+  head: ($) => [
+    Head.title(shownInfo($.props.route.search, categoriesOf($.queries.categories)).title),
+  ],
   view: (h, model) => {
     const route = h.props.route;
     // None until the keys have loaded, so no job is marked as from a deleted key meanwhile.
@@ -338,7 +375,12 @@ export const DownloadsNoDeps = Html.component({
     const limit = Option.getOrNull(
       Option.map(AsyncResult.value(h.queries.settings), (settings) => settings.downloadSpeedLimit),
     );
-    const facts = listFacts(h.queries.jobs, route, model.query);
+    const categories = categoriesOf(h.queries.categories);
+    const sortsIntoFolders = Option.exists(
+      AsyncResult.value(h.queries.settings),
+      (settings) => settings.sortIntoFolders,
+    );
+    const facts = listFacts(h.queries.jobs, route, model.query, categories);
     const { jobs, info, shown } = facts;
     const ticked = tickedOf(shown, model.selected);
     const bulk: BulkFacts = { shown, ticked, pending: model.batch !== null };
@@ -387,7 +429,10 @@ export const DownloadsNoDeps = Html.component({
             model,
             route,
             keys,
-            (id) => h.isRunning(ControlJob, { id }) || h.isRunning(RemoveJob, { id }),
+            (id) =>
+              h.isRunning(ControlJob, { id }) ||
+              h.isRunning(RemoveJob, { id }) ||
+              h.isRunning(SetCategory, { id }),
           ),
         ),
       model.compact && (model.selecting || ticked.length > 0)
@@ -406,7 +451,7 @@ export const DownloadsNoDeps = Html.component({
       fab ? addFab(h) : null,
       AddForm(h, {
         key: "add",
-        props: { open: model.addOpen },
+        props: { open: model.addOpen, categories },
         onEmit: {
           Closed: () => DownloadsMessage.ClosedAddDialog(),
           Added: ({ job }) => DownloadsMessage.AddedJob({ job }),
@@ -414,6 +459,7 @@ export const DownloadsNoDeps = Html.component({
         },
       }),
       removeDialog(h, model.confirming),
+      categoryDialog(h, model.categorizing, facts.all, categories ?? [], sortsIntoFolders),
     );
   },
 });
@@ -426,10 +472,12 @@ export const Downloads = DownloadsNoDeps.pipe(
       ControlJob.layer,
       MoveJob.layer,
       RemoveJob.layer,
+      SetCategory.layer,
       RefreshJobs.layer,
     ).pipe(
       Layer.provide(JobsApi.layer),
       Layer.merge(ListKeys.layer.pipe(Layer.provide(KeysApi.layer))),
+      Layer.merge(ListCategories.layer.pipe(Layer.provide(CategoriesApi.layer))),
       Layer.merge(GetSettings.layer.pipe(Layer.provide(SettingsApi.layer))),
       Layer.merge(CopyLink.layer),
       Layer.merge(HoldTimer.layer),

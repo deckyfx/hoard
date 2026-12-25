@@ -36,7 +36,7 @@ type App = ReturnType<typeof createApp>;
 const login = (app: App, credentials: object = TEST_ADMIN, extra: Call = {}) =>
   call(app, "/api/login", { method: "POST", origin: TEST_ORIGIN, body: credentials, ...extra });
 
-const JOB = { url: "https://example.com/a.iso", tags: [], cookies: [] };
+const JOB = { url: "https://example.com/a.iso", cookies: [] };
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -513,7 +513,6 @@ describe("progress streams of a session", () => {
     media: null,
     fileName: null,
     state: "downloading",
-    tags: [],
     category: "other",
     folder: "",
     sizeBytes: null,
@@ -868,7 +867,6 @@ describe("progress streams and a second connection to the database", () => {
     media: null,
     fileName: null,
     state: "downloading",
-    tags: [],
     category: "other",
     folder: "",
     sizeBytes: null,

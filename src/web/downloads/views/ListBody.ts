@@ -5,6 +5,7 @@ import { AsyncResult } from "effect/reactivity";
 import type { ApiError } from "../../../domain/ApiError.ts";
 
 import type { ApiKeyInfo } from "../../../domain/ApiKey.ts";
+import type { Category } from "../../../domain/Category.ts";
 import { type Job, LIMITS } from "../../../domain/Job.ts";
 import { Notice } from "../../../ui/Notice.ts";
 import type { DownloadsRoute } from "../../routes.ts";
@@ -12,7 +13,7 @@ import { formatClock, formatSpeed } from "../../shared/format.ts";
 import { statusBar } from "../../shell/Panel.ts";
 import type { H, Model } from "../components/model.ts";
 import { formatLimit } from "../../settings/speedLimit.ts";
-import { countRunning, inView, type ViewInfo, viewInfo } from "../list.ts";
+import { countRunning, isShown, shownInfo, type ViewInfo } from "../list.ts";
 import { shownIn } from "../selection.ts";
 import { sortJobs, sortOf } from "../sort.ts";
 import { emptyState, jobTable, skeletonTable } from "./Table.ts";
@@ -26,6 +27,8 @@ export interface ListFacts {
   readonly all: ReadonlyArray<Job>;
   readonly inThisView: ReadonlyArray<Job>;
   readonly shown: ReadonlyArray<Job>;
+  /** `null` until they have loaded. */
+  readonly categories: ReadonlyArray<Category> | null;
   readonly info: ViewInfo;
   /** When the list shown was fetched; while the server is away, the last good one's. */
   readonly updatedAt: number | null;
@@ -38,8 +41,9 @@ export const listFacts = (
   result: AsyncResult.AsyncResult<ReadonlyArray<Job>, ApiError>,
   route: DownloadsRoute,
   query: string,
+  /** `null` until they have loaded. */
+  categories: ReadonlyArray<Category> | null,
 ): ListFacts => {
-  const { view } = route.search;
   const { sort, dir } = sortOf(route.search);
   const jobs = AsyncResult.value(result);
   const all = Option.getOrElse(jobs, () => []);
@@ -49,9 +53,10 @@ export const listFacts = (
       ? Option.map(AsyncResult.error(result), ({ reason }) => reason)
       : null,
     all,
-    inThisView: all.filter((job) => inView(view, job.state)),
-    shown: sortJobs(shownIn(all, view, query), sort, dir),
-    info: viewInfo(view),
+    inThisView: all.filter((job) => isShown(route.search, job)),
+    shown: sortJobs(shownIn(all, route.search, query), sort, dir),
+    categories,
+    info: shownInfo(route.search, categories),
     updatedAt: AsyncResult.isSuccess(result)
       ? result.timestamp
       : AsyncResult.isFailure(result)
@@ -104,7 +109,7 @@ export const listContent = (
                 h,
                 "noMatch",
                 `No downloads match “${model.query.trim()}”.`,
-                "Search looks in file names, hosts, tags and who added them.",
+                "Search looks in file names, hosts and who added them.",
                 "clear",
               )
             : jobTable(h, facts, model, route, keys, busy),

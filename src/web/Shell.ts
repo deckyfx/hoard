@@ -3,8 +3,11 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 
+import { CategoriesPage } from "./categories/components/CategoriesPage.ts";
+import { categoriesOf, ListCategories } from "./categories/queries/ListCategories.ts";
+import { CategoriesApi } from "./categories/services/CategoriesApi.ts";
 import { Downloads } from "./downloads/components/Downloads.ts";
-import { countByView, totalSpeed } from "./downloads/list.ts";
+import { countByCategory, countByView, totalSpeed } from "./downloads/list.ts";
 import { ListJobs, POLL_INTERVAL } from "./downloads/queries/ListJobs.ts";
 import { JobsApi } from "./downloads/services/JobsApi.ts";
 import { GetHealth } from "./health/queries/GetHealth.ts";
@@ -177,6 +180,7 @@ export const ShellNoDeps = Html.component({
     health: { query: GetHealth, args: () => ({}) },
     jobs: { query: ListJobs, args: () => ({}), onChange: lostSession },
     keys: { query: ListKeys, args: () => ({}), onChange: lostSession },
+    categories: { query: ListCategories, args: () => ({}), onChange: lostSession },
     settings: { query: GetSettings, args: () => ({}), onChange: lostSession },
   },
   // History brings nothing back: the theme, the sidebar and the speed card follow the choices
@@ -291,7 +295,14 @@ export const ShellNoDeps = Html.component({
     const { route, username } = h.props;
     const jobs = AsyncResult.value(h.queries.jobs);
     const keys = AsyncResult.value(h.queries.keys);
+    const perCategory = Option.map(jobs, countByCategory);
     const counts = {
+      categories: Option.isNone(perCategory)
+        ? null
+        : (categoriesOf(h.queries.categories)?.map((category) => ({
+            ...category,
+            count: perCategory.value.get(category.id) ?? 0,
+          })) ?? null),
       views: Option.getOrNull(Option.map(jobs, countByView)),
       keys: Option.getOrNull(Option.map(keys, (all) => all.length)),
     };
@@ -383,6 +394,7 @@ export const ShellNoDeps = Html.component({
               Speed: speedPage,
               // The old address shows the page too, until the app replaces it.
               SpeedLimit: speedPage,
+              Categories: () => CategoriesPage(h, { key: "categories", onEmit: pageEvents }),
               Tools: () => ToolsPage(h, { key: "tools", onEmit: pageEvents }),
               About: () => AboutPage(h, { key: "about", onEmit: settingsEvents }),
               // The app shows the wizard before it ever draws the shell for this route.
@@ -422,6 +434,7 @@ export const Shell = ShellNoDeps.pipe(
       SignOut.layer.pipe(Layer.provide(SessionApi.layer)),
       GetHealth.layer.pipe(Layer.provide(HealthApi.layer)),
       ListJobs.layer.pipe(Layer.provide(JobsApi.layer)),
+      ListCategories.layer.pipe(Layer.provide(CategoriesApi.layer)),
       ListKeys.layer.pipe(Layer.provide(KeysApi.layer)),
       Layer.mergeAll(GetSettings.layer, SaveSettings.layer).pipe(Layer.provide(SettingsApi.layer)),
       SavePrefs.layer,

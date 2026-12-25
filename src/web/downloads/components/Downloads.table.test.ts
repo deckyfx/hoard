@@ -63,37 +63,26 @@ describe("Downloads: the table", () => {
         }),
     ));
 
-  test("tiles each file by its kind", () =>
+  test("tiles each file by its category", () =>
     play({ jobs: EVERY_STATE }, (_, page) =>
       Effect.gen(function* () {
         yield* eventually(
-          page.expect(inRow("done.pdf", role("img", { name: "Document" }))).toExist(),
+          page.expect(inRow("done.pdf", role("img", { name: "Documents" }))).toExist(),
         );
         yield* page.expect(inRow("paused.mkv", role("img", { name: "Video" }))).toExist();
-        yield* page.expect(inRow("queued.zip", role("img", { name: "Archive" }))).toExist();
-        yield* page.expect(inRow("ubuntu.iso", role("img", { name: "Disc image" }))).toExist();
+        yield* page.expect(inRow("queued.zip", role("img", { name: "Compressed" }))).toExist();
+        yield* page.expect(inRow("ubuntu.iso", role("img", { name: "Compressed" }))).toExist();
       }),
     ));
 
-  test("says which key added a job, and its tags", () =>
-    play(
-      {
-        jobs: [
-          ...EVERY_STATE,
-          job({ id: "tagged", fileName: "tagged.mp3", tags: ["music", "live"] }),
-        ],
-      },
-      (_, page) =>
-        Effect.gen(function* () {
-          yield* eventually(
-            page.expect(inRow("ubuntu.iso", Locator.text("from laptop"))).toExist(),
-          );
-          yield* page.expect(inRow("ubuntu.iso", Locator.text("files.example.com"))).toExist();
-          yield* page.expect(inRow("paused.mkv", Locator.text("from desktop"))).toExist();
-          yield* page.expect(inRow("done.pdf", Locator.text("from dashboard"))).toExist();
-          yield* page.expect(inRow("tagged.mp3", Locator.text("music"))).toExist();
-          yield* page.expect(inRow("tagged.mp3", Locator.text("live"))).toExist();
-        }),
+  test("says which key added a job", () =>
+    play({ jobs: EVERY_STATE }, (_, page) =>
+      Effect.gen(function* () {
+        yield* eventually(page.expect(inRow("ubuntu.iso", Locator.text("from laptop"))).toExist());
+        yield* page.expect(inRow("ubuntu.iso", Locator.text("files.example.com"))).toExist();
+        yield* page.expect(inRow("paused.mkv", Locator.text("from desktop"))).toExist();
+        yield* page.expect(inRow("done.pdf", Locator.text("from dashboard"))).toExist();
+      }),
     ));
 
   test("names the key of a job whose key was deleted, and says it was", () =>
@@ -212,7 +201,8 @@ describe("Downloads: views", () => {
           .toBeAbsent()
           .keepPending("jobs")
           .keepPending("keys")
-          .keepPending("settings");
+          .keepPending("settings")
+          .keepPending("categories");
       }).pipe(Effect.scoped),
     ));
 });
@@ -236,25 +226,20 @@ describe("Downloads: quiet rows", () => {
       }),
     ));
 
-  test("the meta line is one run: host · who added it · tags · error", () =>
-    play(
-      { jobs: [...EVERY_STATE, job({ id: "t", fileName: "t.mp3", tags: ["music", "live"] })] },
-      (_, page) =>
-        Effect.gen(function* () {
-          const meta = (name: string) => inRow(name, Locator.className("meta"));
-          yield* eventually(
-            page.expect(meta("ubuntu.iso")).toHaveText("files.example.com · from laptop"),
-          );
-          yield* page
-            .expect(meta("t.mp3"))
-            .toHaveText("files.example.com · from dashboard · music, live");
-          yield* page
-            .expect(meta("t.mp3"))
-            .toHaveAttribute("title", "files.example.com · from dashboard · #music, #live");
-          yield* page
-            .expect(meta("failed.bin"))
-            .toHaveText("files.example.com · The server answered 404");
-        }),
+  test("the meta line is one run: host · who added it · error", () =>
+    play({ jobs: EVERY_STATE }, (_, page) =>
+      Effect.gen(function* () {
+        const meta = (name: string) => inRow(name, Locator.className("meta"));
+        yield* eventually(
+          page.expect(meta("ubuntu.iso")).toHaveText("files.example.com · from laptop"),
+        );
+        yield* page
+          .expect(meta("done.pdf"))
+          .toHaveAttribute("title", "files.example.com · from dashboard");
+        yield* page
+          .expect(meta("failed.bin"))
+          .toHaveText("files.example.com · The server answered 404");
+      }),
     ));
 });
 

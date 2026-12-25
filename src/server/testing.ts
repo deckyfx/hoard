@@ -313,7 +313,6 @@ const fakeJobs = Layer.sync(Jobs, () => {
           media: input.engine === "ytdlp" ? (input.media ?? DEFAULT_MEDIA) : null,
           fileName: input.fileName ?? null,
           state: "queued",
-          tags: input.tags,
           category: input.category ?? "other",
           folder: "",
           sizeBytes: null,

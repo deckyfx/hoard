@@ -24,7 +24,6 @@ export const jobs = sqliteTable("jobs", {
   engine: text("engine").$type<JobEngine>().notNull().default("aria2"),
   /** What a `ytdlp` job takes, as JSON; `null` for `aria2` and an unsettled `auto`. */
   media: text("media", { mode: "json" }).$type<Media>(),
-  tags: text("tags", { mode: "json" }).$type<ReadonlyArray<string>>().notNull(),
   /** A category's id. Without a foreign key: deleting one moves its jobs to `other` first. */
   category: text("category").notNull().default("other"),
   /** A person chose the category, so finding out the file's name does not change it. */

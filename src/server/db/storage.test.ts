@@ -57,7 +57,6 @@ const record = (id: string, fields: Partial<JobRecord> = {}): JobRecord => ({
   media: null,
   fileName: null,
   state: "queued",
-  tags: ["a", "b"],
   category: "documents",
   categoryChosen: true,
   folder: "Documents",
@@ -901,7 +900,6 @@ describe("migrations", () => {
     expect(paused).toMatchObject({
       doneBytes: 4,
       sizeBytes: 10,
-      tags: ["t"],
       // Told from its name, b.bin; its file is not moved.
       category: "programs",
       categoryChosen: false,
@@ -961,7 +959,7 @@ describe("migrations", () => {
     sqlite.close();
   });
 
-  test("give downloads from before categories the one their name says", async () => {
+  test("give downloads from the release with tags the category their name says", async () => {
     const old = await olderDatabase(7);
     const insert = old.query(
       `INSERT INTO jobs (id, url, file_name, state, engine, media, tags, done_bytes, speed_bps, created_at)

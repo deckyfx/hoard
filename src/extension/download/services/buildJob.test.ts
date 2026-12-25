@@ -5,13 +5,13 @@ import { buildJob, siteRequest } from "./buildJob.ts";
 
 const FILE = { engine: "aria2", media: null } as const;
 
-test("sends the confirmed name and tags with cookies, referer and user agent", () => {
+test("sends the confirmed name and category with cookies, referer and user agent", () => {
   expect(
-    buildJob(PENDING, { fileName: " q3.pdf ", tags: "work, pdf" }, FILE, [COOKIE], "UA"),
+    buildJob(PENDING, { fileName: " q3.pdf ", category: "documents" }, FILE, [COOKIE], "UA"),
   ).toEqual({
     url: "https://files.example.com/get/report.pdf",
     fileName: "q3.pdf",
-    tags: ["work", "pdf"],
+    category: "documents",
     cookies: [COOKIE],
     userAgent: "UA",
     referer: "https://example.com/",
@@ -19,21 +19,22 @@ test("sends the confirmed name and tags with cookies, referer and user agent", (
   });
 });
 
-test("leaves out an empty name and a referer that may not be sent", () => {
+test("leaves out an empty name, a category left to the server and a referer that may not be sent", () => {
   const job = buildJob(
     { ...PENDING, url: "http://files.example.com/a" },
-    { fileName: "  ", tags: "" },
+    { fileName: "  ", category: null },
     FILE,
     [],
     "UA",
   );
 
   expect("fileName" in job).toBe(false);
+  expect("category" in job).toBe(false);
   expect("referer" in job).toBe(false);
 });
 
 test("refers as the frame the link is in, unless the frame has no address", () => {
-  const confirmed = { fileName: "", tags: "" };
+  const confirmed = { fileName: "", category: null };
   const framed = { ...PENDING, frameUrl: "https://files.example.com/embed?v=1" };
   const blank = { ...PENDING, frameUrl: "about:blank" };
 
@@ -61,18 +62,30 @@ test("a page is looked up without its fragment, its own origin as the referer", 
 test("a page's job carries its engine, and the choices only for yt-dlp", () => {
   const media = { kind: "audio", maxHeight: null } as const;
   expect(
-    buildJob(PAGE, { fileName: "Song.m4a", tags: "music" }, { engine: "ytdlp", media }, [], "UA"),
+    buildJob(
+      PAGE,
+      { fileName: "Song.m4a", category: "music" },
+      { engine: "ytdlp", media },
+      [],
+      "UA",
+    ),
   ).toEqual({
     url: "https://www.youtube.com/watch?v=abc",
     referer: "https://www.youtube.com/",
     userAgent: "UA",
     cookies: [],
-    tags: ["music"],
+    category: "music",
     engine: "ytdlp",
     media,
     fileName: "Song.m4a",
   });
-  const file = buildJob(PAGE, { fileName: "", tags: "" }, { engine: "aria2", media }, [], "UA");
+  const file = buildJob(
+    PAGE,
+    { fileName: "", category: null },
+    { engine: "aria2", media },
+    [],
+    "UA",
+  );
   expect(file).toMatchObject({ engine: "aria2" });
   expect(file).not.toHaveProperty("media");
   expect(file).not.toHaveProperty("fileName");

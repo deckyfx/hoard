@@ -6,7 +6,9 @@
 import { Option, Schema } from "effect";
 
 import type { ApiKeyInfo } from "../../domain/ApiKey.ts";
+import type { Category } from "../../domain/Category.ts";
 import { DASHBOARD, isFinished, isRunning, type Job, type JobState } from "../../domain/Job.ts";
+import { CATEGORY_LOOK } from "../../ui/categoryLook.ts";
 import type { IconName } from "../../ui/icons.ts";
 import { formatBytes } from "../shared/format.ts";
 import { jobHost, jobName } from "../shared/parts.ts";
@@ -74,6 +76,46 @@ export const inView = (view: DownloadsView, state: JobState): boolean => {
   }
 };
 
+/** What the address picks: a view, and one category of it or every one. */
+export interface Shown {
+  readonly view: DownloadsView;
+  readonly category?: string | undefined;
+}
+
+/** Whether a job shows for what the address picks. */
+export const isShown = ({ view, category }: Shown, job: Pick<Job, "state" | "category">): boolean =>
+  inView(view, job.state) && (category === undefined || job.category === category);
+
+/**
+ * How what the address picks is named and drawn: a category by its own name.
+ *
+ * @param categories - `null` while they are not known.
+ */
+export const shownInfo = (
+  { view, category }: Shown,
+  categories: ReadonlyArray<Category> | null,
+): ViewInfo => {
+  if (category === undefined) return viewInfo(view);
+  const found = categories?.find(({ id }) => id === category);
+  const name = found?.name ?? (categories === null ? "Category" : "Deleted category");
+  return {
+    view,
+    label: name,
+    title: name,
+    icon: CATEGORY_LOOK[found?.icon ?? "file"].icon,
+    empty: "No downloads in this category.",
+  };
+};
+
+/** How many jobs each category has, by its id. */
+export const countByCategory = (
+  jobs: ReadonlyArray<Pick<Job, "category">>,
+): ReadonlyMap<string, number> => {
+  const counts = new Map<string, number>();
+  for (const { category } of jobs) counts.set(category, (counts.get(category) ?? 0) + 1);
+  return counts;
+};
+
 /** How many jobs each view shows. */
 export const countByView = (
   jobs: ReadonlyArray<Pick<Job, "state">>,
@@ -128,14 +170,12 @@ export const sourceLabel = (
 
 /**
  * Whether a job matches what was typed in the search: every word must be in
- * its file name, host, tags or creator, ignoring case.
+ * its file name, host or creator, ignoring case.
  */
 export const matchesSearch = (job: Job, query: string): boolean => {
   const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
-  const haystack = [jobName(job), jobHost(job), ...job.tags, job.createdBy ?? ""]
-    .join("\n")
-    .toLocaleLowerCase();
+  const haystack = [jobName(job), jobHost(job), job.createdBy ?? ""].join("\n").toLocaleLowerCase();
   return words.every((word) => haystack.includes(word));
 };
 
@@ -165,13 +205,3 @@ export const totalSpeed = (jobs: ReadonlyArray<Job>): number =>
  */
 export const hasProgress = (job: Pick<Job, "state" | "doneBytes">): boolean =>
   isRunning(job.state) || job.state === "done" || job.doneBytes > 0;
-
-/** Splits what was typed in the tags field: comma separated, trimmed, without blanks or repeats. */
-export const parseTags = (text: string): ReadonlyArray<string> => [
-  ...new Set(
-    text
-      .split(",")
-      .map((tag) => tag.trim())
-      .filter(Boolean),
-  ),
-];

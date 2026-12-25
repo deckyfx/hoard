@@ -134,15 +134,3 @@ export const pickTarget = (
   if (srcUrl === undefined || !isDownloadable(srcUrl)) return linkUrl;
   return suggestFileName(linkUrl) === "" ? srcUrl : linkUrl;
 };
-
-/** Splits comma separated tags, without blanks or repeats. At most 32. */
-export const parseTags = (text: string): ReadonlyArray<string> =>
-  [
-    ...new Set(
-      cleanText(text)
-        .split(",")
-        .map((tag) => tag.trim()),
-    ),
-  ]
-    .filter((tag) => tag !== "")
-    .slice(0, 32);

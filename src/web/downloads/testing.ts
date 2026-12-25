@@ -26,8 +26,8 @@ export const button = (name: string) => role("button", { name });
 export const address = role("textbox", { name: "Address" });
 /** The add dialog's file name field. */
 export const fileName = role("textbox", { name: "File name" });
-/** The add dialog's tags field. */
-export const tags = role("textbox", { name: "Tags (optional)" });
+/** The add dialog's category. */
+export const category = role("combobox", { name: "Category" });
 /** The search field. */
 export const search = role("searchbox", { name: "Search downloads" });
 /** The add dialog. */

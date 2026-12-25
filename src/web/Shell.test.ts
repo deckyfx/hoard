@@ -76,6 +76,30 @@ describe("Shell: the sidebar", () => {
       }),
     ));
 
+  test("lists the categories that have downloads, each a list of its own", () =>
+    run({ jobs: EVERY_STATE, url: "/?sort=name&dir=asc" }, () =>
+      Effect.gen(function* () {
+        const page = yield* mountApp;
+        const inSidebar = (name: string | RegExp) => Locator.inside(sidebar, link(name));
+        yield* eventually(
+          page
+            .expect(inSidebar("Compressed 2"))
+            .toHaveAttribute("href", "/?category=compressed&sort=name&dir=asc"),
+        );
+        yield* page.expect(inSidebar(/^Music/)).toBeAbsent();
+        yield* follow("/?category=compressed");
+        yield* eventually(page.expect(role("heading", { name: "Compressed", level: 1 })).toExist());
+        yield* page.expect(inSidebar("Compressed 2")).toHaveAttribute("aria-current", "page");
+        // The views are every category's, so none is current.
+        yield* page.expect(inSidebar("All 5")).toHaveAttribute("aria-current", false);
+        yield* page.expect(Locator.and(Locator.tag("tr"), Locator.attr("data-id"))).toHaveCount(2);
+        // One without downloads shows while it is open.
+        yield* follow("/?category=music");
+        yield* eventually(page.expect(inSidebar("Music 0")).toExist());
+        yield* page.expect(Locator.text("No downloads in this category.")).toExist();
+      }),
+    ));
+
   test("the keys page is in the shell, with New key as its main action", () =>
     run({ jobs: EVERY_STATE, url: "/keys" }, () =>
       Effect.gen(function* () {
@@ -127,6 +151,7 @@ describe("Shell: the settings area and the speed limit", () => {
         );
         for (const [section, name, href] of [
           ["General", "Speed & queue", "/settings/speed"],
+          ["General", "Categories", "/settings/categories"],
           ["Access", "API keys 2", "/keys"],
           ["System", "Tools", "/settings/tools"],
           ["System", "About", "/settings/about"],
@@ -668,6 +693,25 @@ describe("Shell: saves of the settings", () => {
           ),
         );
         yield* eventually(page.expect(button("Limit: 1 MiB/s")).toExist());
+      }),
+    ));
+
+  test("Apply waits for a limit still being saved from the speed card", () =>
+    run({ jobs: EVERY_STATE, url: "/settings/speed" }, (server) =>
+      Effect.gen(function* () {
+        const page = yield* mountApp;
+        yield* eventually(page.expect(button("Limit: Off")).toExist());
+        server.state.slow.set("/api/settings", 300);
+        yield* page.click(button("Limit: Off"));
+        yield* page.click(role("menuitemradio", { name: "1 MiB/s" }));
+        yield* page.click(button("Apply to running downloads now"));
+        yield* eventually(
+          Effect.sync(() => expect(server.requests).toContain("POST /api/settings/apply")),
+        );
+        expect(server.requests).toContain("PATCH /api/settings");
+        expect(server.requests.indexOf("PATCH /api/settings")).toBeLessThan(
+          server.requests.indexOf("POST /api/settings/apply"),
+        );
       }),
     ));
 });

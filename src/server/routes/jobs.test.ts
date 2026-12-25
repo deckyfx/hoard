@@ -27,7 +27,6 @@ const job: Job = {
   media: null,
   fileName: null,
   state: "paused",
-  tags: [],
   category: "other",
   folder: "",
   sizeBytes: null,
@@ -100,7 +99,6 @@ describe("request limits", () => {
           },
           body: JSON.stringify({
             url: "https://example.com/a",
-            tags: [],
             cookies: Array.from({ length: count }, (_, i) => ({
               domain: "example.com",
               path: "/",
@@ -136,13 +134,16 @@ describe("request limits", () => {
       hostOnly: true,
     };
 
-    test("adds a job from the url alone, with no tags", async () => {
+    test("adds a job from the url alone, which the server sorts", async () => {
       const response = await create({ url: "https://example.com/a" });
       expect(response.status).toBe(200);
-      expect(await response.json()).toMatchObject({ url: "https://example.com/a", tags: [] });
+      expect(await response.json()).toMatchObject({
+        url: "https://example.com/a",
+        category: "other",
+      });
     });
 
-    test("hands Jobs.create empty lists, not missing ones, and leaves given lists alone", async () => {
+    test("hands Jobs.create an empty list of cookies, not a missing one, and no category nobody named", async () => {
       const received: unknown[] = [];
       const runtime = ManagedRuntime.make(
         Layer.mergeAll(
@@ -178,39 +179,31 @@ describe("request limits", () => {
       try {
         expect((await send({ url: "https://example.com/a" })).status).toBe(200);
         expect(
-          (await send({ url: "https://example.com/a", tags: ["iso"], cookies: [cookie] })).status,
+          (await send({ url: "https://example.com/a", category: "music", cookies: [cookie] }))
+            .status,
         ).toBe(200);
       } finally {
         await runtime.dispose();
       }
-      expect(received[0]).toMatchObject({ url: "https://example.com/a", tags: [], cookies: [] });
+      expect(received[0]).toMatchObject({ url: "https://example.com/a", cookies: [] });
       expect(received[0]).not.toHaveProperty("category");
-      expect(received[1]).toMatchObject({ tags: ["iso"], cookies: [cookie] });
+      expect(received[1]).toMatchObject({ category: "music", cookies: [cookie] });
     });
 
-    test("still takes tags and cookies when they are sent", async () => {
+    test("takes a category and cookies when they are sent", async () => {
       const response = await create({
         url: "https://example.com/a",
-        tags: ["iso"],
+        category: "music",
         cookies: [cookie],
       });
       expect(response.status).toBe(200);
-      expect(await response.json()).toMatchObject({ tags: ["iso"] });
+      expect(await response.json()).toMatchObject({ category: "music" });
     });
 
-    test("takes a category, and leaves it out of the job core's hands when nobody names one", async () => {
+    test("checks the category and the cookies it is given", async () => {
       const url = "https://example.com/a";
-      const chosen = await create({ url, category: "music" });
-      expect(await chosen.json()).toMatchObject({ category: "music" });
       expect((await create({ url, category: "x".repeat(65) })).status).toBe(422);
       expect((await create({ url, category: ["music"] })).status).toBe(422);
-    });
-
-    test("still checks the tags and the cookies it is given", async () => {
-      const url = "https://example.com/a";
-      expect((await create({ url, tags: ["x".repeat(65)] })).status).toBe(422);
-      expect((await create({ url, tags: "iso" })).status).toBe(422);
-      expect((await create({ url, tags: Array(33).fill("t") })).status).toBe(422);
       expect((await create({ url, cookies: [{ ...cookie, name: "a\nb" }] })).status).toBe(422);
       expect((await create({ url, cookies: [{ name: "sid" }] })).status).toBe(422);
       expect((await create({ url, cookies: Array(501).fill(cookie) })).status).toBe(422);
@@ -267,7 +260,7 @@ describe("request limits", () => {
       expect((await extra.json()).media).toEqual(media);
     });
 
-    test("applies the cookie size limit when tags are left out", async () => {
+    test("applies the cookie size limit to a job with nothing else", async () => {
       const big = Array.from({ length: 9 }, (_, i) => ({
         ...cookie,
         name: `c${i}`,
@@ -275,17 +268,6 @@ describe("request limits", () => {
       }));
       expect((await create({ url: "https://example.com/a", cookies: big })).status).toBe(400);
     });
-  });
-
-  test("refuses long tags", async () => {
-    const response = await createApp(testRuntime()).handle(
-      new Request("http://localhost/api/jobs", {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${TEST_KEY}` },
-        body: JSON.stringify({ url: "https://example.com/a", tags: ["x".repeat(65)], cookies: [] }),
-      }),
-    );
-    expect(response.status).toBe(422);
   });
 });
 
@@ -297,8 +279,7 @@ describe("looking an address up", () => {
     const app = createApp(testRuntime());
     const page = await resolve(app, { url: "https://www.youtube.com/watch?v=abc" });
     expect(page.status).toBe(200);
-    // The page's category, and its site's name.
-    expect(await page.json()).toEqual({ ...TEST_PAGE, suggestedTags: ["music", "youtube"] });
+    expect(await page.json()).toEqual(TEST_PAGE);
     const admin = await resolve(
       app,
       { url: "https://files.example/a.zip" },

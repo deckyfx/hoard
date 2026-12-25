@@ -19,9 +19,9 @@ describe("toggleRow and toggleAll", () => {
 
 describe("shownIn and tickedOf", () => {
   test("the view and the search decide what is shown; only shown rows count as ticked", () => {
-    const shown = shownIn(EVERY_STATE, "unfinished", "");
+    const shown = shownIn(EVERY_STATE, { view: "unfinished" }, "");
     expect(shown.every((one) => one.state !== "done")).toBe(true);
-    const named = shownIn(EVERY_STATE, "all", "ubuntu");
+    const named = shownIn(EVERY_STATE, { view: "all" }, "ubuntu");
     expect(named.map((one) => one.id)).toEqual(
       EVERY_STATE.filter((one) => one.fileName?.includes("ubuntu")).map((one) => one.id),
     );

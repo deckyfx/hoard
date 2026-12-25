@@ -117,7 +117,6 @@ describe("what a lookup answers", () => {
         { lang: "de", name: "German", auto: true },
       ],
       suggestedName: "A song  (live).webm",
-      suggestedTags: [],
       file: null,
     });
   });
@@ -174,7 +173,7 @@ describe("what a lookup answers", () => {
         },
         "https://x.example/v",
       ),
-    ).toMatchObject({ audio: { bytes: null, ext: "m4a" }, suggestedTags: ["music"] });
+    ).toMatchObject({ audio: { bytes: null, ext: "m4a" } });
   });
 
   test("each height's size is what the download would pick: H.264 first, with the best AAC", () => {

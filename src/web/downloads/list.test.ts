@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import { BUILT_IN_CATEGORIES } from "../../domain/Category.ts";
 import { Option } from "effect";
 
 import type { JobState } from "../../domain/Job.ts";
@@ -7,10 +8,13 @@ import { EVERY_STATE, job } from "../testing.ts";
 import {
   allows,
   countByView,
+  countByCategory,
   countRunning,
   inView,
+  isShown,
   matchesSearch,
-  parseTags,
+  shownInfo,
+  type Shown,
   sourceLabel,
   summarize,
   totalSpeed,
@@ -59,19 +63,17 @@ describe("allows", () => {
 });
 
 describe("matchesSearch", () => {
-  const tagged = job({
+  const song = job({
     id: "a",
     url: "https://cdn.example.org/x/Song%20One.mp3",
-    tags: ["Music"],
     createdBy: "laptop",
   });
-  test("looks in the name, host, tags and creator, ignoring case, every word", () => {
-    expect(matchesSearch(tagged, "")).toBe(true);
-    expect(matchesSearch(tagged, "song one")).toBe(true);
-    expect(matchesSearch(tagged, "CDN.example")).toBe(true);
-    expect(matchesSearch(tagged, "music")).toBe(true);
-    expect(matchesSearch(tagged, "laptop song")).toBe(true);
-    expect(matchesSearch(tagged, "laptop video")).toBe(false);
+  test("looks in the name, host and creator, ignoring case, every word", () => {
+    expect(matchesSearch(song, "")).toBe(true);
+    expect(matchesSearch(song, "song one")).toBe(true);
+    expect(matchesSearch(song, "CDN.example")).toBe(true);
+    expect(matchesSearch(song, "laptop song")).toBe(true);
+    expect(matchesSearch(song, "laptop video")).toBe(false);
   });
 });
 
@@ -162,10 +164,31 @@ describe("summaries", () => {
   });
 });
 
-describe("parseTags", () => {
-  test("splits on commas, trims, drops blanks and repeats", () => {
-    expect(parseTags(" linux, iso ,linux,, ")).toEqual(["linux", "iso"]);
-    expect(parseTags("")).toEqual([]);
+describe("what the address picks", () => {
+  const jobs = [
+    job({ id: "a", fileName: "a.mkv", state: "done" }),
+    job({ id: "b", fileName: "b.mkv" }),
+    job({ id: "c", fileName: "c.pdf" }),
+  ];
+
+  test("a category narrows its view, and is counted over every view", () => {
+    const ids = (shown: Shown) => jobs.filter((one) => isShown(shown, one)).map(({ id }) => id);
+    expect(ids({ view: "all" })).toEqual(["a", "b", "c"]);
+    expect(ids({ view: "all", category: "video" })).toEqual(["a", "b"]);
+    expect(ids({ view: "finished", category: "video" })).toEqual(["a"]);
+    expect([...countByCategory(jobs)]).toEqual([
+      ["video", 2],
+      ["documents", 1],
+    ]);
+  });
+
+  test("a category is titled by its name, also before it is known and once it is deleted", () => {
+    const title = (category: string, known: typeof BUILT_IN_CATEGORIES | null) =>
+      shownInfo({ view: "all", category }, known).title;
+    expect(title("video", BUILT_IN_CATEGORIES)).toBe("Video");
+    expect(title("video", null)).toBe("Category");
+    expect(title("gone", BUILT_IN_CATEGORIES)).toBe("Deleted category");
+    expect(shownInfo({ view: "finished" }, null).title).toBe("Finished");
   });
 });
 

@@ -114,7 +114,6 @@ const toJob = (record: JobRecord | ListedJob): Job => ({
   media: record.media,
   fileName: record.fileName,
   state: record.state,
-  tags: record.tags,
   category: record.category,
   folder: record.folder,
   sizeBytes: record.sizeBytes,
@@ -742,7 +741,6 @@ export const jobCoreLayer = (
               media,
               fileName,
               state: "queued",
-              tags: [...new Set(input.tags.map((tag) => tag.trim()).filter(Boolean))],
               // Until its file is named, the address says as much as there is to go by.
               category:
                 input.category ??

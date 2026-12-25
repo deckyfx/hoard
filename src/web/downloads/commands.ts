@@ -109,6 +109,48 @@ export class MoveJob extends Command.Service<MoveJob>()("downloads/MoveJob", {
   );
 }
 
+/** What to say once a job is in another category, and where its file went if that changed. */
+const categorizedText = (job: Job, before: string, name: string, category: string): string => {
+  const said = `Put ${name} in ${category}.`;
+  if (job.state !== "done" || job.folder === before) return said;
+  return `${said} Its file is in ${job.folder === "" ? "the download folder" : `the folder ${job.folder}`} now.`;
+};
+
+/** Puts a job in another category. A finished one's file goes along. The list refetches after it. */
+export class SetCategory extends Command.Service<SetCategory>()("downloads/SetCategory", {
+  args: {
+    id: Schema.String,
+    /** What to call the job. */
+    name: Schema.String,
+    /** The folder its file is in now. */
+    folder: Schema.String,
+    category: Schema.String,
+    /** What to call the category. */
+    categoryName: Schema.String,
+  },
+  group: ["id"],
+  success: DownloadsMessage,
+  invalidates: () => [ListJobs],
+}) {
+  /** Runs through {@link JobsApi}. */
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* JobsApi;
+      return ({ id, name, folder, category, categoryName }) =>
+        api.setCategory(id, category).pipe(
+          Effect.match({
+            onSuccess: (job) =>
+              DownloadsMessage.SucceededSetCategory({
+                announcement: categorizedText(job, folder, name, categoryName),
+              }),
+            onFailure: ({ status, reason }) =>
+              DownloadsMessage.FailedControlJob({ id, batch: null, status, reason }),
+          }),
+        );
+    }),
+  );
+}
+
 /**
  * Removes a job: an unfinished one is stopped and its partial files deleted; a
  * finished one keeps its file unless `deleteFile`. The answer says what

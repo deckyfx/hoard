@@ -57,6 +57,13 @@
       "when": 1798177483968,
       "tag": "0007_categories",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1798180246475,
+      "tag": "0008_drop_tags",
+      "breakpoints": true
     }
   ]
 }
