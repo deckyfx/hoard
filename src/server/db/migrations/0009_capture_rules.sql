@@ -1,0 +1,1 @@
+ALTER TABLE `settings` ADD `capture_rules` text;

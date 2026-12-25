@@ -16,10 +16,11 @@ import { dirname, join } from "node:path";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { migrate } from "drizzle-orm/bun-sqlite/migrator";
 import { Cause, Effect, Exit, Logger, Option } from "effect";
-import { BUILT_IN_CATEGORIES } from "../../domain/Category.ts";
 import { TestClock } from "effect/testing";
 
 import { LoginFailed } from "../../domain/Auth.ts";
+import { DEFAULT_CAPTURE_RULES } from "../../domain/captureMatch.ts";
+import { BUILT_IN_CATEGORIES } from "../../domain/Category.ts";
 import { SPEED_LIMIT } from "../../domain/Settings.ts";
 import { hashSecret } from "../auth/secret.ts";
 import { Admins } from "../ports/Admins.ts";
@@ -477,6 +478,22 @@ describe("Settings", () => {
     // One row only, by the table's own rule.
     expect(() => sqlite.run("INSERT INTO settings (id) VALUES (2)")).toThrow();
     sqlite.close();
+  });
+
+  test("keep the capture rules tidied across reopen, apart from the rest", async () => {
+    expect(await run(Settings.use((settings) => settings.captureRules))).toEqual(
+      DEFAULT_CAPTURE_RULES,
+    );
+    await run(
+      Settings.use((settings) =>
+        settings.setCaptureRules({ ...DEFAULT_CAPTURE_RULES, fileTypes: [".ZIP", "zip"] }),
+      ),
+    );
+    await run(Settings.use((settings) => settings.set({ simultaneousDownloads: 4 })));
+    expect(await run(Settings.use((settings) => settings.captureRules))).toEqual({
+      ...DEFAULT_CAPTURE_RULES,
+      fileTypes: ["zip"],
+    });
   });
 
   test("refuse a stored limit out of bounds, as a defect, rather than hand it to aria2", async () => {

@@ -7,6 +7,9 @@ import packageJson from "../../package.json" with { type: "json" };
 const source = import.meta.dir;
 const out = join(source, "../../dist/extension");
 
+/** Scripts the service worker puts into pages. */
+const CONTENT = ["content/clicks.ts"];
+
 /** Files copied as they are. The manifest is written below, with the release's version. */
 const STATIC = [
   "download/index.html",
@@ -42,6 +45,20 @@ const results = [
     minify: true,
   }),
 ];
+
+// Scripts that run in pages are classic ones: no modules, and nothing shared.
+for (const file of CONTENT) {
+  results.push(
+    await Bun.build({
+      entrypoints: [join(source, file)],
+      root: source,
+      outdir: out,
+      target: "browser",
+      format: "iife",
+      minify: true,
+    }),
+  );
+}
 
 const failed = results.filter((result) => !result.success);
 if (failed.length > 0) {

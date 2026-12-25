@@ -19,6 +19,7 @@ import {
   type SetupDone,
   type SetupKeyWrong,
 } from "../../domain/Auth.ts";
+import type { CaptureRulesRefused } from "../../domain/Capture.ts";
 import type { CategoryNotFound, CategoryRefused } from "../../domain/Category.ts";
 import type { FileRefused, InvalidJobState, JobNotFound, UrlRefused } from "../../domain/Job.ts";
 import type { LookupBusy, LookupFailed } from "../../domain/Resolve.ts";
@@ -66,6 +67,7 @@ export type Failure =
   | FileRefused
   | CategoryNotFound
   | CategoryRefused
+  | CaptureRulesRefused
   | InvalidQuery
   | UrlRefused
   | LookupFailed
@@ -103,6 +105,7 @@ const STATUS = {
   ToolBusy: 409,
   ToolVersionChanged: 409,
   EjsEngineUnavailable: 409,
+  CaptureRulesRefused: 422,
   InvalidUsername: 422,
   InvalidPassword: 422,
   InvalidQuery: 422,
@@ -164,6 +167,7 @@ const describe = (failure: Failure): string => {
       return `Not possible while the job is ${failure.state}`;
     case "FileRefused":
     case "CategoryRefused":
+    case "CaptureRulesRefused":
       return failure.reason;
     case "CategoryNotFound":
       return "No such category";

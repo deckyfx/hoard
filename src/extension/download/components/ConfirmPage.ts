@@ -63,6 +63,10 @@ export const ConfirmPageMessage = UiSchema.TaggedEnum({
     subtitleFiles: Schema.Array(Schema.String),
   },
   ClickedOpenSettings: {},
+  ClickedGiveBack: {},
+  /** Chrome has it, and the window is closing. */
+  SucceededGiveBack: {},
+  FailedGiveBack: { reason: Schema.String },
   SucceededAddPage: { jobId: Schema.String },
   FailedAddPage: {
     reason: Schema.String,
@@ -159,6 +163,33 @@ export class AddPage extends Command.Service<AddPage>()("extension/AddPage", {
   );
 }
 
+/** Lets Chrome download what was taken over from it, and closes the window. */
+export class GiveBack extends Command.Service<GiveBack>()("extension/GiveBack", {
+  args: { pendingId: Schema.String, url: Schema.String },
+  success: ConfirmPageMessage,
+}) {
+  /** Runs over the browser. */
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const downloads = yield* PendingDownloads;
+      const page = yield* ExtensionPage;
+      return ({ pendingId, url }) =>
+        Effect.gen(function* () {
+          yield* page.saveInBrowser(url);
+          yield* Effect.ignore(downloads.remove(pendingId));
+          yield* page.close;
+          return ConfirmPageMessage.SucceededGiveBack();
+        }).pipe(
+          Effect.catch(({ reason }) =>
+            Effect.succeed(
+              ConfirmPageMessage.FailedGiveBack({ reason: `Chrome did not take it: ${reason}` }),
+            ),
+          ),
+        );
+    }),
+  );
+}
+
 /** The step's Model: only what the user chose; the lookup's answer stays in its query. */
 const ConfirmPageModel = Schema.Struct({
   ...TAKE_FIELDS,
@@ -201,6 +232,8 @@ const Props = Schema.Struct({
   suggestedName: Schema.String,
   /** The separate subtitle files the page loaded with a stream. */
   subtitleFiles: Schema.Array(Schema.String),
+  /** Taken over from Chrome, which can have it back. */
+  caught: Schema.Boolean,
   configured: Schema.Boolean,
   cookieAccess: Schema.Boolean,
 });
@@ -237,6 +270,17 @@ const subtitleFilesChoice = (
     ),
   );
 };
+
+/** Chrome's way out, for a download that was taken over from it. */
+const giveBack = (h: Html.H<Message>, caught: boolean, disabled: boolean) =>
+  caught
+    ? button(h, {
+        kind: "text",
+        label: "Let Chrome download it",
+        softDisabled: disabled,
+        onClick: ConfirmPageMessage.ClickedGiveBack(),
+      })
+    : null;
 
 /** The form for what was looked up. */
 const form = (
@@ -308,7 +352,7 @@ const form = (
       // In sight while the choices scroll.
       h.div
         .class(
-          "sticky bottom-0 -mx-5 -mb-5 flex gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3 dark:border-slate-800 dark:bg-slate-950",
+          "sticky bottom-0 -mx-5 -mb-5 flex flex-wrap gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3 dark:border-slate-800 dark:bg-slate-950",
         )
         .children(
           button(h, {
@@ -321,6 +365,7 @@ const form = (
             busy: sending,
             className: "flex-1",
           }),
+          giveBack(h, props.caught, sending),
           button(h, {
             kind: "text",
             label: "Settings",
@@ -376,6 +421,12 @@ export const ConfirmPageNoDeps = Html.component({
           subtitleFiles,
         }),
       ),
+    ClickedGiveBack: ($) =>
+      $.evolve({ error: () => null }).run(
+        GiveBack.make({ pendingId: $.props.pendingId, url: $.props.url }),
+      ),
+    SucceededGiveBack: ($) => $.model,
+    FailedGiveBack: ($, { reason }) => $.evolve({ error: () => reason }),
     ClickedOpenSettings: ($) => $.run(OpenSettings.make()),
     SucceededAddPage: ($, { jobId }) => $.emit(ConfirmPageEvents.Added({ jobId })),
     FailedAddPage: ($, { reason, sentFiles }) =>
@@ -388,6 +439,7 @@ export const ConfirmPageNoDeps = Html.component({
     const failed = (reason: string) =>
       h.div.class("mt-5 space-y-3").children(
         Notice(h, "danger", { announce: true }).children(reason),
+        model.error === null ? null : Notice(h, "danger", { announce: true }).children(model.error),
         h.div.class("flex flex-wrap gap-2").children(
           button(h, {
             kind: "icon-text",
@@ -404,6 +456,7 @@ export const ConfirmPageNoDeps = Html.component({
                 onClick: ConfirmPageMessage.ClickedAsFile(),
               })
             : null,
+          giveBack(h, props.caught, h.isRunning(GiveBack)),
           button(h, {
             kind: "text",
             label: "Settings",
@@ -420,7 +473,14 @@ export const ConfirmPageNoDeps = Html.component({
       model.asFile
         ? form(h, model, props, unknownFile(props.suggestedName), categories, sending)
         : AsyncResult.matchWithError(h.queries.lookup, {
-            onInitial: () => waiting(h, "Looking it up… This can take up to a minute."),
+            // Chrome can have it back without waiting for the answer.
+            onInitial: () =>
+              h.div.children(
+                waiting(h, "Looking it up… This can take up to a minute."),
+                props.caught
+                  ? h.div.class("mt-3").children(giveBack(h, true, h.isRunning(GiveBack)))
+                  : null,
+              ),
             onError: ({ reason }) => failed(reason),
             onDefect: () => failed("Can't look the address up."),
             onSuccess: ({ value }) => form(h, model, props, value, categories, sending),
@@ -437,6 +497,7 @@ export const ConfirmPage = ConfirmPageNoDeps.pipe(
       ListCategories.layer,
       RetryLookup.layer,
       AddPage.layer,
+      GiveBack.layer,
       OpenSettings.layer,
     ).pipe(Layer.provide(JobsApi.layer)),
   ),

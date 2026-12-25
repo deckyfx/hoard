@@ -2,6 +2,8 @@
 import { treaty } from "@elysiajs/eden";
 import { Effect, Layer, Option, Redacted } from "effect";
 
+import type { CaptureRules } from "../domain/Capture.ts";
+import { DEFAULT_CAPTURE_RULES } from "../domain/captureMatch.ts";
 import type { Cookie } from "../domain/Job.ts";
 import { type App, createApp } from "../server/app.ts";
 import type { ApiRuntime } from "../server/routes/access.ts";
@@ -15,15 +17,12 @@ import {
   FeatureStore,
   HostAccess,
   PendingDownloads,
+  RulesStore,
   SettingsStore,
 } from "./shared/Browser.ts";
 import { clientConfig, HoardClient } from "./shared/HoardClient.ts";
-import {
-  type Features,
-  NO_FEATURES,
-  type PendingDownload,
-  type Settings,
-} from "./shared/Settings.ts";
+import { type Features, NO_FEATURES } from "./shared/featureModel.ts";
+import type { PendingDownload, Settings } from "./shared/Settings.ts";
 import { type FoundStream, offer } from "./shared/streams.ts";
 import { ALL_SITES } from "./shared/url.ts";
 
@@ -104,7 +103,9 @@ export interface Setup {
   /** The address of the tab the popup is over; `null` for a tab without one. */
   readonly tabUrl?: string | null;
   /** The automatic features turned on. */
-  readonly features?: Features;
+  readonly features?: Partial<Features>;
+  /** The capture rules saved. */
+  readonly rules?: CaptureRules;
   /** What the worker found on the tab's page. */
   readonly found?: ReadonlyArray<FoundStream>;
 }
@@ -127,7 +128,8 @@ export const testBrowser = ({
   pauseFails = false,
   pauseUnreadable = false,
   tabUrl = "https://www.youtube.com/watch?v=abc",
-  features = NO_FEATURES,
+  features = {},
+  rules = DEFAULT_CAPTURE_RULES,
   found = [],
 }: Setup = {}) => {
   const state = {
@@ -150,7 +152,13 @@ export const testBrowser = ({
     paused,
     /** Download windows opened, by the pending id each shows. */
     windows: [] as Array<string>,
-    features,
+    features: { ...NO_FEATURES, ...features },
+    rules,
+    /** Chrome lets the extension manage its downloads. */
+    downloadsAllowed: features.downloads === true,
+    /** Addresses given back to Chrome. */
+    savedInBrowser: [] as Array<string>,
+    closed: false,
     found,
   };
   const everySite = () => ALL_SITES.every((site) => state.granted.has(site));
@@ -185,14 +193,16 @@ export const testBrowser = ({
           () => (coverage && everySite()) || origins.every((origin) => state.granted.has(origin)),
         ),
       granted: Effect.sync(() => [...state.granted]),
-      request: (origins) =>
+      request: (origins, downloads = false) =>
         Effect.sync(() => {
           state.requested.push(origins);
           state.permissionCalls.push("request");
           const covered = coverage && everySite();
           if (grants && !covered) for (const origin of origins) state.granted.add(origin);
+          if (grants && downloads) state.downloadsAllowed = true;
           return grants;
         }),
+      removeDownloads: Effect.sync(() => void (state.downloadsAllowed = false)),
       remove: (origins) =>
         keepsAccess
           ? Effect.fail(new BrowserError({ reason: "Chrome could not remove the access" }))
@@ -221,6 +231,11 @@ export const testBrowser = ({
     Layer.succeed(FeatureStore, {
       load: Effect.sync(() => state.features),
       save: (next) => Effect.sync(() => void (state.features = next)),
+    }),
+    Layer.succeed(RulesStore, {
+      load: Effect.sync(() => state.rules),
+      save: (next) => Effect.sync(() => void (state.rules = next)),
+      clear: Effect.sync(() => void (state.rules = DEFAULT_CAPTURE_RULES)),
     }),
     Layer.succeed(ActiveTab, {
       found: Effect.sync(() => state.found),
@@ -274,6 +289,8 @@ export const testBrowser = ({
         state.settingsOpened += 1;
       }),
       openTab: (url) => Effect.sync(() => void state.tabs.push(url)),
+      saveInBrowser: (url) => Effect.sync(() => void state.savedInBrowser.push(url)),
+      close: Effect.sync(() => void (state.closed = true)),
       showsJob: (jobId) => Effect.sync(() => void state.shown.push(jobId)),
     }),
     // The real server app, called in memory; or nothing at all.

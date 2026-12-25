@@ -280,6 +280,7 @@ describe("Tools: in the dashboard", () => {
     ).toEqual([
       ["Speed & queue", "limit", false],
       ["Categories", "categories", false],
+      ["Browser capture", "download", false],
       ["API keys", "key", false],
       ["Tools", "tools", true],
       ["About", "about", false],

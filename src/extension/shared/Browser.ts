@@ -1,12 +1,21 @@
-import { Context, Effect, Layer, Option, Redacted, Schema } from "effect";
+import { Context, Effect, Layer, Option, Redacted, Schema, Struct } from "effect";
 
+import { CaptureRules } from "../../domain/Capture.ts";
+import { DEFAULT_CAPTURE_RULES } from "../../domain/captureMatch.ts";
 import type { Cookie } from "../../domain/Job.ts";
 import { selectCookies } from "./cookies.ts";
 import { confirmInWindow, partitionOf, storeOf } from "./handoffWindow.ts";
-import { FEATURES_KEY, PAUSED_KEY, pendingKey, SETTINGS_KEY, streamsKey } from "./keys.ts";
+import { type Features, NO_FEATURES } from "./featureModel.ts";
 import {
-  Features,
-  NO_FEATURES,
+  FEATURES_KEY,
+  PAUSED_KEY,
+  pendingKey,
+  RULES_KEY,
+  SETTINGS_KEY,
+  streamsKey,
+} from "./keys.ts";
+import {
+  Features as FeaturesSchema,
   type PartitionKey,
   PendingDownload,
   type Settings,
@@ -92,10 +101,13 @@ export class CaptureSwitch extends Context.Service<
   });
 }
 
+/** Features as stored: a version from before one was added knows nothing of it. */
+const StoredFeatures = FeaturesSchema.mapFields(Struct.map(Schema.optionalKey));
+
 /**
  * The automatic features. One counts as on when it is saved as on and Chrome
- * still grants all sites, which it needs: access can be taken back in Chrome's
- * own pages.
+ * still grants what it needs, all sites and for downloads their API: access can
+ * be taken back in Chrome's own pages.
  */
 export class FeatureStore extends Context.Service<
   FeatureStore,
@@ -108,13 +120,45 @@ export class FeatureStore extends Context.Service<
   static readonly layer = Layer.succeed(FeatureStore, {
     load: call(async () => {
       const items = await chrome.storage.local.get(FEATURES_KEY);
-      const saved = Schema.decodeUnknownOption(Features)(items[FEATURES_KEY]);
-      const { streams } = Option.getOrElse(saved, () => NO_FEATURES);
+      const stored = Schema.decodeUnknownOption(StoredFeatures)(items[FEATURES_KEY]);
+      const saved = { ...NO_FEATURES, ...Option.getOrNull(stored) };
+      const [sites, downloads] = await Promise.all([
+        chrome.permissions.contains({ origins: [...ALL_SITES] }),
+        chrome.permissions.contains({ permissions: ["downloads"] }),
+      ]);
       return {
-        streams: streams && (await chrome.permissions.contains({ origins: [...ALL_SITES] })),
+        ...saved,
+        streams: saved.streams && sites,
+        downloads: saved.downloads && sites && downloads,
       };
     }),
     save: (features) => call(() => chrome.storage.local.set({ [FEATURES_KEY]: features })),
+  });
+}
+
+/** The capture rules this browser applies: its own copy, so the server need not answer. */
+export class RulesStore extends Context.Service<
+  RulesStore,
+  {
+    /** The defaults until rules were saved or synced. */
+    readonly load: Effect.Effect<CaptureRules, BrowserError>;
+    save(rules: CaptureRules): Effect.Effect<void, BrowserError>;
+    /** Back to the defaults. */
+    readonly clear: Effect.Effect<void, BrowserError>;
+  }
+>()("extension/RulesStore") {
+  /** Implementation over `chrome.storage.local`, which the service worker reads. */
+  static readonly layer = Layer.succeed(RulesStore, {
+    load: call(() => chrome.storage.local.get(RULES_KEY)).pipe(
+      Effect.map((items) =>
+        Option.getOrElse(
+          Schema.decodeUnknownOption(CaptureRules)(items[RULES_KEY]),
+          () => DEFAULT_CAPTURE_RULES,
+        ),
+      ),
+    ),
+    save: (rules) => call(() => chrome.storage.local.set({ [RULES_KEY]: rules })),
+    clear: call(() => chrome.storage.local.remove(RULES_KEY)),
   });
 }
 
@@ -205,7 +249,13 @@ export class HostAccess extends Context.Service<
      * Asks the user. Chrome only allows this shortly after a click, so run it
      * before anything slow.
      */
-    request(origins: ReadonlyArray<string>): Effect.Effect<boolean, BrowserError>;
+    request(
+      origins: ReadonlyArray<string>,
+      /** Also ask to manage Chrome's downloads, in the same question. */
+      downloads?: boolean,
+    ): Effect.Effect<boolean, BrowserError>;
+    /** Gives back the right to manage Chrome's downloads, if it was given. */
+    readonly removeDownloads: Effect.Effect<void, BrowserError>;
     /** Gives access back. `false` when Chrome says it did not; it may also say `true` and keep it. */
     remove(origins: ReadonlyArray<string>): Effect.Effect<boolean, BrowserError>;
   }
@@ -216,7 +266,19 @@ export class HostAccess extends Context.Service<
     granted: call(() => chrome.permissions.getAll()).pipe(
       Effect.map((permissions) => permissions.origins ?? []),
     ),
-    request: (origins) => call(() => chrome.permissions.request({ origins: [...origins] })),
+    request: (origins, downloads = false) =>
+      call(() =>
+        chrome.permissions.request({
+          origins: [...origins],
+          ...(downloads ? { permissions: ["downloads"] } : {}),
+        }),
+      ),
+    removeDownloads: call(async () => {
+      const permissions: Array<"downloads"> = ["downloads"];
+      if (await chrome.permissions.contains({ permissions })) {
+        await chrome.permissions.remove({ permissions });
+      }
+    }),
     remove: (origins) => call(() => chrome.permissions.remove({ origins: [...origins] })),
   });
 }
@@ -278,6 +340,12 @@ export class ExtensionPage extends Context.Service<
     readonly openSettings: Effect.Effect<void, BrowserError>;
     /** Opens an address in a new tab, such as the dashboard. */
     openTab(url: string): Effect.Effect<void, BrowserError>;
+    /**
+     * Downloads an address with Chrome itself. As the extension starts it, the
+     * capture leaves it alone.
+     */
+    saveInBrowser(url: string): Effect.Effect<void, BrowserError>;
+    readonly close: Effect.Effect<void>;
     /** Makes a reload of this window show the job. */
     showsJob(jobId: string): Effect.Effect<void>;
   }
@@ -287,6 +355,8 @@ export class ExtensionPage extends Context.Service<
     userAgent: navigator.userAgent,
     openSettings: call(() => chrome.runtime.openOptionsPage()),
     openTab: (url) => call(() => chrome.tabs.create({ url })).pipe(Effect.asVoid),
+    saveInBrowser: (url) => call(() => chrome.downloads.download({ url })).pipe(Effect.asVoid),
+    close: Effect.sync(() => window.close()),
     showsJob: (jobId) =>
       Effect.sync(() => history.replaceState(null, "", `?job=${encodeURIComponent(jobId)}`)),
   }));

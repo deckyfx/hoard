@@ -9,6 +9,7 @@ import sql5 from "./migrations/0005_ejs_engine.sql" with { type: "text" };
 import sql6 from "./migrations/0006_queue.sql" with { type: "text" };
 import sql7 from "./migrations/0007_categories.sql" with { type: "text" };
 import sql8 from "./migrations/0008_drop_tags.sql" with { type: "text" };
+import sql9 from "./migrations/0009_capture_rules.sql" with { type: "text" };
 
 /** Drizzle's journal, in the order migrations apply. */
 export const embeddedJournal = journal;
@@ -24,4 +25,5 @@ export const embeddedSql: Readonly<Record<string, string>> = {
   "0006_queue": sql6,
   "0007_categories": sql7,
   "0008_drop_tags": sql8,
+  "0009_capture_rules": sql9,
 };

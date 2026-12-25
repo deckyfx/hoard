@@ -64,6 +64,13 @@
       "when": 1798180246475,
       "tag": "0008_drop_tags",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1798192227198,
+      "tag": "0009_capture_rules",
+      "breakpoints": true
     }
   ]
 }

@@ -42,7 +42,7 @@ export class GetHandoff extends Query.Service<GetHandoff>()("extension/GetHandof
             suggestedName:
               pending === null
                 ? ""
-                : pending.kind === "stream"
+                : pending.kind === "stream" || pending.caught === true
                   ? cleanText(pending.title ?? "")
                       .replace(/[/\\]/g, "_")
                       .trim()

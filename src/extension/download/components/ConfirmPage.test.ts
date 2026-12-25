@@ -344,3 +344,55 @@ describe("ConfirmPage", () => {
         }),
     ));
 });
+
+describe("A download taken over from Chrome", () => {
+  const CAUGHT = {
+    kind: "link",
+    url: "https://files.example.com/get?id=1",
+    pageUrl: "https://example.com/",
+    frameUrl: null,
+    storeId: "0",
+    partitionKey: null,
+    title: "report.pdf",
+    caught: true,
+  } as const;
+  const back = role("button", { name: "Let Chrome download it" });
+
+  test("can go back to Chrome", () =>
+    play({ pending: { p1: CAUGHT } }, ({ state }) =>
+      Effect.gen(function* () {
+        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+        yield* window.expect(download).toExist();
+        yield* window.click(back);
+        expect(state.savedInBrowser).toEqual([CAUGHT.url]);
+        expect(state.pending.size).toBe(0);
+        expect(state.closed).toBe(true);
+      }),
+    ));
+
+  test("keeps Chrome's name when it can't be looked up", () =>
+    play(
+      {
+        pending: { p1: CAUGHT },
+        lookup: fakeLookup(() =>
+          Effect.fail(new LookupFailed({ kind: "failed", reason: "No answer" })),
+        ),
+      },
+      () =>
+        Effect.gen(function* () {
+          const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+          yield* window.expect(back).toExist();
+          yield* window.click(role("button", { name: "Download as a file" }));
+          yield* window.expect(role("textbox", { name: "File name" })).toHaveValue("report.pdf");
+        }),
+    ));
+
+  test("a link sent by hand has no way back to Chrome", () =>
+    play({}, () =>
+      Effect.gen(function* () {
+        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+        yield* window.expect(download).toExist();
+        yield* window.expect(back).toBeAbsent();
+      }),
+    ));
+});

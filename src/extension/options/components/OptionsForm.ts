@@ -337,7 +337,7 @@ const actions = (
       // Always in the accessibility tree (`sr-only`, not `hidden`), so screen readers
       // hear what appears in it.
       h.p
-        .attr("role", "status")
+        .attrs({ role: "status", "aria-label": "Connection" })
         .class(
           SettingsNotice.match(notice, {
             Idle: () => "sr-only",

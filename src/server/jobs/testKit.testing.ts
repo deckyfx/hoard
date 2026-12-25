@@ -1,5 +1,6 @@
 import { Cause, Effect, Layer, ManagedRuntime, Option, Queue, Stream } from "effect";
 
+import { DEFAULT_CAPTURE_RULES } from "../../domain/captureMatch.ts";
 import { BUILT_IN_CATEGORIES, type Category } from "../../domain/Category.ts";
 import {
   type Cookie,
@@ -299,6 +300,8 @@ export const memorySettings = (initial: SettingsChange = {}) => {
       return control.ejsEngine;
     }),
     setEjsEngine: (engine) => Effect.sync(() => (control.ejsEngine = engine)),
+    captureRules: Effect.succeed(DEFAULT_CAPTURE_RULES),
+    setCaptureRules: () => Effect.die(new Error("The job core has no use for capture rules")),
   });
   return { control, layer };
 };

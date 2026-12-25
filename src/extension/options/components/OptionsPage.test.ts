@@ -3,6 +3,8 @@ import { Effect, Layer, Option, Redacted, type Scope } from "effect";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
+import { DEFAULT_CAPTURE_RULES } from "../../../domain/captureMatch.ts";
+import { Settings } from "../../../server/ports/Settings.ts";
 import { TEST_KEY, TEST_OTHER_KEY } from "../../../server/testing.ts";
 import { ALL_SITES } from "../../shared/url.ts";
 import { SAVED, testBrowser, type Setup } from "../../testing.ts";
@@ -15,7 +17,7 @@ const cookies = role("switch", { name: "Send cookies" });
 const streams = role("switch", { name: "Find streams" });
 const save = role("button", { name: "Save" });
 const testButton = role("button", { name: "Test connection" });
-const status = role("status");
+const status = role("status", { name: "Connection" });
 const reset = role("button", { name: "Reset to defaults" });
 
 /** The installed extension's version, as the entry module reads it from the manifest. */
@@ -506,6 +508,108 @@ describe("OptionsPage", () => {
         yield* page.expect(Locator.text("Not turned on", { exact: false })).toExist();
         yield* page.expect(streams).toBeChecked(false);
         expect(state.features.streams).toBe(false);
+      }),
+    ));
+});
+
+describe("Capture downloads", () => {
+  const downloads = role("switch", { name: "Capture downloads" });
+  const only = role("switch", { name: "Capture only with the key" });
+  const bypass = role("combobox", { name: "Bypass key" });
+
+  test("asks for sites and downloads at once, and gives both back", () =>
+    play({ settings: { ...SAVED, cookies: false }, granted: [] }, ({ state }) =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        yield* page.expect(bypass).toBeDisabled();
+        yield* page.click(downloads);
+        yield* page.expect(downloads).toBeChecked();
+        expect(state.requested).toEqual([ALL_SITES]);
+        expect(state.downloadsAllowed).toBe(true);
+        // Another feature joins, then this one goes: the sites stay, for the other.
+        yield* page.click(streams);
+        yield* page.expect(streams).toBeChecked();
+        yield* page.click(downloads);
+        yield* page.expect(downloads).toBeChecked(false);
+        expect(state.downloadsAllowed).toBe(false);
+        expect(ALL_SITES.every((site) => state.granted.has(site))).toBe(true);
+      }),
+    ));
+
+  test("only with the key needs a key", () =>
+    play({ features: { downloads: true } }, ({ state }) =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        yield* page.expect(bypass).toHaveValue("alt");
+        yield* page.click(only);
+        yield* page.expect(only).toBeChecked();
+        yield* page.change(bypass, "none");
+        yield* page.expect(only).toBeChecked(false);
+        yield* page.expect(only).toBeDisabled();
+        expect(state.features).toMatchObject({ bypassKey: "none", onlyWithKey: false });
+      }),
+    ));
+
+  test("a reset turns it off and forgets the rules", () =>
+    play(
+      { features: { downloads: true }, rules: { ...DEFAULT_CAPTURE_RULES, fileTypes: ["zip"] } },
+      ({ state }) =>
+        Effect.gen(function* () {
+          const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+          yield* page.click(reset);
+          yield* page.click(role("button", { name: "Reset" }));
+          yield* page.expect(status).toHaveText("Settings reset to defaults.");
+          yield* page.expect(downloads).toBeChecked(false);
+          expect(state.downloadsAllowed).toBe(false);
+          expect(state.rules).toEqual(DEFAULT_CAPTURE_RULES);
+        }),
+    ));
+});
+
+describe("Capture rules", () => {
+  const types = role("textbox", { name: "File types to capture" });
+  const said = role("status", { name: "Capture rules" });
+  const sync = role("button", { name: "Sync from Hoard" });
+
+  test("are changed here, for this browser", () =>
+    play({}, ({ state }) =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        yield* page.type(types, "zip !");
+        yield* page.click(role("button", { name: "Save rules" }));
+        yield* page.expect(Locator.text('"!" is not a file extension, such as zip.')).toExist();
+        expect(state.rules).toEqual(DEFAULT_CAPTURE_RULES);
+        yield* page.type(types, "zip .rar");
+        yield* page.click(role("button", { name: "Save rules" }));
+        yield* page.expect(said).toHaveText("Saved in this browser.");
+        expect(state.rules.fileTypes).toEqual(["zip", "rar"]);
+        yield* page.expect(types).toHaveValue("ZIP RAR");
+      }),
+    ));
+
+  test("Sync from Hoard copies the server's", () =>
+    play({ rules: { ...DEFAULT_CAPTURE_RULES, fileTypes: ["zip"] } }, ({ state, runtime }) =>
+      Effect.gen(function* () {
+        const kept = { ...DEFAULT_CAPTURE_RULES, fileTypes: ["iso"], minimumKB: 100 };
+        yield* Effect.promise(() =>
+          runtime.runPromise(Settings.use((settings) => settings.setCaptureRules(kept))),
+        );
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        yield* page.expect(types).toHaveValue("ZIP");
+        yield* page.click(sync);
+        yield* page.expect(said).toHaveText("Copied from Hoard, and saved.");
+        expect(state.rules).toEqual(kept);
+        yield* page.expect(types).toHaveValue("ISO");
+      }),
+    ));
+
+  test("Sync from Hoard says why it could not, and keeps the rules", () =>
+    play({ settings: null }, ({ state }) =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        yield* page.click(sync);
+        yield* page.expect(said).toHaveText(/save the server address/);
+        expect(state.rules).toEqual(DEFAULT_CAPTURE_RULES);
       }),
     ));
 });

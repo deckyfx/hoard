@@ -40,14 +40,17 @@ describe("manifest", () => {
       "activeTab",
       "contextMenus",
       "cookies",
+      "scripting",
       "storage",
       "webRequest",
     ]);
-    // Sites are optional, asked for only when "Send cookies" or "Find streams" is
-    // turned on; without them `webRequest` sees nothing and adds no warning. It
+    // Sites are optional, asked for only when "Send cookies" or an automatic
+    // feature is turned on; without them `webRequest` sees nothing and adds no warning. It
     // can't be optional itself: Chrome delivers no events to a running extension
     // that is granted it later.
     expect(manifest).not.toHaveProperty("host_permissions");
+    // "Manage your downloads" is a warning of its own: asked for with "Capture downloads".
+    expect(manifest.optional_permissions).toEqual(["downloads"]);
   });
 
   test("the service worker offers both menu items, neither behind the pause switch", async () => {

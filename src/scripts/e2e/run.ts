@@ -73,6 +73,7 @@ interface JobRow {
 /** The part of the manifest the test edits. */
 interface Manifest {
   readonly host_permissions?: readonly string[];
+  readonly permissions: readonly string[];
 }
 
 /** A file of random bytes, so a shifted or repeated range is noticed. */
@@ -188,7 +189,7 @@ const configureExtension = async (
   await page.getByRole("button", { name: "Test connection" }).click();
   await page.getByRole("status").filter({ hasText: 'Connected as key "e2e"' }).waitFor();
   await page.getByRole("switch", { name: "Send cookies" }).check();
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await page.getByRole("status").filter({ hasText: "Settings saved." }).waitFor();
 };
 
@@ -224,6 +225,38 @@ const clickDownload = async (
 
 /** The subtitle file the stream's page loads. */
 const SUBTITLES = "WEBVTT\n\n00:00.000 --> 00:02.000\nHello\n";
+
+/**
+ * Copies the server's capture rules, turns "Capture downloads" on and clicks a
+ * plain link, as a person does. Returns the window Hoard opens for it.
+ */
+const takeOver = async (context: BrowserContext, base: string, library: string): Promise<Page> => {
+  const options = await context.newPage();
+  await options.goto(`${base}/options/index.html`);
+  const sync = options.getByRole("button", { name: "Sync from Hoard" });
+  await sync.click();
+  await options.getByRole("status").filter({ hasText: "Copied from Hoard" }).waitFor();
+  const capture = options.getByRole("switch", { name: "Capture downloads" });
+  await capture.click();
+  await options.getByRole("switch", { name: "Capture downloads", checked: true }).waitFor();
+  // Playwright saves downloads itself, past the extension; this gives them back to Chrome.
+  const session = await context.newCDPSession(options);
+  await session.send("Browser.setDownloadBehavior", { behavior: "default" });
+
+  const site = await context.newPage();
+  await site.goto(library);
+  const opened = context.waitForEvent("page", { timeout: 10_000 });
+  await site.getByRole("link", { name: "report" }).click();
+  const window = await opened;
+  await window.getByRole("button", { name: "Let Chrome download it" }).first().waitFor();
+  const left = await options.evaluate(() => chrome.downloads.search({}));
+  if (left.length > 0) fail(`Chrome kept the download: ${JSON.stringify(left)}`);
+  await site.close();
+  await capture.click();
+  await options.getByRole("switch", { name: "Capture downloads", checked: false }).waitFor();
+  await options.close();
+  return window;
+};
 
 /**
  * Turns "Find streams" on, opens a page that plays one, and downloads it from
@@ -448,11 +481,19 @@ const scenario = async (workdir: string, tools: Tools) => {
       manifestPath,
       JSON.stringify({
         ...manifest,
+        permissions: [...manifest.permissions, "downloads"],
+        optional_permissions: [],
         host_permissions: ["http://*/*", "https://*/*"],
       }),
     );
     // Playwright's own headless mode cannot load extensions; the new headless
     // mode can, hence `headless: false` plus the flag.
+    // Should Chrome save a file after all, it lands in the test's own folder.
+    mkdirSync(join(workdir, "profile/Default"), { recursive: true });
+    await Bun.write(
+      join(workdir, "profile/Default/Preferences"),
+      JSON.stringify({ download: { default_directory: join(workdir, "chrome-downloads") } }),
+    );
     context = await chromium.launchPersistentContext(join(workdir, "profile"), {
       executablePath: tools.chrome,
       headless: false,
@@ -830,6 +871,20 @@ const scenario = async (workdir: string, tools: Tools) => {
     if (partialJobs(downloads).includes(slowJob.id)) fail("the removed job left partial files");
     if (existsSync(join(downloads, "Programs/limited.bin"))) fail("the removed job left a file");
     step("removing a running job stops aria2 and deletes its partial files");
+
+    const caught = await takeOver(context, base, `${siteUrl}/library`);
+    await caught.getByRole("textbox", { name: "File name" }).fill("caught.bin");
+    await caught.getByRole("button", { name: "Start download" }).click();
+    await caught.getByRole("status").filter({ hasText: "Downloading" }).waitFor();
+    await caught.close();
+    const caughtJobs: Array<{ id: string; fileName: string | null }> = await fetch(
+      `${address}/api/jobs`,
+      { headers: asKey },
+    ).then((r) => r.json());
+    const caughtJob = caughtJobs.find((job) => job.fileName === "caught.bin");
+    if (caughtJob === undefined) fail("the download taken over from Chrome is no job");
+    else await remove(caughtJob.id, true);
+    step("a link clicked in Chrome is taken over, with the rules synced from the server");
 
     if (mediaSite === undefined) {
       note("skipped the streaming-site step: run src/scripts/fetch-tools.sh for yt-dlp and ffmpeg");

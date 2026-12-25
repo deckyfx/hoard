@@ -6,6 +6,7 @@ import type { LoginLimiter } from "./auth/limits.ts";
 import type { SetupKey } from "./auth/setup-key.ts";
 import { type ApiRuntime, makeAccess, type RouteOptions } from "./routes/access.ts";
 import { accountRoutes, sessionRoutes } from "./routes/auth.ts";
+import { captureReadRoute, captureRoutes } from "./routes/capture.ts";
 import { categoryListRoute, categoryRoutes } from "./routes/categories.ts";
 import { jobRoutes } from "./routes/jobs.ts";
 import { settingsRoutes } from "./routes/settings.ts";
@@ -34,6 +35,8 @@ export const createApp = (
       .use(accountRoutes(access))
       .use(jobRoutes(access))
       .use(categoryListRoute(access))
+      .use(captureReadRoute(access))
+      .use(captureRoutes(access))
       .use(categoryRoutes(access))
       .use(settingsRoutes(access))
       .use(toolRoutes(access))

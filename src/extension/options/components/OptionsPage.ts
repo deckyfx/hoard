@@ -13,6 +13,7 @@ import { brandMark, waiting } from "../../shared/parts.ts";
 import { ALL_SITES } from "../../shared/url.ts";
 import { versionsCard } from "../views/versions.ts";
 import { CaptureCard } from "./CaptureCard.ts";
+import { RulesCard } from "./RulesCard.ts";
 import { OptionsFormNoDeps, ResetSettings, SaveSettings, TestConnection } from "./OptionsForm.ts";
 
 /** The page's title, in the tab and as its heading. */
@@ -129,6 +130,7 @@ export const OptionsPageNoDeps = Html.component({
           onSuccess: ({ value }) => OptionsForm(h, { props: value }),
         }),
         CaptureCard(h, { props: {} }),
+        RulesCard(h, { props: {} }),
         versionsCard(h, h.id("about"), h.props.extensionVersion, connection),
       ),
     );

@@ -242,6 +242,22 @@ in memory and sends nothing to the server until you download one.
 - **Catch downloads automatically** in the popup pauses it and forgets what was found.
 - Protected streams (DRM) can't be downloaded.
 
+## Capturing Chrome's downloads
+
+In the extension's settings, **Capture downloads** opens the files you download in Chrome in Hoard's
+window instead. It is off until you turn it on; Chrome then asks to let Hoard access all sites and
+manage downloads. The window can hand a file back: **Let Chrome download it**.
+
+- **What to capture** lists file types, MIME types, a minimum size and sites that are left alone. The
+  same rules are in the dashboard, under **Settings → Browser capture**; **Sync from Hoard** copies
+  them to a browser, so several browsers can share them. A browser keeps its own copy, and changing
+  it there does not change the server's.
+- Hold the **Bypass key** (Alt at first) while clicking to let Chrome download the file, or turn on
+  **Capture only with the key** for the other way round.
+- Hoard asks for the file again by its address. Files a page builds itself, and answers to a form,
+  stay with Chrome. A file behind a login needs **Send cookies**.
+- **Catch downloads automatically** in the popup pauses it.
+
 ## End-to-end test
 
 `bun run e2e` drives the real thing: a headless Chromium loads the built
@@ -251,8 +267,8 @@ hand-over, pause, resume, a restart mid-download, a byte-for-byte match,
 removing a download from the extension's window, a refused 30 MB body without a key, key deletion closing a live
 stream while that key's download still completes intact, removing jobs with and
 without their files, a speed limit set through the settings API that reaches
-aria2 and slows the download (and turning it off and applying it), a stream found on
-a page and saved with its subtitles, and that no
+aria2 and slows the download (and turning it off and applying it), a download taken over
+from Chrome, a stream found on a page and saved with its subtitles, and that no
 cookie or key leaks into the server log.
 
 ```sh

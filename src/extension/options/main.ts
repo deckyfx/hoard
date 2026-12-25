@@ -1,7 +1,13 @@
 import { Effect, Layer } from "effect";
 import { BrowserHost } from "effect/ui/html";
 
-import { ExtensionPage, FeatureStore, HostAccess, SettingsStore } from "../shared/Browser.ts";
+import {
+  ExtensionPage,
+  FeatureStore,
+  HostAccess,
+  RulesStore,
+  SettingsStore,
+} from "../shared/Browser.ts";
 import { HoardClient } from "../shared/HoardClient.ts";
 import { OptionsPage } from "./components/OptionsPage.ts";
 
@@ -17,6 +23,7 @@ const Main = Layer.suspend(() =>
     Layer.mergeAll(
       SettingsStore.layer,
       FeatureStore.layer,
+      RulesStore.layer,
       HostAccess.layer,
       ExtensionPage.layer,
       HoardClient.layer,

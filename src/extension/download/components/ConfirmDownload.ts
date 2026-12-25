@@ -64,6 +64,7 @@ export const ConfirmDownloadNoDeps = Html.component({
               pendingId: h.props.pendingId,
               url: pending.url,
               kind: pending.kind ?? "link",
+              caught: pending.caught === true,
               subtitleFiles: pending.subtitles ?? [],
               suggestedName,
               configured,

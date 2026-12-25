@@ -1,5 +1,7 @@
 import { Schema } from "effect";
 
+import { BYPASS_KEYS, type Features as FeaturesModel } from "./featureModel.ts";
+
 /**
  * Where the server is, the key to use it, and whether cookies go with a
  * download. The key is redacted so it never shows up in message logs, devtools
@@ -48,10 +50,15 @@ export const PendingDownload = Schema.Struct({
    * cookie is sent.
    */
   partitionKey: Schema.NullOr(PartitionKey),
-  /** For a stream, the title of its page: the stream itself has no name. */
+  /**
+   * For a stream, the title of its page: the stream itself has no name. For a
+   * download taken over from Chrome, the name Chrome gave the file.
+   */
   title: Schema.optionalKey(Schema.String),
   /** For a stream, the separate subtitle files the page loaded. */
   subtitles: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Taken over from Chrome, which can have it back. */
+  caught: Schema.optionalKey(Schema.Boolean),
 });
 
 /** Decoded form of {@link PendingDownload}. */
@@ -59,12 +66,8 @@ export type PendingDownload = typeof PendingDownload.Type;
 
 /** The automatic features, each off until it is turned on in the settings. */
 export const Features = Schema.Struct({
-  /** Find the streams and subtitles a page loads. */
   streams: Schema.Boolean,
-});
-
-/** Decoded form of {@link Features}. */
-export type Features = typeof Features.Type;
-
-/** As on first use. */
-export const NO_FEATURES: Features = { streams: false };
+  downloads: Schema.Boolean,
+  bypassKey: Schema.Literals(BYPASS_KEYS),
+  onlyWithKey: Schema.Boolean,
+}) satisfies Schema.Schema<FeaturesModel>;
