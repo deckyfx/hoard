@@ -25,7 +25,7 @@ const lookFor = async ({ tab, url }: chrome.runtime.MessageSender): Promise<Butt
 };
 
 const press = async (src: string, sender: chrome.runtime.MessageSender): Promise<void> => {
-  const { tab, frameId = 0, url: frameUrl = "" } = sender;
+  const { tab, frameId = 0, documentId, url: frameUrl = "" } = sender;
   // Asked again: the button may be there from before it was turned off.
   if (tab?.id === undefined || (await lookFor(sender)) === null) return;
   const pageUrl = tab.url ?? "";
@@ -39,7 +39,8 @@ const press = async (src: string, sender: chrome.runtime.MessageSender): Promise
   if (!isDownloadable(target.url)) return;
   const [storeId, partitionKey] = await Promise.all([
     storeOf(tab.id),
-    partitionOf(tab.id, frameId),
+    // None once the frame shows another document than the one pressed in.
+    partitionOf(tab.id, frameId, documentId),
   ]);
   await confirmInWindow({
     ...target,

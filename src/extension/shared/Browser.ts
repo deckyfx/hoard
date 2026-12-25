@@ -205,7 +205,9 @@ export class ActiveTab extends Context.Service<
       if (tab?.id === undefined) return;
       // The worker writes the list, so it clears it too, after what it is writing now.
       const message: PageMessage = { clearStreams: tab.id };
-      await chrome.runtime.sendMessage(message);
+      if ((await chrome.runtime.sendMessage(message)) !== true) {
+        throw new Error("Chrome could not clear the list");
+      }
     }),
     sendStream: (url) =>
       call(async () => {

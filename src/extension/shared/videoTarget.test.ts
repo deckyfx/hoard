@@ -46,6 +46,12 @@ describe("videoTarget", () => {
       kind: "stream",
       stream: own,
     });
+    // The same address in two frames: the one whose frame was pressed, with its cookies.
+    const twin = stream(own.url);
+    expect(videoTarget(video({ frameId: 4 }), RULES, [twin, own])).toEqual({
+      kind: "stream",
+      stream: own,
+    });
     expect(videoTarget(video({ frameId: 9 }), RULES, [own, other])).toEqual({
       kind: "stream",
       stream: other,

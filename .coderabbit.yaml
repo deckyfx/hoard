@@ -124,7 +124,8 @@ reviews:
         site within a few milliseconds of the click, before its cookie partition is read,
         because Chrome's context menu data has no document id to bind the lookup to; a server
         change saved during a confirm, or while a job window is open, can send that confirm's
-        cookies, or the window's Pause and Cancel, to the new server; editing the address keeps
+        cookies, or the window's Pause and Cancel, to the new server, and leave a video's
+        subtitle files on another server than the video; editing the address keeps
         the old key, and Test connection sends it there, with Chrome's prompt naming the host. The
         settings page checks the saved server on open and after Save: health goes without the
         key, and a server that answers health gets the saved key on GET /api/me. The owner typed

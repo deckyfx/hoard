@@ -150,7 +150,12 @@ export const findStreams = (): void => {
   chrome.runtime.onMessage.addListener((message: PageMessage, sender, answer) => {
     // The extension's own pages only: a script in a page has a tab and a web address.
     if (!("clearStreams" in message) || sender.origin !== location.origin) return false;
-    enqueue(() => forgetStreams(message.clearStreams).finally(() => answer(true)));
+    enqueue(() =>
+      forgetStreams(message.clearStreams).then(
+        () => answer(true),
+        () => answer(false),
+      ),
+    );
     return true;
   });
   chrome.tabs.onRemoved.addListener((tabId) => enqueue(() => forget(tabId)));

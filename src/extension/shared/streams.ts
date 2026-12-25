@@ -94,12 +94,15 @@ export const subtitleFormat = (url: string, contentType: string | undefined): Su
   );
 };
 
-/** Adds an address once; past {@link MAX_FOUND} the list stays as it is. */
+/** Adds an address once for each frame that asked; past {@link MAX_FOUND} the list stays as it is. */
 export const addFound = <A extends FoundStream>(
   found: ReadonlyArray<A>,
   next: A,
 ): ReadonlyArray<A> =>
-  found.length >= MAX_FOUND || found.some(({ url }) => url === next.url) ? found : [...found, next];
+  found.length >= MAX_FOUND ||
+  found.some(({ url, frameId }) => url === next.url && frameId === next.frameId)
+    ? found
+    : [...found, next];
 
 /** Query fields a player changes while the video stays the same. */
 const POSITION_FIELDS = ["t", "time", "start", "time_continue"];
@@ -166,19 +169,25 @@ const PIECES = 3;
 /**
  * Sorts a tab's addresses. A player loads its stream's main address first and
  * then its qualities, from the same frame and host, so the first of each is
- * offered and the later ones are kept apart.
+ * offered and the later ones are kept apart. An address several frames asked
+ * for is offered once, as the first of them had it.
  */
 export const offer = (found: ReadonlyArray<FoundStream>): Offered => {
   const seen = new Set<string>();
+  const listed = new Set<string>();
   const streams: Array<FoundStream> = [];
   const others: Array<FoundStream> = [];
   for (const one of found) {
     if (one.kind === "subtitle") continue;
     const player = `${one.frameId} ${one.kind} ${new URL(one.url).host}`;
-    (seen.has(player) ? others : streams).push(one);
+    if (!listed.has(one.url)) (seen.has(player) ? others : streams).push(one);
+    listed.add(one.url);
     seen.add(player);
   }
-  const texts = found.filter(({ kind }) => kind === "subtitle");
+  const texts = found.filter(
+    ({ kind, url }, at) =>
+      kind === "subtitle" && found.findIndex((other) => other.url === url) === at,
+  );
   const paths = Map.groupBy(new Set(texts.map(({ url }) => pathOf(url))), levelled);
   return {
     streams,

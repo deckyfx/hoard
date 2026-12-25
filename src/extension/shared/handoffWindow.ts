@@ -62,12 +62,15 @@ export const streamHandoff = async (
   stream: FoundStream,
   found: ReadonlyArray<FoundStream>,
 ): Promise<PendingDownload> => {
+  // A subtitle several frames asked for goes with the stream's own frame.
+  const own = (one: FoundStream) => Number(one.frameId === stream.frameId);
+  const nearest = found.toSorted((a, b) => own(b) - own(a));
   const partition = (one: FoundStream) => partitionOf(tab.id, one.frameId, one.documentId);
   const [storeId, partitionKey, subtitles] = await Promise.all([
     storeOf(tab.id),
     partition(stream),
     Promise.all(
-      offer(found).subtitles.map(async (one) => ({
+      offer(nearest).subtitles.map(async (one) => ({
         url: one.url,
         format: one.format ?? "vtt",
         frameUrl: one.origin,

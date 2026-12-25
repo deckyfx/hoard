@@ -299,6 +299,8 @@ const form = (
   /** `null` when they could not be read: the server picks one then. */
   categories: ReadonlyArray<Category> | null,
   sending: boolean,
+  /** Chrome is taking it back, so it must not be sent as well. */
+  givingBack: boolean,
 ) => {
   const resolved = props.kind === "stream" ? namedAfterPage(found, props.suggestedName) : found;
   const media = mediaOf(model, resolved, props.url);
@@ -370,9 +372,10 @@ const form = (
             busyLabel: "Sending…",
             icon: "download",
             busy: sending,
+            disabled: givingBack,
             className: "flex-1",
           }),
-          giveBack(h, props.caught, sending || h.isRunning(GiveBack)),
+          giveBack(h, props.caught, sending || givingBack),
           button(h, {
             kind: "text",
             label: "Settings",
@@ -440,6 +443,7 @@ export const ConfirmPageNoDeps = Html.component({
   view: (h, model) => {
     const { props } = h;
     const sending = h.isRunning(AddPage);
+    const givingBack = h.isRunning(GiveBack);
     const categories = Option.getOrNull(AsyncResult.value(h.queries.categories));
     const failed = (reason: string) =>
       h.div.class("mt-5 space-y-3").children(
@@ -461,7 +465,7 @@ export const ConfirmPageNoDeps = Html.component({
                 onClick: ConfirmPageMessage.ClickedAsFile(),
               })
             : null,
-          giveBack(h, props.caught, h.isRunning(GiveBack)),
+          giveBack(h, props.caught, givingBack),
           button(h, {
             kind: "text",
             label: "Settings",
@@ -476,7 +480,7 @@ export const ConfirmPageNoDeps = Html.component({
             "Set the server address and API key in the settings first.",
           ),
       model.asFile
-        ? form(h, model, props, unknownFile(props.suggestedName), categories, sending)
+        ? form(h, model, props, unknownFile(props.suggestedName), categories, sending, givingBack)
         : AsyncResult.matchWithError(h.queries.lookup, {
             // Chrome can have it back without waiting for the answer.
             onInitial: () =>
@@ -489,13 +493,13 @@ export const ConfirmPageNoDeps = Html.component({
                         model.error === null
                           ? null
                           : Notice(h, "danger", { announce: true }).children(model.error),
-                        giveBack(h, true, h.isRunning(GiveBack)),
+                        giveBack(h, true, givingBack),
                       )
                   : null,
               ),
             onError: ({ reason }) => failed(reason),
             onDefect: () => failed("Can't look the address up."),
-            onSuccess: ({ value }) => form(h, model, props, value, categories, sending),
+            onSuccess: ({ value }) => form(h, model, props, value, categories, sending, givingBack),
           }),
     );
   },

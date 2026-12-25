@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, Layer, type Scope } from "effect";
 import { TestClock } from "effect/testing";
-import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
 import { LookupFailed } from "../../../domain/Resolve.ts";
@@ -9,6 +9,7 @@ import { fakeLookup, TEST_FILE, TEST_PAGE } from "../../../server/jobs/testKit.t
 import { Jobs } from "../../../server/ports/Jobs.ts";
 import { testRuntime } from "../../../server/testing.ts";
 import { COOKIE, PAGE, type Setup, testBrowser } from "../../testing.ts";
+import { ConfirmPageMessage, ConfirmPageNoDeps, GiveBack } from "./ConfirmPage.ts";
 import { DownloadWindow } from "./DownloadWindow.ts";
 
 const role = HtmlLocator.role;
@@ -432,6 +433,30 @@ describe("A download taken over from Chrome", () => {
         expect(state.savedInBrowser).toEqual([CAUGHT.url]);
         expect(state.pending.size).toBe(0);
         expect(state.closed).toBe(true);
+      }),
+    ));
+
+  test("can't be sent to Hoard while it goes back", () =>
+    play({}, () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ConfirmPageNoDeps, {
+          pendingId: "p1",
+          url: CAUGHT.url,
+          kind: "link",
+          suggestedName: CAUGHT.title,
+          subtitleFiles: [],
+          caught: true,
+          configured: true,
+          cookieAccess: true,
+        });
+        s.loaded("categories", []);
+        s.loaded("lookup", TEST_FILE);
+        s.expect(download).toHaveAttribute("disabled", false);
+        s.click(back);
+        s.expectExact(GiveBack.make({ pendingId: "p1", url: CAUGHT.url }));
+        s.expect(download).toBeDisabled();
+        s.resolve(GiveBack, ConfirmPageMessage.FailedGiveBack({ reason: "Chrome said no" }));
+        s.expect(download).toHaveAttribute("disabled", false);
       }),
     ));
 

@@ -337,11 +337,26 @@ const findStream = async (context: BrowserContext, base: string, url: string): P
     await site.goto(url);
     await site.locator("body[data-loaded]").waitFor();
     await site.bringToFront();
-    // The worker notes what it saw just after the page has it.
-    await site.waitForTimeout(500);
-    await popup.reload();
+  };
+  /** The popup reads the list once, and the worker writes it a little later: opens it until it shows `text`. */
+  const lists = async (text: string) => {
+    for (let tries = 0; tries < 20; tries += 1) {
+      await popup.reload();
+      const shown = popup.getByText(text).waitFor({ timeout: 500 });
+      if (
+        await shown.then(
+          () => true,
+          () => false,
+        )
+      )
+        return;
+    }
+    fail(`the popup never showed "${text}"`);
   };
   await visit();
+  // Nothing is to come, so there is only a while to wait.
+  await site.waitForTimeout(500);
+  await popup.reload();
   await popup.getByText("None found yet").waitFor();
   await popup.getByRole("switch", { name: "Catch downloads automatically" }).click();
   await popup
@@ -349,36 +364,32 @@ const findStream = async (context: BrowserContext, base: string, url: string): P
     .waitFor();
 
   await visit();
-  await popup.getByText("Other addresses (1)").waitFor();
+  await lists("Other addresses (1)");
   await popup.getByRole("button", { name: "Clear", exact: true }).click();
   await popup.getByText("None found yet").waitFor();
 
   await visit();
-  await popup.getByText("Other addresses (1)").waitFor();
+  await lists("Other addresses (1)");
   // The next video without a new page: what was asked for just before would be its own.
   await site.waitForTimeout(5500);
   await site.evaluate(() => history.pushState(null, "", "?next"));
-  await site.waitForTimeout(500);
-  await popup.reload();
-  await popup.getByText("None found yet").waitFor();
+  await lists("None found yet");
 
   await visit();
-  await popup.getByText("Other addresses (1)").waitFor();
+  await lists("Other addresses (1)");
   // Pausing forgets what was found; the page finds it again.
   const capture = popup.getByRole("switch", { name: "Catch downloads automatically" });
   await capture.click();
   await popup
     .getByRole("switch", { name: "Catch downloads automatically", checked: false })
     .waitFor();
-  await popup.waitForTimeout(500);
-  await popup.reload();
-  await popup.getByText("None found yet").waitFor();
+  await lists("None found yet");
   await capture.click();
   await popup
     .getByRole("switch", { name: "Catch downloads automatically", checked: true })
     .waitFor();
   await visit();
-  await popup.getByText("Other addresses (1)").waitFor();
+  await lists("Other addresses (1)");
   const opened = context.waitForEvent("page", { timeout: 10_000 });
   await popup.getByRole("button", { name: "Download master.m3u8" }).click();
   const window = await opened;

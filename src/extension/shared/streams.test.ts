@@ -48,6 +48,10 @@ describe("addFound", () => {
   test("keeps each address once, up to the limit", () => {
     const one = found("https://a.test/a.m3u8");
     expect(addFound([one], one)).toEqual([one]);
+    const embedded = { ...one, frameId: 7 };
+    expect(addFound([one], embedded)).toEqual([one, embedded]);
+    // Two frames asked for it, but it is one address to offer.
+    expect(offer([one, embedded])).toEqual({ streams: [one], others: [], subtitles: [] });
     const full = Array.from({ length: MAX_FOUND }, (_, i) => found(`https://a.test/${i}.m3u8`));
     expect(addFound(full, one)).toBe(full);
   });

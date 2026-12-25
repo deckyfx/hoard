@@ -35,7 +35,7 @@ export const videoTarget = (
     if (onSite(rules.pageSites, url)) return { kind: "page", url };
   }
   if (/^https?:/i.test(src)) return { kind: "link", url: src };
-  const { streams } = offer(found);
-  const stream = streams.findLast((one) => one.frameId === frameId) ?? streams.at(-1);
+  const own = offer(found.filter((one) => one.frameId === frameId));
+  const stream = own.streams.at(-1) ?? offer(found).streams.at(-1);
   return stream === undefined ? { kind: "page", url: pageUrl } : { kind: "stream", stream };
 };
