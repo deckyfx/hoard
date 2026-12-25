@@ -89,16 +89,22 @@ const play = <E>(
 };
 
 test("reads the step from the window's address", () => {
-  expect(windowProps("?pending=a")).toEqual({ pendingId: "a", jobId: null });
-  expect(windowProps("?job=b")).toEqual({ pendingId: null, jobId: "b" });
-  expect(windowProps("")).toEqual({ pendingId: null, jobId: null });
+  expect(windowProps("?pending=a")).toEqual({ pendingId: "a", jobId: null, notice: null });
+  expect(windowProps("?job=b")).toEqual({ pendingId: null, jobId: "b", notice: null });
+  // What went wrong beside the job outlives a reload.
+  expect(windowProps("?job=b&notice=No+subtitles").notice).toBe("No subtitles");
+  expect(windowProps("")).toEqual({ pendingId: null, jobId: null, notice: null });
 });
 
 describe("DownloadWindow", () => {
   test("confirms, then follows, pauses, resumes and removes in the same window", () =>
     play({}, ({ state }) =>
       Effect.gen(function* () {
-        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+        const window = yield* HtmlPlay.make(DownloadWindow, {
+          pendingId: "p1",
+          jobId: null,
+          notice: null,
+        });
         yield* window.expect(name).toHaveValue("file.bin");
         yield* window.type(name, "q3.pdf");
         yield* window.expect(category).toHaveValue("documents");
@@ -130,7 +136,11 @@ describe("DownloadWindow", () => {
   test("says why the server refused, and keeps the form", () =>
     play({ settings: null }, ({ state }) =>
       Effect.gen(function* () {
-        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+        const window = yield* HtmlPlay.make(DownloadWindow, {
+          pendingId: "p1",
+          jobId: null,
+          notice: null,
+        });
         yield* window.expect(role("alert")).toHaveText(/in the settings first/);
         // Without a lookup, the name in the address is the one offered.
         yield* window.click(role("button", { name: "Download as a file" }));
@@ -147,7 +157,11 @@ describe("DownloadWindow", () => {
   test('reads cookies only with the all-sites grant of "Send cookies"', () =>
     play({ granted: ["https://files.example.com/*"] }, ({ state }) =>
       Effect.gen(function* () {
-        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+        const window = yield* HtmlPlay.make(DownloadWindow, {
+          pendingId: "p1",
+          jobId: null,
+          notice: null,
+        });
         yield* window.click(download);
         yield* window.expect(status).toHaveText("Queued");
         // Access to this one host, such as the server's, is not consent.
@@ -158,7 +172,11 @@ describe("DownloadWindow", () => {
   test("reads no cookies when saved with cookies off, though Chrome still grants all sites", () =>
     play({ settings: { ...SAVED, cookies: false } }, ({ state }) =>
       Effect.gen(function* () {
-        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+        const window = yield* HtmlPlay.make(DownloadWindow, {
+          pendingId: "p1",
+          jobId: null,
+          notice: null,
+        });
         yield* window.click(download);
         yield* window.expect(status).toHaveText("Queued");
         expect(state.cookieReads).toBe(0);
@@ -168,7 +186,11 @@ describe("DownloadWindow", () => {
   test('reads cookies when "Send cookies" is on', () =>
     play({}, ({ state }) =>
       Effect.gen(function* () {
-        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+        const window = yield* HtmlPlay.make(DownloadWindow, {
+          pendingId: "p1",
+          jobId: null,
+          notice: null,
+        });
         yield* window.click(download);
         yield* window.expect(status).toHaveText("Queued");
         // For the lookup, then for the job.
@@ -179,7 +201,11 @@ describe("DownloadWindow", () => {
   test("warns when the site's cookies can't be read", () =>
     play({ granted: [] }, () =>
       Effect.gen(function* () {
-        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+        const window = yield* HtmlPlay.make(DownloadWindow, {
+          pendingId: "p1",
+          jobId: null,
+          notice: null,
+        });
         yield* window.expect(Locator.text("may not read this site's cookies")).toExist();
       }),
     ));
@@ -187,7 +213,11 @@ describe("DownloadWindow", () => {
   test("refuses media the page builds itself", () =>
     play({ pending: { p1: { ...PENDING, url: "blob:https://a.example/1" } } }, () =>
       Effect.gen(function* () {
-        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+        const window = yield* HtmlPlay.make(DownloadWindow, {
+          pendingId: "p1",
+          jobId: null,
+          notice: null,
+        });
         yield* window.expect(role("alert")).toHaveText(/only download web addresses/);
         yield* window.expect(download).toBeAbsent();
       }),
@@ -196,7 +226,11 @@ describe("DownloadWindow", () => {
   test("says so when nothing is waiting", () =>
     play({ pending: {} }, () =>
       Effect.gen(function* () {
-        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+        const window = yield* HtmlPlay.make(DownloadWindow, {
+          pendingId: "p1",
+          jobId: null,
+          notice: null,
+        });
         yield* window.expect(Locator.text("Nothing is waiting here")).toExist();
       }),
     ));
@@ -204,7 +238,11 @@ describe("DownloadWindow", () => {
   test("confirms with icon and text, and keeps Settings as plain text", () =>
     play({}, () =>
       Effect.gen(function* () {
-        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+        const window = yield* HtmlPlay.make(DownloadWindow, {
+          pendingId: "p1",
+          jobId: null,
+          notice: null,
+        });
         yield* window.expect(download).toHaveAttribute("type", "submit");
         yield* window.expect(download).toHaveAttribute("title", false);
         yield* window.expect(Locator.inside(download, Locator.tag("svg"))).toExist();
@@ -216,7 +254,11 @@ describe("DownloadWindow", () => {
   test("titles each step, and shows a job removed elsewhere as removed", () =>
     play({}, ({ runtime }) =>
       Effect.gen(function* () {
-        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+        const window = yield* HtmlPlay.make(DownloadWindow, {
+          pendingId: "p1",
+          jobId: null,
+          notice: null,
+        });
         yield* window.expect(name).toHaveValue("file.bin");
         expect(titleOf(window)).toBe("Download with Hoard");
         yield* window.click(download);
@@ -246,7 +288,11 @@ describe("DownloadWindow", () => {
         ] as const) {
           const browser = testBrowser({ runtime: oneJob(state) });
           yield* Effect.gen(function* () {
-            const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: null, jobId: "j1" });
+            const window = yield* HtmlPlay.make(DownloadWindow, {
+              pendingId: null,
+              jobId: "j1",
+              notice: null,
+            });
             yield* window.expect(status).toHaveText(state === "done" ? "Done" : "Failed");
             expect(titleOf(window)).toBe(title);
           }).pipe(
@@ -260,7 +306,11 @@ describe("DownloadWindow", () => {
   test("opens the saved server's dashboard from either step", () =>
     play({}, ({ state }) =>
       Effect.gen(function* () {
-        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+        const window = yield* HtmlPlay.make(DownloadWindow, {
+          pendingId: "p1",
+          jobId: null,
+          notice: null,
+        });
         const dashboard = role("button", { name: "Open Dashboard" });
         yield* window.click(dashboard);
         yield* window.click(download);
@@ -273,7 +323,11 @@ describe("DownloadWindow", () => {
   test("says so when opened with nothing to show", () =>
     play({}, ({ state }) =>
       Effect.gen(function* () {
-        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: null, jobId: null });
+        const window = yield* HtmlPlay.make(DownloadWindow, {
+          pendingId: null,
+          jobId: null,
+          notice: null,
+        });
         yield* window.expect(Locator.text("Nothing is waiting here")).toExist();
         yield* window.expect(role("progressbar")).toBeAbsent();
         expect(titleOf(window)).toBe("Download with Hoard");

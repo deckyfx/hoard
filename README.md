@@ -226,6 +226,62 @@ tell them apart afterwards. Keys that had `admin` lose key management: run `admi
 the dashboard instead. All other keys keep working, and the database migrates
 itself on the first start.
 
+## Streams on a page
+
+In the extension's settings, **Find streams** lists the HLS (`.m3u8`) and DASH (`.mpd`) videos a page
+plays. It is off until you turn it on, and Chrome then asks to let Hoard access all sites. The
+extension reads the addresses and headers of what a page loads, never its contents, keeps the list
+in memory and sends nothing to the server until you download one.
+
+- The number on the toolbar icon is how many were found. Play the video first: a page usually asks
+  for its stream only then. The popup lists each player's main address; the single qualities it loads
+  afterwards are under **Other addresses**.
+- Downloading one opens the usual window, named after the page. Subtitles inside the stream can be
+  embedded; subtitle files the page loaded separately are saved beside the video, such as
+  `Film.en.vtt`, where players find them.
+- The list starts afresh when the page's address changes, also on sites that show the next video
+  without loading a new page. **Clear** empties it by hand; reload the page to find its video again.
+- **Catch downloads automatically** in the popup pauses it and forgets what was found.
+- Protected streams (DRM) can't be downloaded.
+
+## Capturing Chrome's downloads
+
+In the extension's settings, **Capture downloads** opens the files you download in Chrome in Hoard's
+window instead. It is off until you turn it on; Chrome then asks to let Hoard access all sites and
+manage downloads. The window can hand a file back: **Let Chrome download it**.
+
+- **What to capture** lists file types, MIME types, a minimum size and sites that are left alone. The
+  same rules are in the dashboard, under **Settings → Browser capture**; **Sync from Hoard** copies
+  them to a browser, so several browsers can share them. A browser keeps its own copy, and changing
+  it there does not change the server's.
+- Hold the **Bypass key** (Alt at first) while clicking to let Chrome download the file, or turn on
+  **Capture only with the key** for the other way round.
+- Hoard asks for the file again by its address. Files a page builds itself, and answers to a form,
+  stay with Chrome. A file behind a login needs **Send cookies**.
+- **Catch downloads automatically** in the popup pauses it.
+
+## The button on videos
+
+**Download button on videos**, in the extension's settings, puts a Download button on the videos of
+every page. It is off until you turn it on, and needs access to all sites.
+
+- On the sites under **Sites looked up for their videos** it sends the page, so the window offers every
+  quality and subtitle. Elsewhere it takes the video's own file, or the stream the page plays when
+  **Find streams** is on, or else looks the page up.
+- **Always show the button** is on at first; without it the button appears when the pointer is over
+  the video. **Small button** leaves only the icon. The × hides it until the page is loaded again.
+- It is not shown on small videos, in full screen, or on the sites that are never captured.
+
+## The download window
+
+Two switches under **Download window** in the extension's settings, both off until you turn them on:
+
+- **Close when finished** closes the window a moment after its download is done. One that failed
+  stays open, and so does one whose subtitle files could not be added.
+- **Notify when finished** shows a notification when a download is done or failed. Chrome then asks to
+  let Hoard show notifications. It works while the download's window is open; clicking the
+  notification opens the dashboard.
+
 ## End-to-end test
 
 `bun run e2e` drives the real thing: a headless Chromium loads the built
@@ -235,7 +291,9 @@ hand-over, pause, resume, a restart mid-download, a byte-for-byte match,
 removing a download from the extension's window, a refused 30 MB body without a key, key deletion closing a live
 stream while that key's download still completes intact, removing jobs with and
 without their files, a speed limit set through the settings API that reaches
-aria2 and slows the download (and turning it off and applying it), and that no
+aria2 and slows the download (and turning it off and applying it), a download taken over
+from Chrome, a stream found on a page and saved with its subtitles, the button on a video, a finished
+download that notifies and closes its window, and that no
 cookie or key leaks into the server log.
 
 ```sh

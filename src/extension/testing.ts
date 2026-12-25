@@ -2,6 +2,8 @@
 import { treaty } from "@elysiajs/eden";
 import { Effect, Layer, Option, Redacted } from "effect";
 
+import type { CaptureRules } from "../domain/Capture.ts";
+import { DEFAULT_CAPTURE_RULES } from "../domain/captureMatch.ts";
 import type { Cookie } from "../domain/Job.ts";
 import { type App, createApp } from "../server/app.ts";
 import type { ApiRuntime } from "../server/routes/access.ts";
@@ -12,12 +14,17 @@ import {
   CaptureSwitch,
   CookieJar,
   ExtensionPage,
+  FeatureStore,
   HostAccess,
   PendingDownloads,
+  RulesStore,
   SettingsStore,
 } from "./shared/Browser.ts";
 import { clientConfig, HoardClient } from "./shared/HoardClient.ts";
+import { type Features, NO_FEATURES } from "./shared/featureModel.ts";
+import type { OptionalApi } from "./shared/grants.ts";
 import type { PendingDownload, Settings } from "./shared/Settings.ts";
+import { type FoundStream, offer } from "./shared/streams.ts";
 import { ALL_SITES } from "./shared/url.ts";
 
 /** Saved settings that the fake server accepts. */
@@ -96,6 +103,14 @@ export interface Setup {
   readonly pauseUnreadable?: boolean;
   /** The address of the tab the popup is over; `null` for a tab without one. */
   readonly tabUrl?: string | null;
+  /** The automatic features turned on. */
+  readonly features?: Partial<Features>;
+  /** Chrome cannot read the features. */
+  readonly featuresUnreadable?: boolean;
+  /** The capture rules saved. */
+  readonly rules?: CaptureRules;
+  /** What the worker found on the tab's page. */
+  readonly found?: ReadonlyArray<FoundStream>;
 }
 
 /** The fake browser: its Layers, and what they recorded. */
@@ -116,6 +131,10 @@ export const testBrowser = ({
   pauseFails = false,
   pauseUnreadable = false,
   tabUrl = "https://www.youtube.com/watch?v=abc",
+  features = {},
+  featuresUnreadable = false,
+  rules = DEFAULT_CAPTURE_RULES,
+  found = [],
 }: Setup = {}) => {
   const state = {
     settings: Option.fromNullishOr(settings),
@@ -126,6 +145,8 @@ export const testBrowser = ({
     /** Which permission calls were made, in order. */
     permissionCalls: [] as Array<"request" | "remove">,
     shown: [] as Array<string>,
+    /** What a reload of the window would say beside the job. */
+    notice: null as string | null,
     settingsOpened: 0,
     /** Addresses opened in new tabs. */
     tabs: [] as Array<string>,
@@ -137,6 +158,19 @@ export const testBrowser = ({
     paused,
     /** Download windows opened, by the pending id each shows. */
     windows: [] as Array<string>,
+    features: { ...NO_FEATURES, ...features },
+    rules,
+    /** The optional APIs Chrome grants. */
+    apis: new Set<OptionalApi>([
+      ...(features.downloads === true ? (["downloads"] as const) : []),
+      ...(features.notify === true ? (["notifications"] as const) : []),
+    ]),
+    /** Notifications shown, each its title and text. */
+    notified: [] as Array<string>,
+    /** Addresses given back to Chrome. */
+    savedInBrowser: [] as Array<string>,
+    closed: false,
+    found,
   };
   const everySite = () => ALL_SITES.every((site) => state.granted.has(site));
   const app = createApp(runtime);
@@ -170,13 +204,18 @@ export const testBrowser = ({
           () => (coverage && everySite()) || origins.every((origin) => state.granted.has(origin)),
         ),
       granted: Effect.sync(() => [...state.granted]),
-      request: (origins) =>
+      request: (origins, apis = []) =>
         Effect.sync(() => {
           state.requested.push(origins);
           state.permissionCalls.push("request");
           const covered = coverage && everySite();
           if (grants && !covered) for (const origin of origins) state.granted.add(origin);
+          if (grants) for (const api of apis) state.apis.add(api);
           return grants;
+        }),
+      removeApis: (apis) =>
+        Effect.sync(() => {
+          for (const api of apis) state.apis.delete(api);
         }),
       remove: (origins) =>
         keepsAccess
@@ -203,7 +242,43 @@ export const testBrowser = ({
               state.paused = next;
             }),
     }),
+    Layer.succeed(FeatureStore, {
+      load: featuresUnreadable
+        ? Effect.fail(new BrowserError({ reason: "Chrome could not read the features" }))
+        : Effect.sync(() => state.features),
+      save: (next) => Effect.sync(() => void (state.features = next)),
+    }),
+    Layer.succeed(RulesStore, {
+      load: Effect.sync(() => state.rules),
+      save: (next) => Effect.sync(() => void (state.rules = next)),
+      clear: Effect.sync(() => void (state.rules = DEFAULT_CAPTURE_RULES)),
+    }),
     Layer.succeed(ActiveTab, {
+      found: Effect.sync(() => state.found),
+      clearFound: Effect.sync(() => void (state.found = [])),
+      sendStream: (url) =>
+        Effect.sync(() => {
+          const stream = state.found.find((one) => one.url === url);
+          if (stream === undefined) return false;
+          const id = `stream-${state.windows.length + 1}`;
+          state.pending.set(id, {
+            kind: "stream",
+            url,
+            pageUrl: tabUrl ?? "",
+            frameUrl: stream.origin,
+            storeId: "0",
+            partitionKey: null,
+            title: "A film",
+            subtitles: offer(state.found).subtitles.map(({ url, format = "vtt", origin }) => ({
+              url,
+              format,
+              frameUrl: origin,
+              partitionKey: null,
+            })),
+          });
+          state.windows.push(id);
+          return true;
+        }),
       sendPage: Effect.sync(() => {
         if (tabUrl === null) return false;
         const id = `page-${state.windows.length + 1}`;
@@ -236,7 +311,15 @@ export const testBrowser = ({
         state.settingsOpened += 1;
       }),
       openTab: (url) => Effect.sync(() => void state.tabs.push(url)),
-      showsJob: (jobId) => Effect.sync(() => void state.shown.push(jobId)),
+      saveInBrowser: (url) => Effect.sync(() => void state.savedInBrowser.push(url)),
+      notify: (title, message) =>
+        Effect.sync(() => void state.notified.push(`${title}: ${message}`)),
+      close: Effect.sync(() => void (state.closed = true)),
+      showsJob: (jobId, notice) =>
+        Effect.sync(() => {
+          state.shown.push(jobId);
+          state.notice = notice;
+        }),
     }),
     // The real server app, called in memory; or nothing at all.
     Layer.succeed(HoardClient, {

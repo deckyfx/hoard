@@ -3,6 +3,7 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 
+import { CapturePage } from "./capture/components/CapturePage.ts";
 import { CategoriesPage } from "./categories/components/CategoriesPage.ts";
 import { categoriesOf, ListCategories } from "./categories/queries/ListCategories.ts";
 import { CategoriesApi } from "./categories/services/CategoriesApi.ts";
@@ -395,6 +396,7 @@ export const ShellNoDeps = Html.component({
               // The old address shows the page too, until the app replaces it.
               SpeedLimit: speedPage,
               Categories: () => CategoriesPage(h, { key: "categories", onEmit: pageEvents }),
+              Capture: () => CapturePage(h, { key: "capture", onEmit: pageEvents }),
               Tools: () => ToolsPage(h, { key: "tools", onEmit: pageEvents }),
               About: () => AboutPage(h, { key: "about", onEmit: settingsEvents }),
               // The app shows the wizard before it ever draws the shell for this route.

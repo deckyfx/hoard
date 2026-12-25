@@ -4,6 +4,7 @@ import { BrowserHost } from "effect/ui/html";
 import {
   CookieJar,
   ExtensionPage,
+  FeatureStore,
   HostAccess,
   PendingDownloads,
   SettingsStore,
@@ -26,6 +27,7 @@ const Main = Layer.suspend(() =>
       PendingDownloads.layer,
       CookieJar.layer,
       ExtensionPage.layer,
+      FeatureStore.layer,
       HoardClient.layer,
     ),
   ),

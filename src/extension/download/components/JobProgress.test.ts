@@ -1,11 +1,14 @@
-import { describe, test } from "bun:test";
-import { Effect, type Scope } from "effect";
+import { describe, expect, test } from "bun:test";
+import { Effect, Fiber, Layer, type Scope } from "effect";
+import { TestClock } from "effect/testing";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
 import type { Job } from "../../../domain/Job.ts";
+import type { Features } from "../../shared/featureModel.ts";
+import { testBrowser } from "../../testing.ts";
 import { following, Removed } from "../services/watchJob.ts";
-import { ControlJob, JobProgressNoDeps, ProgressMessage } from "./JobProgress.ts";
+import { AfterFinish, ControlJob, JobProgressNoDeps, ProgressMessage } from "./JobProgress.ts";
 
 const downloading: Job = {
   id: "j1",
@@ -36,7 +39,7 @@ const scene = Effect.fn("scene")(function* (
   polling: string | null = null,
   removed = false,
 ) {
-  const s = yield* HtmlScene.make(JobProgressNoDeps, { id: job.id });
+  const s = yield* HtmlScene.make(JobProgressNoDeps, { id: job.id, notice: null });
   s.loaded("watch", removed ? Removed.make({ job }) : following(job, polling));
   return s;
 });
@@ -137,7 +140,8 @@ describe("JobProgress", () => {
           .expect(role("alert"))
           .toHaveText("404 from the site")
           .expect(button("Remove"))
-          .toBeAbsent();
+          .toBeAbsent()
+          .resolve(AfterFinish, ProgressMessage.CompletedAfterFinish());
       }),
     ));
 
@@ -179,7 +183,7 @@ describe("JobProgress", () => {
   test("a job never seen before it was removed shows as removed, not as an error", () =>
     run(
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(JobProgressNoDeps, { id: "j1" });
+        const s = yield* HtmlScene.make(JobProgressNoDeps, { id: "j1", notice: null });
         s.loaded("watch", Removed.make({ job: null }));
         s.expect(role("status"))
           .toHaveText("Removed")
@@ -201,6 +205,68 @@ describe("JobProgress", () => {
       Effect.gen(function* () {
         const s = yield* scene(downloading);
         s.expect(Locator.inside(button("Open Dashboard"), Locator.tag("svg"))).toBeAbsent();
+      }),
+    ));
+});
+
+describe("After a download ended", () => {
+  /** What the browser did, half a second and then two seconds after the window heard of the end. */
+  const after = (
+    features: Partial<Features>,
+    end: { readonly done: boolean; readonly stay?: boolean },
+  ) => {
+    const { layer, state } = testBrowser({ features });
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        const running = yield* Effect.forkChild(
+          AfterFinish.make({ name: "big.iso", stay: false, ...end }).effect,
+        );
+        yield* TestClock.adjust("500 millis");
+        const early = state.closed;
+        yield* TestClock.adjust("1500 millis");
+        yield* Fiber.join(running);
+        return { early, closed: state.closed, notified: state.notified };
+      }).pipe(
+        Effect.provide(
+          AfterFinish.layer.pipe(Layer.provide(layer), Layer.provideMerge(TestClock.layer())),
+        ),
+      ),
+    );
+  };
+
+  test("nothing, unless it was chosen", async () => {
+    expect(await after({}, { done: true })).toEqual({ early: false, closed: false, notified: [] });
+  });
+
+  test("the window closes, once Done could be read", async () => {
+    const { early, closed } = await after({ closeWhenDone: true }, { done: true });
+    expect({ early, closed }).toEqual({ early: false, closed: true });
+  });
+
+  test("a failed one stays open, and so does one with something to read", async () => {
+    expect((await after({ closeWhenDone: true }, { done: false })).closed).toBe(false);
+    expect((await after({ closeWhenDone: true }, { done: true, stay: true })).closed).toBe(false);
+  });
+
+  test("a notification says how it ended", async () => {
+    expect((await after({ notify: true }, { done: true })).notified).toEqual([
+      "Download finished: big.iso",
+    ]);
+    expect((await after({ notify: true }, { done: false })).notified).toEqual([
+      "Download failed: big.iso",
+    ]);
+  });
+
+  test("it is acted on once, however often the server says so", () =>
+    run(
+      Effect.gen(function* () {
+        const s = yield* scene(downloading);
+        const done: Job = { ...downloading, state: "done" };
+        s.loaded("watch", following(done, null))
+          .expectExact(AfterFinish)
+          .resolve(AfterFinish, ProgressMessage.CompletedAfterFinish())
+          .loaded("watch", following({ ...done, speedBps: 0 }, null))
+          .expectExact();
       }),
     ));
 });

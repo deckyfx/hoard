@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { check, customType, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 // Types only: drizzle-kit loads this file on its own.
+import type { CaptureRules } from "../../domain/Capture.ts";
 import type { CategoryIcon } from "../../domain/Category.ts";
 import type { JobEngine, JobState, Media } from "../../domain/Job.ts";
 import type { EjsEngine } from "../../domain/Tools.ts";
@@ -92,6 +93,8 @@ export const settings = sqliteTable(
      * Checked against `EjsEngine` as it is read.
      */
     ejsEngine: text("ejs_engine").$type<EjsEngine>().notNull().default("quickjs"),
+    /** What extensions take over, checked as it is read; `null` for the defaults. */
+    captureRules: text("capture_rules", { mode: "json" }).$type<CaptureRules>(),
   },
   (table) => [check("settings_single_row", sql`${table.id} = 1`)],
 );

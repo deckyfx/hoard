@@ -3,7 +3,7 @@ import { Query } from "effect/ui";
 
 import { BrowserError, HostAccess, PendingDownloads, SettingsStore } from "../../shared/Browser.ts";
 import { PendingDownload } from "../../shared/Settings.ts";
-import { ALL_SITES, suggestFileName } from "../../shared/url.ts";
+import { ALL_SITES, cleanText, suggestFileName } from "../../shared/url.ts";
 
 /** What the confirm step needs to know before the user confirms. */
 export const Handoff = Schema.Struct({
@@ -39,7 +39,14 @@ export class GetHandoff extends Query.Service<GetHandoff>()("extension/GetHandof
           const saved = yield* settings.load;
           return {
             pending,
-            suggestedName: pending === null ? "" : suggestFileName(pending.url),
+            suggestedName:
+              pending === null
+                ? ""
+                : pending.kind === "stream" || pending.caught === true
+                  ? cleanText(pending.title ?? "")
+                      .replace(/[/\\]/g, "_")
+                      .trim()
+                  : suggestFileName(pending.url),
             configured: Option.isSome(saved),
             // The saved choice and Chrome's grant must both allow it.
             cookieAccess:

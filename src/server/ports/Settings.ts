@@ -1,5 +1,6 @@
 import { Context, type Effect } from "effect";
 
+import type { CaptureRules, CaptureRulesRefused } from "../../domain/Capture.ts";
 import type { ServerSettings, SettingsChange } from "../../domain/Settings.ts";
 import type { EjsEngine } from "../../domain/Tools.ts";
 
@@ -15,5 +16,9 @@ export class Settings extends Context.Service<
     readonly ejsEngine: Effect.Effect<EjsEngine>;
     /** Stores the EJS runtime and returns it as stored. */
     setEjsEngine(engine: EjsEngine): Effect.Effect<EjsEngine>;
+    /** What extensions take over from the browser; the defaults until an admin changes them. */
+    readonly captureRules: Effect.Effect<CaptureRules>;
+    /** Stores them tidied and returns them, or says what is wrong with them. */
+    setCaptureRules(rules: CaptureRules): Effect.Effect<CaptureRules, CaptureRulesRefused>;
   }
 >()("hoard/Settings") {}

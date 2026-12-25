@@ -1,6 +1,7 @@
 import type { Cookie, CreateJob, Engine, Media } from "../../../domain/Job.ts";
 import type { ResolveRequest } from "../../../domain/Resolve.ts";
-import type { PendingDownload } from "../../shared/Settings.ts";
+import type { PendingDownload, SubtitleFile } from "../../shared/Settings.ts";
+import { subtitleFileName } from "../../shared/streams.ts";
 import { cleanText, isDownloadable, MAX_LINE, referrerFor } from "../../shared/url.ts";
 
 /** What the user confirmed. */
@@ -21,7 +22,7 @@ export interface PageChoice {
 /**
  * The address without its fragment, which is never part of a request, and
  * what reaches its site: the referer as an origin, the browser's user agent
- * and the cookies. A link refers as the frame it is in, or the page; a page
+ * and the cookies. A link or stream refers as the frame it is in, or the page; a page
  * sent as itself as the page that holds it.
  */
 export const siteRequest = (
@@ -62,3 +63,32 @@ export const buildJob = (
     ...(name === "" ? {} : { fileName: name }),
   };
 };
+
+/** A subtitle file as a download of its own: from the document that loaded it, with its cookies. */
+export const subtitlePending = (
+  pending: PendingDownload,
+  { url, frameUrl, partitionKey }: SubtitleFile,
+): PendingDownload => ({ ...pending, url, frameUrl, partitionKey });
+
+/**
+ * The job for a separate subtitle file: saved as it is, named after its video
+ * and in the same category, so a player finds it beside the video.
+ *
+ * @param pending - The stream the page loaded it with.
+ * @param file - The subtitle.
+ * @param video - What was confirmed for the video.
+ */
+export const buildSubtitleJob = (
+  pending: PendingDownload,
+  file: SubtitleFile,
+  video: Confirmed,
+  cookies: ReadonlyArray<Cookie>,
+  userAgent: string,
+): CreateJob =>
+  buildJob(
+    subtitlePending(pending, file),
+    { fileName: subtitleFileName(cleanText(video.fileName), file), category: video.category },
+    { engine: "aria2", media: null },
+    cookies,
+    userAgent,
+  );

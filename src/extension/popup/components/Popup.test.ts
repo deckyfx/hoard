@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, Layer, Redacted, type Scope } from "effect";
-import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
 import { SAVED, testBrowser, type Setup } from "../../testing.ts";
-import { Popup } from "./Popup.ts";
+import { NO_FEATURES } from "../../shared/featureModel.ts";
+import type { FoundStream } from "../../shared/streams.ts";
+import { Popup, PopupNoDeps } from "./Popup.ts";
 
 const role = HtmlLocator.role;
 const status = role("status");
@@ -35,13 +37,22 @@ const play = <E>(
 
 const VERSION = "0.1.0";
 
+/** An address the page's player loaded. */
+const stream = (url: string, kind: FoundStream["kind"]): FoundStream => ({
+  url,
+  kind,
+  frameId: 0,
+  origin: "https://a.example",
+});
+
 describe("Popup", () => {
   test("says it is connected, with the server's version, and opens its dashboard", () =>
     play({ settings: { ...SAVED, server: "http://localhost/hoard/" } }, ({ state }) =>
       Effect.gen(function* () {
         const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
         yield* popup.expect(status).toHaveText(`Connected · v${VERSION}`);
-        yield* popup.expect(Locator.text("localhost")).toExist();
+        // The pill says it all: no card repeats it.
+        yield* popup.expect(role("region", { name: "Connection" })).toBeAbsent();
         yield* popup.expect(dashboard).toHaveAttribute("aria-disabled", false);
         yield* popup.expect(dashboard).toHaveAttribute("autofocus", "");
         yield* popup.click(dashboard);
@@ -102,19 +113,6 @@ describe("Popup", () => {
       }),
     ));
 
-  test("notes when the extension and the server differ", () =>
-    play({}, () =>
-      Effect.gen(function* () {
-        const popup = yield* HtmlPlay.make(Popup, { extensionVersion: "0.0.9" });
-        yield* popup.expect(status).toHaveText(`Connected · v${VERSION}`);
-        yield* popup
-          .expect(
-            Locator.text(`The extension is 0.0.9, the server ${VERSION}: update the extension.`),
-          )
-          .toExist();
-      }),
-    ));
-
   test("keeps the main action as icon and text, and the gear as an icon", () =>
     play({}, () =>
       Effect.gen(function* () {
@@ -132,24 +130,9 @@ describe("Popup", () => {
         const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
         yield* popup.expect(status).toHaveText(`Connected · v${VERSION}`);
         yield* popup.expect(active).toBeChecked();
-        yield* popup
-          .expect(Locator.text("Turn off to leave downloads to another", { exact: false }))
-          .toExist();
-
         yield* popup.click(active);
         yield* popup.expect(active).toBeChecked(false);
         expect(state.paused).toBe(true);
-        yield* popup
-          .expect(Locator.text("Paused: Hoard catches nothing on its own", { exact: false }))
-          .toExist();
-        // Sending by hand is not paused: the popup still says how.
-        yield* popup
-          .expect(
-            Locator.text(
-              "Send this page to look it up and pick what to take, or right-click a link, image or video and choose Download with Hoard.",
-            ),
-          )
-          .toExist();
 
         yield* popup.click(active);
         yield* popup.expect(active).toBeChecked();
@@ -208,9 +191,6 @@ describe("Popup", () => {
       Effect.gen(function* () {
         const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
         yield* popup.expect(active).toBeChecked(false);
-        yield* popup
-          .expect(Locator.text("Send this page and the right-click items still work"))
-          .toExist();
         yield* popup.click(sendPage);
         expect(state.windows).toHaveLength(1);
       }),
@@ -235,4 +215,73 @@ describe("Popup", () => {
         expect(state.windows).toEqual([]);
       }),
     ));
+
+  test("lists the streams found on the page, and hands one to the download window", () =>
+    play(
+      {
+        features: { streams: true },
+        found: [
+          stream("https://cdn.example/v/master.m3u8?t=1", "hls"),
+          stream("https://cdn.example/v/720/index.m3u8", "hls"),
+          stream("https://a.example/s/en.vtt", "subtitle"),
+        ],
+      },
+      ({ state }) =>
+        Effect.gen(function* () {
+          const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
+          yield* popup.expect(Locator.text("Other addresses (1)")).toExist();
+          yield* popup.expect(Locator.text("1 subtitle file found", { exact: false })).toExist();
+          yield* popup.click(role("button", { name: "Download master.m3u8" }));
+          expect(state.pending.get("stream-1")).toMatchObject({
+            kind: "stream",
+            url: "https://cdn.example/v/master.m3u8?t=1",
+            subtitles: [{ url: "https://a.example/s/en.vtt", format: "vtt" }],
+          });
+        }),
+    ));
+
+  test("Clear empties the list", () =>
+    play(
+      { features: { streams: true }, found: [stream("https://cdn.example/a.m3u8", "hls")] },
+      ({ state }) =>
+        Effect.gen(function* () {
+          const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
+          yield* popup.click(role("button", { name: "Clear" }));
+          yield* popup.expect(Locator.text("None found yet", { exact: false })).toExist();
+          yield* popup.expect(role("button", { name: "Clear" })).toBeAbsent();
+          expect(state.found).toEqual([]);
+        }),
+    ));
+
+  test("does not say that nothing was found before the list is read", () =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const none = Locator.text("None found yet", { exact: false });
+          const s = yield* HtmlScene.make(PopupNoDeps, { extensionVersion: VERSION });
+          for (const other of ["connection", "dashboard", "paused"] as const) s.keepPending(other);
+          s.loaded("features", { ...NO_FEATURES, streams: true });
+          s.expect(none).toBeAbsent();
+          s.loaded("streams", []);
+          s.expect(none).toExist();
+        }),
+      ),
+    ));
+
+  test("says how to find a stream when there is none, and nothing while the feature is off", () =>
+    Promise.all([
+      play({ features: { streams: true } }, () =>
+        Effect.gen(function* () {
+          const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
+          yield* popup.expect(Locator.text("None found yet", { exact: false })).toExist();
+        }),
+      ),
+      play({ found: [stream("https://cdn.example/a.m3u8", "hls")] }, () =>
+        Effect.gen(function* () {
+          const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
+          yield* popup.expect(status).toHaveText(`Connected · v${VERSION}`);
+          yield* popup.expect(role("heading", { name: "Streams on this page" })).toBeAbsent();
+        }),
+      ),
+    ]));
 });

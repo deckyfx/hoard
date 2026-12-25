@@ -59,6 +59,12 @@ const Model = Schema.Struct({
   notice: SettingsNotice,
 });
 
+/** What the form tells the page. */
+export const OptionsEvents = UiSchema.TaggedEnum({
+  /** Everything was forgotten: what other cards still hold is stale. */
+  Reset: {},
+});
+
 /** The form's fields, as on first use. */
 const BLANK = { server: "", apiKey: Redacted.make("") };
 
@@ -82,6 +88,7 @@ export const OptionsFormNoDeps = Html.component({
   }),
   model: Model,
   message: OptionsMessage,
+  events: OptionsEvents,
 }).make({
   init: ($) => ({
     form: SettingsValidation.init({ server: $.props.server, apiKey: $.props.apiKey }),
@@ -141,7 +148,7 @@ export const OptionsFormNoDeps = Html.component({
         cookies: false,
         showKey: false,
         notice: () => SettingsNotice.Succeeded({ text }),
-      }),
+      }).emit(OptionsEvents.Reset()),
   },
   view: (h, model) => {
     const { fields } = SettingsValidation.validate(model.form);
@@ -337,7 +344,7 @@ const actions = (
       // Always in the accessibility tree (`sr-only`, not `hidden`), so screen readers
       // hear what appears in it.
       h.p
-        .attr("role", "status")
+        .attrs({ role: "status", "aria-label": "Connection" })
         .class(
           SettingsNotice.match(notice, {
             Idle: () => "sr-only",

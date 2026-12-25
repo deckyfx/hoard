@@ -50,7 +50,9 @@ export class LoginSite {
           "content-type": "text/html",
           "set-cookie": `session=${this.cookieValue}; Path=/; HttpOnly`,
         });
-        response.end('<!doctype html><title>Library</title><a href="/files/report.bin">report</a>');
+        response.end(
+          '<!doctype html><title>Library</title><a href="/files/report.bin" referrerpolicy="origin">report</a>',
+        );
         return;
       }
       void this.serveFile(request.headers, path, response);

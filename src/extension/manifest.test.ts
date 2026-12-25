@@ -36,9 +36,21 @@ describe("manifest", () => {
   });
 
   test("asks for no access that warns: the popup reads its tab through activeTab", () => {
-    expect(manifest.permissions).toEqual(["activeTab", "contextMenus", "cookies", "storage"]);
-    // Sites are optional, asked for only when "Send cookies" is turned on.
+    expect(manifest.permissions).toEqual([
+      "activeTab",
+      "contextMenus",
+      "cookies",
+      "scripting",
+      "storage",
+      "webRequest",
+    ]);
+    // Sites are optional, asked for only when "Send cookies" or an automatic
+    // feature is turned on; without them `webRequest` sees nothing and adds no warning. It
+    // can't be optional itself: Chrome delivers no events to a running extension
+    // that is granted it later.
     expect(manifest).not.toHaveProperty("host_permissions");
+    // Warnings of their own: asked for with "Capture downloads" and "Notify when finished".
+    expect(manifest.optional_permissions).toEqual(["downloads", "notifications"]);
   });
 
   test("the service worker offers both menu items, neither behind the pause switch", async () => {

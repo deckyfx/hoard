@@ -73,6 +73,7 @@ interface JobRow {
 /** The part of the manifest the test edits. */
 interface Manifest {
   readonly host_permissions?: readonly string[];
+  readonly permissions: readonly string[];
 }
 
 /** A file of random bytes, so a shifted or repeated range is noticed. */
@@ -188,7 +189,7 @@ const configureExtension = async (
   await page.getByRole("button", { name: "Test connection" }).click();
   await page.getByRole("status").filter({ hasText: 'Connected as key "e2e"' }).waitFor();
   await page.getByRole("switch", { name: "Send cookies" }).check();
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await page.getByRole("status").filter({ hasText: "Settings saved." }).waitFor();
 };
 
@@ -220,6 +221,183 @@ const clickDownload = async (
   const popup = await opened;
   await popup.waitForLoadState();
   return popup;
+};
+
+/** The subtitle file the stream's page loads. */
+const SUBTITLES = "WEBVTT\n\n00:00.000 --> 00:02.000\nHello\n";
+
+/**
+ * Copies the server's capture rules, turns "Capture downloads" on and clicks a
+ * plain link, as a person does. Returns the window Hoard opens for it.
+ */
+const takeOver = async (context: BrowserContext, base: string, library: string): Promise<Page> => {
+  const options = await context.newPage();
+  await options.goto(`${base}/options/index.html`);
+  const sync = options.getByRole("button", { name: "Sync from Hoard" });
+  await sync.click();
+  await options.getByRole("status").filter({ hasText: "Copied from Hoard" }).waitFor();
+  const capture = options.getByRole("switch", { name: "Capture downloads" });
+  await capture.click();
+  await options.getByRole("switch", { name: "Capture downloads", checked: true }).waitFor();
+  // Playwright saves downloads itself, past the extension; this gives them back to Chrome.
+  const session = await context.newCDPSession(options);
+  await session.send("Browser.setDownloadBehavior", { behavior: "default" });
+
+  const site = await context.newPage();
+  await site.goto(library);
+  const opened = context.waitForEvent("page", { timeout: 10_000 });
+  await site.getByRole("link", { name: "report" }).click();
+  const window = await opened;
+  await window.getByRole("button", { name: "Let Chrome download it" }).first().waitFor();
+  // The window opens first; Chrome lets go of the download just after.
+  const inChrome = () => options.evaluate(() => chrome.downloads.search({}));
+  let left = await inChrome();
+  for (let tries = 0; tries < 25 && left.length > 0; tries += 1) {
+    await Bun.sleep(200);
+    left = await inChrome();
+  }
+  if (left.length > 0) fail(`Chrome kept the download: ${JSON.stringify(left)}`);
+  await site.close();
+  await capture.click();
+  await options.getByRole("switch", { name: "Capture downloads", checked: false }).waitFor();
+  await options.close();
+  return window;
+};
+
+/** Turns both switches for the end of a download on, downloads a page's video, and waits for them. */
+const finishByItself = async (
+  context: BrowserContext,
+  worker: Worker,
+  base: string,
+  link: string,
+  pageUrl: string,
+): Promise<void> => {
+  const options = await context.newPage();
+  await options.goto(`${base}/options/index.html`);
+  const names = ["Close when finished", "Notify when finished"];
+  for (const name of names) {
+    await options.getByRole("switch", { name }).click();
+    await options.getByRole("switch", { name, checked: true }).waitFor();
+  }
+  const window = await clickDownload(context, worker, link, pageUrl);
+  const closed = window.waitForEvent("close", { timeout: 60_000 });
+  await window.getByRole("button", { name: /^Download / }).click();
+  await closed;
+  const shown = await options.evaluate(() => chrome.notifications.getAll());
+  if (Object.keys(shown).length !== 1) fail(`notifications shown: ${JSON.stringify(shown)}`);
+  for (const name of names) {
+    await options.getByRole("switch", { name }).click();
+    await options.getByRole("switch", { name, checked: false }).waitFor();
+  }
+  await options.close();
+};
+
+/** Turns the button on videos on, and presses it on a page's video. Returns the window it opens. */
+const pressVideoButton = async (
+  context: BrowserContext,
+  base: string,
+  url: string,
+): Promise<Page> => {
+  const site = await context.newPage();
+  await site.goto(url);
+  const options = await context.newPage();
+  await options.goto(`${base}/options/index.html`);
+  await options.getByRole("switch", { name: "Download button on videos" }).click();
+  await options.getByRole("switch", { name: "Download button on videos", checked: true }).waitFor();
+  await options.close();
+  await site.bringToFront();
+  // The page was open already: the button comes without a reload.
+  await site.locator("hoard-video-button").waitFor({ state: "attached" });
+  const box = await site.locator("video").boundingBox();
+  if (box === null) return fail("the page shows no video");
+  const opened = context.waitForEvent("page", { timeout: 10_000 });
+  // Its inside is closed to the page, and so to Playwright: pressed by where it is.
+  await site.mouse.click(box.x + box.width - 80, box.y + 26);
+  const window = await opened;
+  await site.close();
+  return window;
+};
+
+/**
+ * Turns "Find streams" on, opens a page that plays one, and downloads it from
+ * the popup. Paused, as the step before leaves it, nothing is found.
+ */
+const findStream = async (context: BrowserContext, base: string, url: string): Promise<void> => {
+  const options = await context.newPage();
+  await options.goto(`${base}/options/index.html`);
+  await options.getByRole("switch", { name: "Find streams" }).click();
+  await options.getByRole("switch", { name: "Find streams", checked: true }).waitFor();
+  await options.close();
+
+  // Opened as a page, the popup asks for the active tab, which is then the site's.
+  const popup = await context.newPage();
+  await popup.goto(`${base}/popup/index.html`);
+  const site = await context.newPage();
+  const visit = async () => {
+    await site.goto(url);
+    await site.locator("body[data-loaded]").waitFor();
+    await site.bringToFront();
+  };
+  /** The popup reads the list once, and the worker writes it a little later: opens it until it shows `text`. */
+  const lists = async (text: string) => {
+    for (let tries = 0; tries < 20; tries += 1) {
+      await popup.reload();
+      const shown = popup.getByText(text).waitFor({ timeout: 500 });
+      if (
+        await shown.then(
+          () => true,
+          () => false,
+        )
+      )
+        return;
+    }
+    fail(`the popup never showed "${text}"`);
+  };
+  await visit();
+  // Nothing is to come, so there is only a while to wait.
+  await site.waitForTimeout(500);
+  await popup.reload();
+  await popup.getByText("None found yet").waitFor();
+  await popup.getByRole("switch", { name: "Catch downloads automatically" }).click();
+  await popup
+    .getByRole("switch", { name: "Catch downloads automatically", checked: true })
+    .waitFor();
+
+  await visit();
+  await lists("Other addresses (1)");
+  await popup.getByRole("button", { name: "Clear", exact: true }).click();
+  await popup.getByText("None found yet").waitFor();
+
+  await visit();
+  await lists("Other addresses (1)");
+  // The next video without a new page: what was asked for just before would be its own.
+  await site.waitForTimeout(5500);
+  await site.evaluate(() => history.pushState(null, "", "?next"));
+  await lists("None found yet");
+
+  await visit();
+  await lists("Other addresses (1)");
+  // Pausing forgets what was found; the page finds it again.
+  const capture = popup.getByRole("switch", { name: "Catch downloads automatically" });
+  await capture.click();
+  await popup
+    .getByRole("switch", { name: "Catch downloads automatically", checked: false })
+    .waitFor();
+  await lists("None found yet");
+  await capture.click();
+  await popup
+    .getByRole("switch", { name: "Catch downloads automatically", checked: true })
+    .waitFor();
+  await visit();
+  await lists("Other addresses (1)");
+  const opened = context.waitForEvent("page", { timeout: 10_000 });
+  await popup.getByRole("button", { name: "Download master.m3u8" }).click();
+  const window = await opened;
+  await window.getByRole("radio", { name: "Video", exact: true }).waitFor({ timeout: 60_000 });
+  await window.getByRole("checkbox", { name: "en.vtt", checked: true }).waitFor();
+  await window.getByRole("button", { name: /^Download / }).click();
+  await window.getByRole("status").filter({ hasText: "Done" }).waitFor({ timeout: 60_000 });
+  for (const page of [window, site, popup]) await page.close();
 };
 
 /** Waits until the page's title, which Chrome shows on the window, reads `title`. */
@@ -317,17 +495,46 @@ const scenario = async (workdir: string, tools: Tools) => {
         clip,
       ]);
       if (made.exitCode !== 0) fail("ffmpeg could not make the clip for the yt-dlp step");
+      // The same clip as a stream, with its main address and one quality.
+      const cut = Bun.spawnSync(
+        [
+          tools.media.ffmpeg,
+          ...["-loglevel", "error", "-i", clip, "-c", "copy", "-f", "hls", "-hls_time", "1"],
+          ...["-hls_list_size", "0", "-master_pl_name", "master.m3u8", "quality.m3u8"],
+        ],
+        { cwd: workdir },
+      );
+      if (cut.exitCode !== 0) fail("ffmpeg could not cut the clip into a stream");
       mediaSite = Bun.serve({
         port: 0,
         hostname: "127.0.0.1",
         // A page with the clip in it, as a site shows a video; anything else is the clip itself.
-        fetch: (request) =>
-          new URL(request.url).pathname === "/watch/page.html"
-            ? new Response(
-                '<html><head><title>E2E concert</title></head><body><video src="/watch/clip.mp4"></video></body></html>',
-                { headers: { "content-type": "text/html" } },
-              )
-            : new Response(Bun.file(clip), { headers: { "content-type": "video/mp4" } }),
+        fetch: (request) => {
+          const { pathname } = new URL(request.url);
+          const html = (body: string) =>
+            new Response(body, { headers: { "content-type": "text/html" } });
+          if (pathname === "/watch/page.html") {
+            return html(
+              '<html><head><title>E2E concert</title></head><body><video src="/watch/clip.mp4"></video></body></html>',
+            );
+          }
+          // Loads what a player would: the stream, one quality of it, and subtitles.
+          if (pathname === "/stream/page.html") {
+            return html(
+              `<html><head><title>E2E film</title></head><body><script type="module">
+                for (const file of ["master.m3u8", "quality.m3u8", "en.vtt"]) await fetch(file);
+                document.title = "E2E film";
+                document.body.dataset.loaded = "";
+              </script></body></html>`,
+            );
+          }
+          if (pathname === "/stream/en.vtt") {
+            return new Response(SUBTITLES, { headers: { "content-type": "text/vtt" } });
+          }
+          const piece = /^\/stream\/((?:master|quality\d*)\.(?:m3u8|ts))$/.exec(pathname)?.[1];
+          if (piece !== undefined) return new Response(Bun.file(join(workdir, piece)));
+          return new Response(Bun.file(clip), { headers: { "content-type": "video/mp4" } });
+        },
       });
     }
     // No HOARD_SECRET and no key made beforehand: a first start has nothing to prepare.
@@ -357,10 +564,21 @@ const scenario = async (workdir: string, tools: Tools) => {
     const manifest: Manifest = await Bun.file(manifestPath).json();
     await Bun.write(
       manifestPath,
-      JSON.stringify({ ...manifest, host_permissions: ["http://*/*", "https://*/*"] }),
+      JSON.stringify({
+        ...manifest,
+        permissions: [...manifest.permissions, "downloads", "notifications"],
+        optional_permissions: [],
+        host_permissions: ["http://*/*", "https://*/*"],
+      }),
     );
     // Playwright's own headless mode cannot load extensions; the new headless
     // mode can, hence `headless: false` plus the flag.
+    // Should Chrome save a file after all, it lands in the test's own folder.
+    mkdirSync(join(workdir, "profile/Default"), { recursive: true });
+    await Bun.write(
+      join(workdir, "profile/Default/Preferences"),
+      JSON.stringify({ download: { default_directory: join(workdir, "chrome-downloads") } }),
+    );
     context = await chromium.launchPersistentContext(join(workdir, "profile"), {
       executablePath: tools.chrome,
       headless: false,
@@ -739,6 +957,20 @@ const scenario = async (workdir: string, tools: Tools) => {
     if (existsSync(join(downloads, "Programs/limited.bin"))) fail("the removed job left a file");
     step("removing a running job stops aria2 and deletes its partial files");
 
+    const caught = await takeOver(context, base, `${siteUrl}/library`);
+    await caught.getByRole("textbox", { name: "File name" }).fill("caught.bin");
+    await caught.getByRole("button", { name: "Start download" }).click();
+    await caught.getByRole("status").filter({ hasText: "Downloading" }).waitFor();
+    await caught.close();
+    const caughtJobs: Array<{ id: string; fileName: string | null }> = await fetch(
+      `${address}/api/jobs`,
+      { headers: asKey },
+    ).then((r) => r.json());
+    const caughtJob = caughtJobs.find((job) => job.fileName === "caught.bin");
+    if (caughtJob === undefined) fail("the download taken over from Chrome is no job");
+    else await remove(caughtJob.id, true);
+    step("a link clicked in Chrome is taken over, with the rules synced from the server");
+
     if (mediaSite === undefined) {
       note("skipped the streaming-site step: run src/scripts/fetch-tools.sh for yt-dlp and ffmpeg");
     } else {
@@ -779,7 +1011,9 @@ const scenario = async (workdir: string, tools: Tools) => {
       await popupPage.goto(`${base}/popup/index.html`);
       // The switch shows the stored state, which is read again after the click.
       await popupPage.getByRole("switch", { name: "Catch downloads automatically" }).click();
-      await popupPage.getByText("Paused: Hoard catches nothing on its own").waitFor();
+      await popupPage
+        .getByRole("switch", { name: "Catch downloads automatically", checked: false })
+        .waitFor();
       await popupPage.close();
       const opened = context.waitForEvent("page", { timeout: 10_000 });
       await worker.evaluate(async (url) => {
@@ -811,6 +1045,27 @@ const scenario = async (workdir: string, tools: Tools) => {
       step(
         'with capture paused, "Send page to Hoard" looks the page up, offers its choices and saves the video',
       );
+
+      await finishByItself(context, worker, base, `${pageUrl}?again`, `${siteUrl}/library`);
+      step("with the switches on, a finished download shows a notification and closes its window");
+
+      await findStream(context, base, `http://127.0.0.1:${mediaSite.port}/stream/page.html`);
+      const saved = join(downloads, "Video/E2E film");
+      if (!existsSync(`${saved}.mp4`)) fail("the stream saved no video");
+      for (let tries = 0; tries < 50 && !existsSync(`${saved}.en.vtt`); tries += 1) {
+        await Bun.sleep(200);
+      }
+      if ((await Bun.file(`${saved}.en.vtt`).text()) !== SUBTITLES) {
+        fail("the stream's subtitles were not saved beside it");
+      }
+      step("a stream found on a page is saved from the popup, with its subtitles beside it");
+
+      const pressed = await pressVideoButton(context, base, pageUrl);
+      await pressed.getByRole("button", { name: /^(Download|Start) / }).waitFor();
+      const shown = await pressed.locator("form").innerText();
+      if (!shown.includes("/watch/clip.mp4")) fail(`the video button offers: ${shown}`);
+      await pressed.close();
+      step("the button on a video opens the window for that video");
     }
 
     const secret = readFileSync(join(dataDir, "secret.key"), "utf8").trim();
