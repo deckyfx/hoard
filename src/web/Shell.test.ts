@@ -4,6 +4,7 @@ import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay, TestMediaQueries } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
+import type { ServerSettings } from "../domain/Settings.ts";
 import { version } from "../../package.json" with { type: "json" };
 import { App, AppNoDeps } from "./App.ts";
 import { AppRoute } from "./routes.ts";
@@ -613,6 +614,60 @@ describe("Shell: the narrow screen's drawer", () => {
         yield* page.click(button("owner"));
         yield* page.click(button("Sign out"));
         yield* eventually(Effect.sync(() => expect(server.requests).toContain("POST /api/logout")));
+      }),
+    ));
+});
+
+describe("Shell: saves of the settings", () => {
+  const atOnce = role("combobox", { name: "Downloads at once" });
+  /** The settings the server holds now, read as another tab would. */
+  const stored = (server: Server) =>
+    Effect.promise(async () => {
+      const response = await server.app.handle(
+        new Request("http://hoard.test/api/settings", {
+          headers: { cookie: server.state.cookie ?? "" },
+        }),
+      );
+      return (await response.json()) as ServerSettings;
+    });
+
+  test("choices made just before leaving the page are saved, the last one last", () =>
+    run({ jobs: EVERY_STATE, url: "/settings/speed" }, (server) =>
+      Effect.gen(function* () {
+        const page = yield* mountApp;
+        yield* eventually(page.expect(atOnce).toHaveValue("3"));
+        server.state.slow.set("/api/settings", 200);
+        yield* page.change(atOnce, "5");
+        yield* page.change(atOnce, "7");
+        yield* follow("/keys");
+        yield* page.expect(atOnce).toBeAbsent();
+        yield* eventually(
+          Effect.map(stored(server), (settings) => expect(settings.simultaneousDownloads).toBe(7)),
+        );
+      }),
+    ));
+
+  test("a limit set from the speed card after a slow save of the form is the one that stays", () =>
+    run({ jobs: EVERY_STATE, url: "/settings/speed" }, (server) =>
+      Effect.gen(function* () {
+        const page = yield* mountApp;
+        yield* eventually(page.expect(atOnce).toHaveValue("3"));
+        yield* page.type(role("textbox", { name: "Speed" }), "7");
+        yield* eventually(page.expect(button("Limit: Off")).toExist());
+        server.state.slow.set("/api/settings", 300);
+        yield* page.submit(Locator.tag("form"));
+        // Were it sent at once, it would arrive before the form's.
+        server.state.slow.clear();
+        yield* page.click(button("Limit: Off"));
+        yield* page.click(role("menuitemradio", { name: "1 MiB/s" }));
+        const patches = () => server.requests.filter((one) => one === "PATCH /api/settings").length;
+        yield* eventually(Effect.sync(() => expect(patches()).toBe(2)));
+        yield* eventually(
+          Effect.map(stored(server), (settings) =>
+            expect(settings.downloadSpeedLimit).toBe(1024 ** 2),
+          ),
+        );
+        yield* eventually(page.expect(button("Limit: 1 MiB/s")).toExist());
       }),
     ));
 });

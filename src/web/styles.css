@@ -149,6 +149,25 @@
     font-variant-numeric: tabular-nums;
   }
 
+  .status-facts {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    column-gap: 0.75rem;
+    margin-inline-start: auto;
+  }
+
+  /* The notice of a long list is a sentence: it takes a line of its own where it does not fit. */
+  .status-bar:has([data-capped]) {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .status-bar:has([data-capped]) .status-facts {
+    flex-shrink: 1;
+    flex-wrap: wrap;
+    min-inline-size: 0;
+  }
+
   /* The list's scroll box; the table switches to stacked rows by its width, not the window's. */
   .list-scroller {
     position: relative;

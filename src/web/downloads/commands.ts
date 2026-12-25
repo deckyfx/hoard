@@ -3,6 +3,7 @@ import { Effect, Schema } from "effect";
 import { Command } from "effect/ui";
 
 import { Clipboard } from "../shared/CopyButton.ts";
+import { makeTurns } from "../shared/turns.ts";
 import { ListKeys } from "../keys/queries/ListKeys.ts";
 import type { Job } from "../../domain/Job.ts";
 import { placesAfterMove, queueOf } from "../../domain/queue.ts";
@@ -44,7 +45,8 @@ const movedText = (jobs: ReadonlyArray<Job>, id: string, name: string): string =
 
 /**
  * Moves a waiting job in the queue. The list shows it moved at once; moves run
- * one after the other, so the last one made is the one that stays.
+ * one after the other, so the last one made is the one that stays, and one made
+ * is sent even if the page is left.
  */
 export class MoveJob extends Command.Service<MoveJob>()("downloads/MoveJob", {
   args: {
@@ -54,7 +56,6 @@ export class MoveJob extends Command.Service<MoveJob>()("downloads/MoveJob", {
     /** What to call it once it moved. */
     name: Schema.String,
   },
-  mode: "queue",
   success: DownloadsMessage,
   invalidates: () => [ListJobs],
   optimistic: ({ id, before }) => [
@@ -74,11 +75,20 @@ export class MoveJob extends Command.Service<MoveJob>()("downloads/MoveJob", {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* JobsApi;
+      const inTurn = yield* makeTurns;
       return ({ id, before, name }) =>
-        api.move(id, before).pipe(
-          // Where it stands now, not where it was sent: jobs may have started meanwhile. The
-          // move is done by then, so a list that can't be read only leaves the number out.
-          Effect.andThen(Effect.orElseSucceed(api.list, () => [])),
+        inTurn(
+          api.move(id, before).pipe(
+            // Where it stands now, not where it was sent: jobs may have started meanwhile. The
+            // move is done by then, so a list not read in time only leaves the number out.
+            Effect.andThen(
+              api.list.pipe(
+                Effect.timeout("3 seconds"),
+                Effect.orElseSucceed(() => []),
+              ),
+            ),
+          ),
+        ).pipe(
           Effect.match({
             onSuccess: (jobs) =>
               DownloadsMessage.SucceededMoveJob({ announcement: movedText(jobs, id, name) }),

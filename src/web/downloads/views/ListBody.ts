@@ -147,7 +147,9 @@ export const listStatus = (
         ? null
         : h.span.attr("data-limit", "").children(`Limit: ${formatLimit(limit)}`),
       all.length >= LIMITS.listedJobs
-        ? h.span.children(`Showing the newest ${LIMITS.listedJobs} and every unfinished one.`)
+        ? h.span
+            .attr("data-capped", "")
+            .children(`Showing the newest ${LIMITS.listedJobs} and every unfinished one.`)
         : null,
     ],
   );

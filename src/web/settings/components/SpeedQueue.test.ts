@@ -376,6 +376,7 @@ describe("Speed & queue: downloads at once", () => {
       .send(chose(5))
       .keepPending(SaveSettings)
       .send(chose(7))
+      .keepPending(SaveSettings)
       .send(SettingsMessage.FailedSaveAtOnce({ choice: 1, status: 500, reason: "No" }));
     expect([s.model.atOnce, s.model.queueNotice._tag]).toEqual([7, "Idle"]);
     s.send(SettingsMessage.SucceededSaveAtOnce({ choice: 2, count: 7 }));

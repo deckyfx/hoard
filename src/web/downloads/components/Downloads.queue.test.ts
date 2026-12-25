@@ -102,6 +102,28 @@ describe("Downloads: the queue", () => {
       }),
     ));
 
+  test("moves made just before leaving the page still reach the server, in order", () =>
+    playApp(setup, (server, page) =>
+      Effect.gen(function* () {
+        // The first is still on its way when the second is made and the page is left.
+        server.state.slow.set("/api/jobs/b/move", 200);
+        yield* page.click(more(name("b")));
+        yield* page.click(menuItem(name("b"), "Move to top"));
+        yield* page.click(more(name("a")));
+        yield* page.click(menuItem(name("a"), "Move to top"));
+        yield* follow("/keys");
+        const moves = () => server.requests.filter((request) => request.endsWith("/move"));
+        expect(moves()).toEqual([]);
+        yield* eventually(
+          Effect.sync(() =>
+            expect(moves()).toEqual(["POST /api/jobs/b/move", "POST /api/jobs/a/move"]),
+          ),
+        );
+        yield* follow("/?view=unfinished");
+        yield* rows(page, ["running", "a", "b", "c", "stopped"]);
+      }),
+    ));
+
   test("only waiting downloads move", () =>
     playApp(setup, (_, page) =>
       Effect.gen(function* () {

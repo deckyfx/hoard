@@ -717,20 +717,23 @@ export const jobCoreLayer = (
         move: (id, before) =>
           change(
             Effect.gen(function* () {
-              yield* findIn(id, (state) => state === "queued");
+              let job = toJob(yield* findIn(id, (state) => state === "queued"));
               const target = before === null ? null : yield* find(before);
-              const moved = placesAfterMove(yield* repository.list, id, target);
-              if (moved.length > 0) {
-                yield* repository.reorder(moved);
-                // Every job whose place changed, not only the one that was moved.
-                const changed = new Set(moved.map((place) => place.id));
-                for (const record of yield* repository.list) {
-                  if (changed.has(record.id)) {
-                    yield* PubSub.publish(changes, saved(toJob(record)));
-                  }
-                }
+              const records = yield* repository.list;
+              const moved = placesAfterMove(records, id, target);
+              if (moved.length === 0) return job;
+              yield* repository.reorder(moved);
+              // Every job whose place changed is told, not only the one that was moved. Nothing is
+              // read again: the move is done, so it must not fail from here on.
+              const places = new Map(moved.map((place) => [place.id, place.queuePosition]));
+              for (const record of records) {
+                const queuePosition = places.get(record.id);
+                if (queuePosition === undefined) continue;
+                const changed = toJob({ ...record, queuePosition });
+                if (record.id === id) job = changed;
+                yield* PubSub.publish(changes, saved(changed));
               }
-              return toJob(yield* find(id));
+              return job;
             }),
           ),
 

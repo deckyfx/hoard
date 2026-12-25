@@ -13,11 +13,11 @@ import { SettingsApi } from "./services/SettingsApi.ts";
 
 /**
  * Saves the settings given; the others stay. Every view of them refetches after
- * it. Saves run one after the other, so the last choice made is the one that stays.
+ * it. {@link SettingsApi} sends them one after the other, so the last choice made is the one that
+ * stays. No `mode: "queue"` here: that would drop the waiting ones when the page is left.
  */
 export class SaveSettings extends Command.Service<SaveSettings>()("settings/SaveSettings", {
   args: { settings: SettingsChange },
-  mode: "queue",
   success: ServerSettings,
   error: ApiError,
   invalidates: () => [GetSettings],

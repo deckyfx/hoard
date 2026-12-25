@@ -86,7 +86,7 @@ export const statusBar = <M>(
     .class("status-bar")
     .children(
       h.p.class("flex min-w-0 items-center gap-x-3 truncate").children(...left),
-      h.p.class("ml-auto flex shrink-0 items-center gap-x-3").children(...right),
+      h.p.class("status-facts").children(...right),
     );
 
 /** What {@link searchField} draws. */

@@ -1126,6 +1126,33 @@ describe("the queue", () => {
     expect(after).toBe((await jobs.run((service) => service.get(ids["a"]!))).queuePosition);
   });
 
+  test("storage that fails right after the move neither fails it nor keeps it from the watchers", async () => {
+    const { jobs, ids, move, repository } = await waiting("a", "b");
+    const seen: number[] = [];
+    const watching = jobs.run((service) =>
+      service.watch(ids["a"]!).pipe(
+        Stream.tap((job) => Effect.sync(() => seen.push(job.queuePosition))),
+        Stream.take(2),
+        Stream.runDrain,
+      ),
+    );
+    await eventually(() => seen.length === 1);
+    // The move reads the list once; the next read fails.
+    repository.faults.skip = 1;
+    repository.faults.fail = 1;
+    await move("b", "a");
+    await watching;
+    expect(seen[1]).toBeGreaterThan(seen[0]!);
+  });
+
+  test("the answer holds the place the job moved to", async () => {
+    const { jobs, ids } = await waiting("a", "b", "c");
+    const first = (await jobs.run((service) => service.get(ids["a"]!))).queuePosition;
+    const moved = await jobs.run((service) => service.move(ids["c"]!, ids["a"]!));
+    expect(moved.queuePosition).toBe(first);
+    expect(moved).toEqual(await jobs.run((service) => service.get(ids["c"]!)));
+  });
+
   test("moving before a job that has started meanwhile goes to the front", async () => {
     const { order, move } = await waiting("a", "b", "c");
     await move("c", "run");
