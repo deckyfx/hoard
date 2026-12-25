@@ -5,6 +5,7 @@
  */
 import { forgetStreams, streamsOf } from "../shared/handoffWindow.ts";
 import { FEATURES_KEY, PAUSED_KEY, streamsKey, tabOf } from "../shared/keys.ts";
+import type { PageMessage } from "../shared/pageMessages.ts";
 import {
   addFound,
   badgeText,
@@ -93,7 +94,7 @@ const headerOf = (
 ): string | undefined => headers?.find((header) => header.name.toLowerCase() === name)?.value;
 
 const onHeaders = (details: chrome.webRequest.OnHeadersReceivedDetails): undefined => {
-  const { tabId, url, frameId, statusCode, type, initiator } = details;
+  const { tabId, url, frameId, documentId, statusCode, type, initiator } = details;
   if (tabId < 0) return;
   if (type === "main_frame" || type === "sub_frame") {
     // A new document makes the old list stale; a redirect, no content or a file is none.
@@ -112,7 +113,7 @@ const onHeaders = (details: chrome.webRequest.OnHeadersReceivedDetails): undefin
   const origin = initiator === undefined || initiator === "null" ? null : initiator;
   const format = kind === "subtitle" ? { format: subtitleFormat(url, contentType) } : {};
   const now = Date.now();
-  enqueue(() => note(tabId, { url, kind, frameId, origin, ...format }, now));
+  enqueue(() => note(tabId, { url, kind, frameId, documentId, origin, ...format }, now));
 };
 
 const listen = (): void => {
@@ -145,6 +146,12 @@ export const findStreams = (): void => {
   void follow();
   chrome.storage.local.onChanged.addListener((changes) => {
     if (FEATURES_KEY in changes || PAUSED_KEY in changes) void follow();
+  });
+  chrome.runtime.onMessage.addListener((message: PageMessage, sender, answer) => {
+    // The extension's own pages only: a script in a page has a tab and a web address.
+    if (!("clearStreams" in message) || sender.origin !== location.origin) return false;
+    enqueue(() => forgetStreams(message.clearStreams).finally(() => answer(true)));
+    return true;
   });
   chrome.tabs.onRemoved.addListener((tabId) => enqueue(() => forget(tabId)));
 };

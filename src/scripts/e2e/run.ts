@@ -249,7 +249,13 @@ const takeOver = async (context: BrowserContext, base: string, library: string):
   await site.getByRole("link", { name: "report" }).click();
   const window = await opened;
   await window.getByRole("button", { name: "Let Chrome download it" }).first().waitFor();
-  const left = await options.evaluate(() => chrome.downloads.search({}));
+  // The window opens first; Chrome lets go of the download just after.
+  const inChrome = () => options.evaluate(() => chrome.downloads.search({}));
+  let left = await inChrome();
+  for (let tries = 0; tries < 25 && left.length > 0; tries += 1) {
+    await Bun.sleep(200);
+    left = await inChrome();
+  }
   if (left.length > 0) fail(`Chrome kept the download: ${JSON.stringify(left)}`);
   await site.close();
   await capture.click();

@@ -40,7 +40,7 @@ import { type PendingDownload, PendingKind, SubtitleFile } from "../../shared/Se
 import { subtitleLabel } from "../../shared/streams.ts";
 import { ListCategories } from "../queries/ListCategories.ts";
 import { LookupPage, pageCookies } from "../queries/LookupPage.ts";
-import { buildJob, buildSubtitleJob } from "../services/buildJob.ts";
+import { buildJob, buildSubtitleJob, subtitlePending } from "../services/buildJob.ts";
 import { JobsApi } from "../services/JobsApi.ts";
 
 /** Facts the page step reacts to. */
@@ -81,8 +81,11 @@ export const ConfirmPageEvents = UiSchema.TaggedEnum({
 });
 
 /** A subtitle file as listed, such as `en.vtt`. */
-const fileLabel = ({ url, format }: typeof SubtitleFile.Type): string =>
-  `${subtitleLabel(url)}.${format}`;
+const fileLabel = ({ url, format }: SubtitleFile): string => `${subtitleLabel(url)}.${format}`;
+
+/** What a window says that was reloaded between sending the video and its subtitle files. */
+const INTERRUPTED =
+  "This window was reloaded while its subtitle files were being added. Check the dashboard for them.";
 
 /** Looks the address up again: after a failure, such as a busy server or settings just saved. */
 export class RetryLookup extends Command.Service<RetryLookup>()("extension/RetryLookup", {
@@ -133,14 +136,14 @@ export class AddPage extends Command.Service<AddPage>()("extension/AddPage", {
               page.userAgent,
             ),
           );
-          yield* page.showsJob(job.id);
+          yield* page.showsJob(job.id, subtitleFiles.length === 0 ? null : INTERRUPTED);
           // The server has the job now, so a leftover entry only wastes space.
           yield* Effect.ignore(downloads.remove(pendingId));
           // After the video, for the category the server gave it. The video is
           // on its way whatever happens to them, so one refused is only told.
           const refused: Array<string> = [];
           for (const file of subtitleFiles) {
-            yield* cookiesFor({ ...pending.value, url: file.url }).pipe(
+            yield* cookiesFor(subtitlePending(pending.value, file)).pipe(
               Effect.flatMap((own) =>
                 api.create(
                   buildSubtitleJob(
@@ -157,10 +160,10 @@ export class AddPage extends Command.Service<AddPage>()("extension/AddPage", {
               ),
             );
           }
-          return ConfirmPageMessage.SucceededAddPage({
-            jobId: job.id,
-            notice: refused.length === 0 ? null : `Subtitle files not added: ${refused.join(", ")}`,
-          });
+          const notice =
+            refused.length === 0 ? null : `Subtitle files not added: ${refused.join(", ")}`;
+          if (subtitleFiles.length > 0) yield* page.showsJob(job.id, notice);
+          return ConfirmPageMessage.SucceededAddPage({ jobId: job.id, notice });
         }).pipe(
           Effect.catch(({ reason }) =>
             Effect.succeed(ConfirmPageMessage.FailedAddPage({ reason })),
@@ -250,8 +253,8 @@ const namedAfterPage = (found: Resolved, title: string): Resolved =>
 /** The separate subtitle files to save beside the video. */
 const subtitleFilesChoice = (
   h: Html.H<Message>,
-  files: ReadonlyArray<typeof SubtitleFile.Type>,
-  chosen: ReadonlyArray<typeof SubtitleFile.Type>,
+  files: ReadonlyArray<SubtitleFile>,
+  chosen: ReadonlyArray<SubtitleFile>,
   sending: boolean,
 ) => {
   const hint = h.id("files-hint");

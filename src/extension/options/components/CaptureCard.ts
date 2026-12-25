@@ -110,6 +110,15 @@ const KEY_NAMES: Readonly<Record<BypassKey, string>> = {
   meta: "Windows / Command",
 };
 
+/**
+ * The features as saved right now. Not an older answer kept while they are read
+ * again, or after that failed: a change built on it would undo the last one.
+ */
+const current = <E>(
+  result: AsyncResult.AsyncResult<typeof Features.Type, E>,
+): Option.Option<typeof Features.Type> =>
+  AsyncResult.isSuccess(result) && !result.waiting ? Option.some(result.value) : Option.none();
+
 /** The card, without its Layers, for tests. */
 export const CaptureCardNoDeps = Html.component({
   name: "CaptureCard",
@@ -125,7 +134,7 @@ export const CaptureCardNoDeps = Html.component({
   init: () => ({ error: null, inWindow: false }),
   update: {
     Toggled: ($, { name }) =>
-      Option.match(AsyncResult.value($.queries.features), {
+      Option.match(current($.queries.features), {
         onNone: () => $.model,
         onSome: (now) =>
           $.evolve({ error: () => null, inWindow: () => WINDOW_SWITCHES.includes(name) }).run(
@@ -134,7 +143,7 @@ export const CaptureCardNoDeps = Html.component({
       }),
     ChoseKey: ($, { key }) => {
       const bypassKey = BYPASS_KEYS.find((one) => one === key);
-      const now = Option.getOrNull(AsyncResult.value($.queries.features));
+      const now = Option.getOrNull(current($.queries.features));
       if (bypassKey === undefined || now === null) return $.model;
       // Without a key, "only with the key" would catch nothing.
       const onlyWithKey = now.onlyWithKey && bypassKey !== "none";
@@ -147,7 +156,7 @@ export const CaptureCardNoDeps = Html.component({
   },
   view: (h, model) => {
     const features = Option.getOrNull(AsyncResult.value(h.queries.features));
-    const busy = features === null || h.isRunning(SetFeatures);
+    const busy = Option.isNone(current(h.queries.features)) || h.isRunning(SetFeatures);
     const row = (
       name: typeof SwitchName.Type,
       title: string,

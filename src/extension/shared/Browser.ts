@@ -6,9 +6,9 @@ import type { Cookie } from "../../domain/Job.ts";
 import { selectCookies } from "./cookies.ts";
 import {
   confirmInWindow,
-  forgetStreams,
   partitionOf,
   storeOf,
+  streamHandoff,
   streamsOf,
 } from "./handoffWindow.ts";
 import type { Features } from "./featureModel.ts";
@@ -20,7 +20,8 @@ import {
   PendingDownload,
   type Settings,
 } from "./Settings.ts";
-import { type FoundStream, offer } from "./streams.ts";
+import type { PageMessage } from "./pageMessages.ts";
+import type { FoundStream } from "./streams.ts";
 import { isDownloadable } from "./url.ts";
 
 /** A browser API call that failed. `reason` never contains cookies or keys. */
@@ -201,7 +202,10 @@ export class ActiveTab extends Context.Service<
     }),
     clearFound: call(async () => {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (tab?.id !== undefined) await forgetStreams(tab.id);
+      if (tab?.id === undefined) return;
+      // The worker writes the list, so it clears it too, after what it is writing now.
+      const message: PageMessage = { clearStreams: tab.id };
+      await chrome.runtime.sendMessage(message);
     }),
     sendStream: (url) =>
       call(async () => {
@@ -210,20 +214,7 @@ export class ActiveTab extends Context.Service<
         const found = await streamsOf(tab.id);
         const stream = found.find((one) => one.url === url);
         if (stream === undefined) return false;
-        const [storeId, partitionKey] = await Promise.all([
-          storeOf(tab.id),
-          partitionOf(tab.id, stream.frameId),
-        ]);
-        await confirmInWindow({
-          kind: "stream",
-          url,
-          pageUrl: tab.url ?? "",
-          frameUrl: stream.origin,
-          storeId,
-          partitionKey,
-          title: tab.title ?? "",
-          subtitles: offer(found).subtitles,
-        });
+        await confirmInWindow(await streamHandoff(tab, stream, found));
         return true;
       }),
   });
@@ -348,8 +339,8 @@ export class ExtensionPage extends Context.Service<
     readonly close: Effect.Effect<void>;
     /** Shows a notification of the system's own. */
     notify(title: string, message: string): Effect.Effect<void, BrowserError>;
-    /** Makes a reload of this window show the job. */
-    showsJob(jobId: string): Effect.Effect<void>;
+    /** Makes a reload of this window show the job, and what went wrong beside it. */
+    showsJob(jobId: string, notice: string | null): Effect.Effect<void>;
   }
 >()("extension/ExtensionPage") {
   /** Implementation over the running page. */
@@ -368,7 +359,10 @@ export class ExtensionPage extends Context.Service<
           message,
         }),
       ).pipe(Effect.asVoid),
-    showsJob: (jobId) =>
-      Effect.sync(() => history.replaceState(null, "", `?job=${encodeURIComponent(jobId)}`)),
+    showsJob: (jobId, notice) =>
+      Effect.sync(() => {
+        const query = new URLSearchParams({ job: jobId, ...(notice === null ? {} : { notice }) });
+        history.replaceState(null, "", `?${query}`);
+      }),
   }));
 }

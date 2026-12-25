@@ -145,6 +145,8 @@ export const testBrowser = ({
     /** Which permission calls were made, in order. */
     permissionCalls: [] as Array<"request" | "remove">,
     shown: [] as Array<string>,
+    /** What a reload of the window would say beside the job. */
+    notice: null as string | null,
     settingsOpened: 0,
     /** Addresses opened in new tabs. */
     tabs: [] as Array<string>,
@@ -267,7 +269,12 @@ export const testBrowser = ({
             storeId: "0",
             partitionKey: null,
             title: "A film",
-            subtitles: offer(state.found).subtitles,
+            subtitles: offer(state.found).subtitles.map(({ url, format = "vtt", origin }) => ({
+              url,
+              format,
+              frameUrl: origin,
+              partitionKey: null,
+            })),
           });
           state.windows.push(id);
           return true;
@@ -308,7 +315,11 @@ export const testBrowser = ({
       notify: (title, message) =>
         Effect.sync(() => void state.notified.push(`${title}: ${message}`)),
       close: Effect.sync(() => void (state.closed = true)),
-      showsJob: (jobId) => Effect.sync(() => void state.shown.push(jobId)),
+      showsJob: (jobId, notice) =>
+        Effect.sync(() => {
+          state.shown.push(jobId);
+          state.notice = notice;
+        }),
     }),
     // The real server app, called in memory; or nothing at all.
     Layer.succeed(HoardClient, {

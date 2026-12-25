@@ -106,6 +106,9 @@ const boxOf = (video: HTMLVideoElement): DOMRect => {
     const clip = parent.getBoundingClientRect();
     if (overflowX !== "visible" && overflowY !== "visible" && bigEnough(clip)) {
       const part = shared(box, clip);
+      const scrolls = /auto|scroll/.test(overflowX + overflowY);
+      // Scrolled out of its list, not parked in its player: nowhere to be seen.
+      if (scrolls && !bigEnough(part)) return part;
       box = bigEnough(part) ? part : clip;
     }
     parent = parent.parentElement;

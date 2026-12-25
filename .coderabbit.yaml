@@ -557,7 +557,8 @@ reviews:
         on disk is worse. Chrome never says how a download was asked for, so answers to anything
         but a GET are noted by address, and an address once noted stays with Chrome; the
         request that is noted wakes the worker that decides. Chrome does not say which tab a
-        download came from either, so the last trusted click counts, for ten seconds. A stream
+        download came from either, so the last trusted click counts, for ten seconds,
+        whatever tab it was in; the owner accepts that it can then decide about another download. A stream
         a player loads later in the same document, from the same host, is listed under "Other
         addresses": nothing tells a new video's main playlist from a quality of the first one,
         and guessing wrong would offer a single quality; a new document, frame

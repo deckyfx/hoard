@@ -5,7 +5,7 @@
  */
 import { pendingKey, streamsKey } from "./keys.ts";
 import type { PartitionKey, PendingDownload } from "./Settings.ts";
-import type { NotedStream } from "./streams.ts";
+import { type FoundStream, type NotedStream, offer } from "./streams.ts";
 
 /** Opens the download window, always outside the page. */
 export const openWindow = (query: string) =>
@@ -30,10 +30,16 @@ export const storeOf = async (tabId: number | undefined): Promise<string | null>
 export const partitionOf = async (
   tabId: number | undefined,
   frameId: number | undefined,
+  /** The document meant, when the frame may show another by now: then the answer is `null`. */
+  documentId?: string,
 ): Promise<PartitionKey | null> => {
   if (tabId === undefined || typeof chrome.cookies.getPartitionKey !== "function") return null;
   try {
-    const { partitionKey } = await chrome.cookies.getPartitionKey({ tabId, frameId });
+    const { partitionKey } = await chrome.cookies.getPartitionKey({
+      tabId,
+      frameId,
+      ...(documentId === undefined ? {} : { documentId }),
+    });
     return partitionKey;
   } catch {
     return null;
@@ -45,6 +51,40 @@ export const streamsOf = async (tabId: number): Promise<ReadonlyArray<NotedStrea
   const key = streamsKey(tabId);
   const items = await chrome.storage.session.get<Record<string, ReadonlyArray<NotedStream>>>(key);
   return items[key] ?? [];
+};
+
+/**
+ * A stream and the subtitles to offer beside it, each with the cookie
+ * partition of the document that loaded it, and none once that is gone.
+ */
+export const streamHandoff = async (
+  tab: chrome.tabs.Tab,
+  stream: FoundStream,
+  found: ReadonlyArray<FoundStream>,
+): Promise<PendingDownload> => {
+  const partition = (one: FoundStream) => partitionOf(tab.id, one.frameId, one.documentId);
+  const [storeId, partitionKey, subtitles] = await Promise.all([
+    storeOf(tab.id),
+    partition(stream),
+    Promise.all(
+      offer(found).subtitles.map(async (one) => ({
+        url: one.url,
+        format: one.format ?? "vtt",
+        frameUrl: one.origin,
+        partitionKey: await partition(one),
+      })),
+    ),
+  ]);
+  return {
+    kind: "stream",
+    url: stream.url,
+    pageUrl: tab.url ?? "",
+    frameUrl: stream.origin,
+    storeId,
+    partitionKey,
+    title: tab.title ?? "",
+    subtitles,
+  };
 };
 
 /** Keeps the download until it is confirmed, and opens the window that confirms it. */

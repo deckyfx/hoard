@@ -1,7 +1,7 @@
 import type { Cookie, CreateJob, Engine, Media } from "../../../domain/Job.ts";
 import type { ResolveRequest } from "../../../domain/Resolve.ts";
-import type { PendingDownload } from "../../shared/Settings.ts";
-import { type SubtitleFile, subtitleFileName } from "../../shared/streams.ts";
+import type { PendingDownload, SubtitleFile } from "../../shared/Settings.ts";
+import { subtitleFileName } from "../../shared/streams.ts";
 import { cleanText, isDownloadable, MAX_LINE, referrerFor } from "../../shared/url.ts";
 
 /** What the user confirmed. */
@@ -64,6 +64,12 @@ export const buildJob = (
   };
 };
 
+/** A subtitle file as a download of its own: from the document that loaded it, with its cookies. */
+export const subtitlePending = (
+  pending: PendingDownload,
+  { url, frameUrl, partitionKey }: SubtitleFile,
+): PendingDownload => ({ ...pending, url, frameUrl, partitionKey });
+
 /**
  * The job for a separate subtitle file: saved as it is, named after its video
  * and in the same category, so a player finds it beside the video.
@@ -80,7 +86,7 @@ export const buildSubtitleJob = (
   userAgent: string,
 ): CreateJob =>
   buildJob(
-    { ...pending, url: file.url },
+    subtitlePending(pending, file),
     { fileName: subtitleFileName(cleanText(video.fileName), file), category: video.category },
     { engine: "aria2", media: null },
     cookies,

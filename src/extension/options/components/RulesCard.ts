@@ -21,6 +21,7 @@ import { RulesStore, SettingsStore } from "../../shared/Browser.ts";
 import { GetRules } from "../../shared/features.ts";
 import { HoardClient, request } from "../../shared/HoardClient.ts";
 import { waiting } from "../../shared/parts.ts";
+import { permissionTurn } from "../turn.ts";
 import { settingsCard } from "../views/rows.ts";
 
 /** Facts the card reacts to. */
@@ -45,6 +46,7 @@ export class SaveRules extends Command.Service<SaveRules>()("extension/SaveRules
       const store = yield* RulesStore;
       return ({ rules }) =>
         store.save(rules).pipe(
+          permissionTurn.withPermit,
           Effect.match({
             onSuccess: () => RulesMessage.SucceededRules({ text: "Saved in this browser." }),
             onFailure: ({ reason }) => RulesMessage.FailedRules({ reason: `Not saved: ${reason}` }),
@@ -74,8 +76,15 @@ export class SyncRules extends Command.Service<SyncRules>()("extension/SyncRules
             });
           }
           const client = clients.connect(saved);
-          yield* store.save(yield* request(() => client.api.capture.get()));
-          return RulesMessage.SucceededRules({ text: "Copied from Hoard, and saved." });
+          const rules = yield* request(() => client.api.capture.get());
+          // In turn with a reset, which may have forgotten the server meanwhile.
+          return yield* Effect.gen(function* () {
+            if (Option.isNone(yield* settings.load)) {
+              return RulesMessage.FailedRules({ reason: "Not synced: the settings were reset." });
+            }
+            yield* store.save(rules);
+            return RulesMessage.SucceededRules({ text: "Copied from Hoard, and saved." });
+          }).pipe(permissionTurn.withPermit);
         }).pipe(
           Effect.catch(({ reason }) =>
             Effect.succeed(RulesMessage.FailedRules({ reason: `Not synced: ${reason}` })),

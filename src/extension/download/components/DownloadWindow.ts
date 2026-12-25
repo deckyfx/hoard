@@ -22,7 +22,11 @@ const Step = Html.ref("Step", "main");
 /** Which step a window shows is read from its address. */
 export const windowProps = (search: string) => {
   const params = new URLSearchParams(search);
-  return { pendingId: params.get("pending"), jobId: params.get("job") };
+  return {
+    pendingId: params.get("pending"),
+    jobId: params.get("job"),
+    notice: params.get("notice"),
+  };
 };
 
 /**
@@ -34,6 +38,7 @@ export const DownloadWindow = Html.component({
   props: Schema.Struct({
     pendingId: Schema.NullOr(Schema.String),
     jobId: Schema.NullOr(Schema.String),
+    notice: Schema.NullOr(Schema.String),
   }),
   model: Schema.Struct({
     jobId: Schema.NullOr(Schema.String),
@@ -43,7 +48,7 @@ export const DownloadWindow = Html.component({
   message: WindowMessage,
 })
   .make({
-    init: ($) => ({ jobId: $.props.jobId, notice: null }),
+    init: ($) => ({ jobId: $.props.jobId, notice: $.props.notice }),
     update: {
       AddedDownload: ($, { jobId, notice }) =>
         $.evolve({ jobId, notice }).run(

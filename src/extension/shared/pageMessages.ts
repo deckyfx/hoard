@@ -15,4 +15,6 @@ export type PageMessage =
   /** Asks for the {@link ButtonLook}, or `null` for no button on this page. */
   | { readonly look: true }
   /** The button on a video was pressed; `src` is what the video plays, which may be no address. */
-  | { readonly download: { readonly src: string } };
+  | { readonly download: { readonly src: string } }
+  /** From the popup, never a page: forget the streams of the tab with this id. */
+  | { readonly clearStreams: number };

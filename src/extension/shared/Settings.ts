@@ -38,7 +38,13 @@ export const PendingKind = Schema.Literals(["link", "page", "stream"]);
 export const SubtitleFile = Schema.Struct({
   url: Schema.String,
   format: Schema.Literals(SUBTITLE_FORMATS),
+  /** The origin of the document that loaded it, and that document's cookie partition. */
+  frameUrl: Schema.NullOr(Schema.String),
+  partitionKey: Schema.NullOr(PartitionKey),
 });
+
+/** Decoded form of {@link SubtitleFile}. */
+export type SubtitleFile = typeof SubtitleFile.Type;
 
 /** A download waiting to be confirmed. It never holds cookies. */
 export const PendingDownload = Schema.Struct({

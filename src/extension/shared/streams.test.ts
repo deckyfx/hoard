@@ -85,7 +85,10 @@ describe("offer", () => {
   test("offers whole subtitles, not the numbered pieces of a stream", () => {
     const english = found("https://a.test/s/en.vtt");
     const pieces = [1, 2, 3].map((i) => found(`https://a.test/s/seg-${i}.vtt`));
-    expect(offer([english, ...pieces]).subtitles).toEqual([{ url: english.url, format: "vtt" }]);
+    expect(offer([english, ...pieces]).subtitles).toEqual([english]);
+    // The same path on several hosts is no track in pieces.
+    const hosts = ["en", "fr", "de"].map((host, i) => found(`https://${host}.a.test/s/${i}.vtt`));
+    expect(offer(hosts).subtitles).toEqual(hosts);
     // One path with a language each: whole ones, not pieces.
     const languages = ["en", "fr", "de"].map((lang) => ({
       ...english,

@@ -26,6 +26,8 @@ export interface FoundStream {
   readonly kind: StreamKind;
   /** The frame that asked, whose cookie partition goes with a download. */
   readonly frameId: number;
+  /** The document in it that asked: the frame may show another one later. */
+  readonly documentId?: string | undefined;
   /** The origin of the document that asked, for the referer; `null` when Chrome does not say. */
   readonly origin: string | null;
   /** A subtitle's format, as {@link subtitleFormat} told it. */
@@ -139,11 +141,20 @@ export interface Offered {
   readonly streams: ReadonlyArray<FoundStream>;
   /** The rest: mostly the single qualities a player loads after it. */
   readonly others: ReadonlyArray<FoundStream>;
-  readonly subtitles: ReadonlyArray<SubtitleFile>;
+  readonly subtitles: ReadonlyArray<FoundStream>;
 }
 
+/** An address without its query, which may name one path's languages. */
+const pathOf = (address: string): string => {
+  const { host, pathname } = new URL(address);
+  return host + pathname;
+};
+
 /** A path with its numbers levelled, so the pieces of one track read the same. */
-const levelled = (path: string): string => path.replace(/\d+/g, "#");
+const levelled = (path: string): string => {
+  const slash = path.indexOf("/");
+  return path.slice(0, slash) + path.slice(slash).replace(/\d+/g, "#");
+};
 
 /**
  * Subtitles come whole or cut in many numbered pieces that belong to a stream,
@@ -168,13 +179,11 @@ export const offer = (found: ReadonlyArray<FoundStream>): Offered => {
     seen.add(player);
   }
   const texts = found.filter(({ kind }) => kind === "subtitle");
-  const paths = Map.groupBy(new Set(texts.map(({ url }) => new URL(url).pathname)), levelled);
+  const paths = Map.groupBy(new Set(texts.map(({ url }) => pathOf(url))), levelled);
   return {
     streams,
     others,
-    subtitles: texts
-      .filter(({ url }) => (paths.get(levelled(new URL(url).pathname))?.length ?? 0) < PIECES)
-      .map(({ url, format = "vtt" }) => ({ url, format })),
+    subtitles: texts.filter(({ url }) => (paths.get(levelled(pathOf(url)))?.length ?? 0) < PIECES),
   };
 };
 

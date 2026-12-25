@@ -56,7 +56,11 @@ describe("ConfirmPage", () => {
   test("shows the page's title, picture and length, and sends the choices made", () =>
     play({}, ({ runtime, state }, lookup) =>
       Effect.gen(function* () {
-        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+        const window = yield* HtmlPlay.make(DownloadWindow, {
+          pendingId: "p1",
+          jobId: null,
+          notice: null,
+        });
         yield* window.expect(role("heading", { name: "A concert" })).toExist();
         yield* window.expect(Locator.text("4:05")).toExist();
         yield* window
@@ -114,7 +118,11 @@ describe("ConfirmPage", () => {
       { lookup: fakeLookup(() => Effect.succeed({ ...TEST_FILE, suggestedName: "get" })) },
       ({ runtime }) =>
         Effect.gen(function* () {
-          const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+          const window = yield* HtmlPlay.make(DownloadWindow, {
+            pendingId: "p1",
+            jobId: null,
+            notice: null,
+          });
           const category = role("combobox", { name: "Category" });
           yield* window.expect(category).toHaveValue("other");
           yield* window.type(role("textbox", { name: "File name" }), "notes.pdf");
@@ -141,7 +149,11 @@ describe("ConfirmPage", () => {
       },
       () =>
         Effect.gen(function* () {
-          const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+          const window = yield* HtmlPlay.make(DownloadWindow, {
+            pendingId: "p1",
+            jobId: null,
+            notice: null,
+          });
           yield* window.expect(Locator.text("Auto-generated (7)")).toExist();
         }),
     ));
@@ -149,7 +161,11 @@ describe("ConfirmPage", () => {
   test("sound only leaves the quality and subtitles out", () =>
     play({}, ({ runtime }) =>
       Effect.gen(function* () {
-        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+        const window = yield* HtmlPlay.make(DownloadWindow, {
+          pendingId: "p1",
+          jobId: null,
+          notice: null,
+        });
         yield* window.click(radio("Audio only"));
         yield* window.expect(radio(/^1080p/)).toBeAbsent();
         yield* window.expect(role("checkbox", { name: "English" })).toBeAbsent();
@@ -172,7 +188,11 @@ describe("ConfirmPage", () => {
       },
       () =>
         Effect.gen(function* () {
-          const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+          const window = yield* HtmlPlay.make(DownloadWindow, {
+            pendingId: "p1",
+            jobId: null,
+            notice: null,
+          });
           yield* window.expect(radio("Audio only")).toBeChecked();
         }),
     ));
@@ -184,7 +204,11 @@ describe("ConfirmPage", () => {
       },
       ({ runtime }) =>
         Effect.gen(function* () {
-          const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+          const window = yield* HtmlPlay.make(DownloadWindow, {
+            pendingId: "p1",
+            jobId: null,
+            notice: null,
+          });
           yield* window.click(radio(/^480p/));
           yield* window.expect(role("group", { name: "Subtitles" })).toBeAbsent();
           yield* window.click(download);
@@ -206,7 +230,11 @@ describe("ConfirmPage", () => {
       },
       ({ runtime }) =>
         Effect.gen(function* () {
-          const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+          const window = yield* HtmlPlay.make(DownloadWindow, {
+            pendingId: "p1",
+            jobId: null,
+            notice: null,
+          });
           yield* window.expect(Locator.text("Resumable")).toExist();
           yield* window.expect(radio("Video")).toBeAbsent();
           yield* window.expect(role("textbox", { name: "File name" })).toHaveValue("file.bin");
@@ -230,7 +258,11 @@ describe("ConfirmPage", () => {
       },
       () =>
         Effect.gen(function* () {
-          const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+          const window = yield* HtmlPlay.make(DownloadWindow, {
+            pendingId: "p1",
+            jobId: null,
+            notice: null,
+          });
           yield* window.expect(role("alert")).toHaveText(/is a playlist/);
           yield* window.expect(download).toBeAbsent();
           // Only a link may be taken as a file instead.
@@ -242,7 +274,11 @@ describe("ConfirmPage", () => {
   test('looks the page up without cookies unless "Send cookies" is on', () =>
     play({ granted: [] }, ({ state }, lookup) =>
       Effect.gen(function* () {
-        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+        const window = yield* HtmlPlay.make(DownloadWindow, {
+          pendingId: "p1",
+          jobId: null,
+          notice: null,
+        });
         yield* window.expect(radio("Video")).toExist();
         yield* window.expect(Locator.text("may not read this site's cookies")).toExist();
         expect(lookup.asked[0]?.cookies).toEqual([]);
@@ -264,7 +300,11 @@ describe("ConfirmPage", () => {
       },
       ({ runtime }) =>
         Effect.gen(function* () {
-          const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+          const window = yield* HtmlPlay.make(DownloadWindow, {
+            pendingId: "p1",
+            jobId: null,
+            notice: null,
+          });
           yield* window.expect(role("alert")).toHaveText(/too slow/);
           yield* window.expect(role("button", { name: "Download as a file" })).toExist();
           broken = false;
@@ -292,7 +332,11 @@ describe("ConfirmPage", () => {
       },
       () =>
         Effect.gen(function* () {
-          const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+          const window = yield* HtmlPlay.make(DownloadWindow, {
+            pendingId: "p1",
+            jobId: null,
+            notice: null,
+          });
           yield* window.expect(Locator.text("This is a web page", { exact: false })).toExist();
         }),
     ));
@@ -310,8 +354,18 @@ describe("ConfirmPage", () => {
             partitionKey: null,
             title: "A film / part 1",
             subtitles: [
-              { url: "https://cdn.example/s/en.vtt", format: "vtt" },
-              { url: "https://cdn.example/s/de.vtt", format: "vtt" },
+              {
+                url: "https://cdn.example/s/en.vtt",
+                format: "vtt",
+                frameUrl: null,
+                partitionKey: null,
+              },
+              {
+                url: "https://cdn.example/s/de.vtt",
+                format: "vtt",
+                frameUrl: null,
+                partitionKey: null,
+              },
             ],
           },
         },
@@ -319,7 +373,11 @@ describe("ConfirmPage", () => {
       },
       ({ runtime }, lookup) =>
         Effect.gen(function* () {
-          const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+          const window = yield* HtmlPlay.make(DownloadWindow, {
+            pendingId: "p1",
+            jobId: null,
+            notice: null,
+          });
           yield* window.expect(role("heading", { name: "A film _ part 1" })).toExist();
           yield* window
             .expect(role("textbox", { name: "File name" }))
@@ -364,7 +422,11 @@ describe("A download taken over from Chrome", () => {
   test("can go back to Chrome", () =>
     play({ pending: { p1: CAUGHT } }, ({ state }) =>
       Effect.gen(function* () {
-        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+        const window = yield* HtmlPlay.make(DownloadWindow, {
+          pendingId: "p1",
+          jobId: null,
+          notice: null,
+        });
         yield* window.expect(download).toExist();
         yield* window.click(back);
         expect(state.savedInBrowser).toEqual([CAUGHT.url]);
@@ -383,7 +445,11 @@ describe("A download taken over from Chrome", () => {
       },
       () =>
         Effect.gen(function* () {
-          const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+          const window = yield* HtmlPlay.make(DownloadWindow, {
+            pendingId: "p1",
+            jobId: null,
+            notice: null,
+          });
           yield* window.expect(back).toExist();
           yield* window.click(role("button", { name: "Download as a file" }));
           yield* window.expect(role("textbox", { name: "File name" })).toHaveValue("report.pdf");
@@ -393,7 +459,11 @@ describe("A download taken over from Chrome", () => {
   test("a link sent by hand has no way back to Chrome", () =>
     play({}, () =>
       Effect.gen(function* () {
-        const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+        const window = yield* HtmlPlay.make(DownloadWindow, {
+          pendingId: "p1",
+          jobId: null,
+          notice: null,
+        });
         yield* window.expect(download).toExist();
         yield* window.expect(back).toBeAbsent();
       }),
