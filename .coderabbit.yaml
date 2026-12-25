@@ -65,7 +65,7 @@ reviews:
         migrations or for code that supports the old and the new release at once, and do
         not ask for documentation of where rollback stops working or of what a restored
         backup brings back. This holds for every migration, 0004 (jobs' engine and media)
-        included, and for an aria2-only install alike, and for jobs stored with engine
+        and 0006 (queue places and downloads at once) included, and for an aria2-only install alike, and for jobs stored with engine
         `auto` or with subtitles in `media`, which an older release does not know.
 
         The extension and the server are released together. An extension installed from an
@@ -378,6 +378,12 @@ reviews:
         by a handle, only in that order; the row menu does the same for keyboards and touch, and
         the other orders and All offer Move to top alone. The speed card's open state and whether
         it shows belong to one browser, not to the account.
+        Settings saves and queue moves each take turns in one queue shared by all pages
+        (src/web/shared/turns.ts). A call without an answer gives way after 30 seconds. Should
+        the network still deliver that one later, it applies then, and may replace a newer
+        choice or move. That is accepted: it needs a request that stalls that long and still
+        arrives, the page shows what the server holds, and the choice can be made again. Do not
+        ask for sequence numbers, versions or cancellation for it, for settings or for moves.
     - path: "src/server/tools/**"
       instructions: >-
         The Tools page's version checks are diagnostics, read once at start. Accepted by

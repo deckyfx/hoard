@@ -5,6 +5,7 @@ import { Command } from "effect/ui";
 import { Clipboard } from "../shared/CopyButton.ts";
 import { makeTurns } from "../shared/turns.ts";
 import { ListKeys } from "../keys/queries/ListKeys.ts";
+import type { ApiError } from "../../domain/ApiError.ts";
 import type { Job } from "../../domain/Job.ts";
 import { placesAfterMove, queueOf } from "../../domain/queue.ts";
 import { type Batch, DownloadsMessage, RunAction } from "./components/model.ts";
@@ -44,6 +45,25 @@ const movedText = (jobs: ReadonlyArray<Job>, id: string, name: string): string =
 };
 
 /**
+ * Makes `move`, then says where the job stands now, not where it was sent: jobs may have started
+ * meanwhile. The move is done by then, so a `list` not read in time only leaves the number out.
+ */
+export const moveAndTell = (
+  move: Effect.Effect<Job, ApiError>,
+  list: Effect.Effect<ReadonlyArray<Job>, ApiError>,
+  { id, name }: { readonly id: string; readonly name: string },
+): Effect.Effect<string, ApiError> =>
+  move.pipe(
+    Effect.andThen(
+      list.pipe(
+        Effect.timeout("3 seconds"),
+        Effect.orElseSucceed(() => []),
+      ),
+    ),
+    Effect.map((jobs) => movedText(jobs, id, name)),
+  );
+
+/**
  * Moves a waiting job in the queue. The list shows it moved at once; moves run
  * one after the other, so the last one made is the one that stays, and one made
  * is sent even if the page is left.
@@ -77,21 +97,10 @@ export class MoveJob extends Command.Service<MoveJob>()("downloads/MoveJob", {
       const api = yield* JobsApi;
       const inTurn = yield* makeTurns;
       return ({ id, before, name }) =>
-        inTurn(
-          api.move(id, before).pipe(
-            // Where it stands now, not where it was sent: jobs may have started meanwhile. The
-            // move is done by then, so a list not read in time only leaves the number out.
-            Effect.andThen(
-              api.list.pipe(
-                Effect.timeout("3 seconds"),
-                Effect.orElseSucceed(() => []),
-              ),
-            ),
-          ),
-        ).pipe(
+        // Only the move takes a turn and its time limit; the list is read after it.
+        moveAndTell(inTurn(api.move(id, before)), api.list, { id, name }).pipe(
           Effect.match({
-            onSuccess: (jobs) =>
-              DownloadsMessage.SucceededMoveJob({ announcement: movedText(jobs, id, name) }),
+            onSuccess: (announcement) => DownloadsMessage.SucceededMoveJob({ announcement }),
             onFailure: ({ status, reason }) =>
               DownloadsMessage.FailedControlJob({ id, batch: null, status, reason }),
           }),
