@@ -1,5 +1,5 @@
-/** The queue's order, as places on the jobs. Pure, so the job core and the test fakes share it. */
-import type { Job } from "../../domain/Job.ts";
+/** The queue's order, as places on the jobs. Pure, shared by the server and the dashboard. */
+import type { Job } from "./Job.ts";
 
 /** What of a job the queue reads. */
 type Placed = Pick<Job, "id" | "state" | "queuePosition">;
@@ -37,4 +37,40 @@ export const placesAfterMove = (
       ? []
       : [{ id: each, queuePosition: place.queuePosition }];
   });
+};
+
+/** Where a waiting job can be sent from its menu. */
+export type QueueStep = "top" | "up" | "down";
+
+/**
+ * The job to go before (`null` for the end) that takes the waiting job `id` one
+ * `step`, or `undefined` when it is there already or isn't waiting.
+ */
+export const beforeForStep = (
+  jobs: ReadonlyArray<Placed>,
+  id: string,
+  step: QueueStep,
+): string | null | undefined => {
+  const waiting = queueOf(jobs).map((job) => job.id);
+  const at = waiting.indexOf(id);
+  if (at === -1) return undefined;
+  if (step === "down") return at === waiting.length - 1 ? undefined : (waiting[at + 2] ?? null);
+  return at === 0 ? undefined : waiting[step === "top" ? 0 : at - 1];
+};
+
+/**
+ * The job to go before (`null` for the end) that puts the waiting job `id` in
+ * the place of `over`, as a drop on it does: after it when coming from above,
+ * before it when coming from below. `undefined` when nothing would move.
+ */
+export const beforeForDrop = (
+  jobs: ReadonlyArray<Placed>,
+  id: string,
+  over: string,
+): string | null | undefined => {
+  const waiting = queueOf(jobs).map((job) => job.id);
+  const from = waiting.indexOf(id);
+  const to = waiting.indexOf(over);
+  if (from === -1 || to === -1 || from === to) return undefined;
+  return from < to ? (waiting[to + 1] ?? null) : over;
 };

@@ -26,7 +26,7 @@ import { hashSecret } from "./auth/secret.ts";
 import { type Storage, storageContext } from "./db/index.ts";
 import { migrateDatabase } from "./db/migrate.ts";
 import { admins, apiKeys } from "./db/schema.ts";
-import { lastPlace, placesAfterMove } from "./jobs/queue.ts";
+import { lastPlace, placesAfterMove } from "../domain/queue.ts";
 import { fakeLookup } from "./jobs/testKit.testing.ts";
 import { Jobs } from "./ports/Jobs.ts";
 import type { PageLookup } from "./ports/PageLookup.ts";

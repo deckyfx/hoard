@@ -393,6 +393,7 @@ const model = (fields: Partial<Model> = {}): Model => ({
   searchOpen: false,
   selecting: false,
   pressing: null,
+  dragging: null,
   pressCount: 0,
   ...fields,
 });

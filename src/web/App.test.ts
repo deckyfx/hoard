@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, Layer, Redacted, type Scope } from "effect";
+import { DEFAULT_PREFS } from "./shell/Preferences.ts";
 import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
@@ -197,7 +198,12 @@ describe("App: stored choices across sign-ins", () => {
         yield* eventually(page.expect(heading("All downloads")).toExist());
         yield* page.click(role("button", { name: "Theme: System" }));
         yield* page.click(role("menuitemradio", { name: "Dark" }));
-        expect(server.state.prefs.at(-1)).toEqual({ theme: "dark", collapsed: false, folded: [] });
+        expect(server.state.prefs.at(-1)).toEqual({
+          ...DEFAULT_PREFS,
+          theme: "dark",
+          collapsed: false,
+          folded: [],
+        });
 
         yield* signOut(page);
         yield* eventually(page.expect(heading("Sign in")).toExist());
@@ -205,7 +211,12 @@ describe("App: stored choices across sign-ins", () => {
         yield* eventually(page.expect(role("button", { name: "Theme: Dark" })).toExist());
         // Collapsing writes the theme as it is now, not as it was at start.
         yield* page.click(role("button", { name: "Collapse sidebar" }));
-        expect(server.state.prefs.at(-1)).toEqual({ theme: "dark", collapsed: true, folded: [] });
+        expect(server.state.prefs.at(-1)).toEqual({
+          ...DEFAULT_PREFS,
+          theme: "dark",
+          collapsed: true,
+          folded: [],
+        });
       }),
     ));
 });

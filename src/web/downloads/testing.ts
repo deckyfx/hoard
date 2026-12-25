@@ -115,6 +115,10 @@ export const playApp = <E>(
 /** The current route, as the address says. */
 export const currentRoute = Effect.map(Router.props(AppRoute), ({ route }) => route);
 
+/** Goes to `href`, as following a link does: the harness does not follow links itself. */
+export const follow = (href: string) =>
+  Effect.flatMap(Router.Router, (router) => router.navigate(href));
+
 /** Ids of the shown rows, top to bottom. */
 export const order = (page: { readonly root: { readonly container: TestHost.TestNode } }) =>
   Locator.all(page.root.container, jobRows).map((node) =>

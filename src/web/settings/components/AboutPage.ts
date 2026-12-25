@@ -5,7 +5,7 @@ import { Html } from "effect/ui/html";
 
 import { GetHealth } from "../../health/queries/GetHealth.ts";
 import { HealthApi } from "../../health/services/HealthApi.ts";
-import { panel, topBar, viewHeader } from "../../shell/Panel.ts";
+import { panel, settingsLink, topBar, viewHeader } from "../../shell/Panel.ts";
 import { aboutCard } from "../views/About.ts";
 import { SettingsEvents } from "./model.ts";
 
@@ -31,7 +31,7 @@ export const AboutPageNoDeps = Html.component({
     );
     return panel(
       h,
-      topBar(h, AboutMessage.ClickedOpenNavigation()),
+      topBar(h, AboutMessage.ClickedOpenNavigation(), settingsLink(h)),
       viewHeader(h, "About", "Which Hoard this server runs."),
       h.div
         .class("list-scroller")

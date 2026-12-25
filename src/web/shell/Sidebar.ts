@@ -1,6 +1,8 @@
 /**
- * The sidebar: the mark, the navigation (`Nav.ts`), the total speed and
- * a footer with the server's state, the theme and the account. The same view
+ * The sidebar: the mark, the navigation (`Nav.ts`), which alone scrolls, and
+ * a footer with the Settings link, the server's state, the theme and the
+ * account. In the settings area the navigation is the settings' own menu,
+ * under a link back to the downloads. The same view
  * draws the wide sidebar, the collapsed icon rail and the narrow screen's
  * drawer.
  */
@@ -14,13 +16,10 @@ import type { IconName } from "../../ui/icons.ts";
 import { AppRoute } from "../routes.ts";
 import { menu } from "../shared/Menu.ts";
 import { brandMark } from "../shared/parts.ts";
-import { formatLimit, LIMIT_PRESETS } from "../settings/speedLimit.ts";
 import { FOCUS } from "../../ui/tokens.ts";
 import type { Theme } from "./Preferences.ts";
-import { followed, navigation, type NavSection } from "./Nav.ts";
-import { serverState, speedCard, type SpeedFacts } from "./SidebarStatus.ts";
-
-export type { SpeedFacts } from "./SidebarStatus.ts";
+import { followed, navigation, navLink, type NavSection } from "./Nav.ts";
+import { serverState } from "./SidebarStatus.ts";
 
 /** The theme control's icon and words, by the stored choice. */
 export const THEME_LOOK: Readonly<
@@ -39,9 +38,10 @@ export interface SidebarOptions<M> {
   readonly collapsed: boolean;
   /** Drawn in the drawer: never collapsed, with a Close button and distinct ids. */
   readonly inDrawer: boolean;
-  readonly speed: SpeedFacts | null;
-  /** The speed limit of each download: `null` off, `undefined` while not known. */
-  readonly limit: number | null | undefined;
+  /** A settings page shows: the navigation is the settings' menu. */
+  readonly inSettings: boolean;
+  /** Where Settings goes: a page on a wide window, the list of pages in the drawer. */
+  readonly settingsHref: string;
   readonly health: AsyncResult.AsyncResult<Health, ApiError>;
   readonly theme: Theme;
   readonly username: string;
@@ -55,44 +55,7 @@ export interface SidebarOptions<M> {
   readonly onToggleMenu: (menu: string, open: boolean) => M;
   readonly onChooseTheme: (theme: Theme) => M;
   readonly onSignOut: M;
-  /** A limit chosen from the speed card's menu: bytes per second, or `null` for off. */
-  readonly onChooseLimit: (bytes: number | null) => M;
-  /** Custom… in that menu: the Speed limit page. */
-  readonly onCustomLimit: M;
 }
-
-/**
- * The speed card's Limit control: the limit now, opening a menu of Off, the
- * presets and Custom…, which goes to the Speed limit page.
- */
-const limitMenu = <M>(h: Html.H<M>, options: SidebarOptions<M>, id: string) => {
-  const limit = options.limit;
-  return h.div.class("mt-2.5 border-t border-slate-900/6 pt-2 dark:border-white/8").children(
-    menu(h, {
-      id,
-      open: options.openMenu === id,
-      onToggle: (open) => options.onToggleMenu(id, open),
-      placement: "above",
-      trigger: {
-        kind: "icon-text",
-        icon: "limit",
-        label: `Limit: ${limit === undefined ? "…" : formatLimit(limit)}`,
-        className:
-          "min-h-8 w-full justify-start border-0 bg-transparent px-1.5 py-1 text-xs text-slate-600 shadow-none hover:bg-slate-900/5 dark:bg-transparent dark:text-slate-300 dark:hover:bg-white/6 pointer-coarse:min-h-10",
-      },
-      heading: "Speed limit of each download",
-      items: [
-        { label: "Off", checked: limit === null, onClick: options.onChooseLimit(null) },
-        ...LIMIT_PRESETS.map((bytes) => ({
-          label: formatLimit(bytes),
-          checked: limit === bytes,
-          onClick: options.onChooseLimit(bytes),
-        })),
-        { label: "Custom…", separated: true, onClick: options.onCustomLimit },
-      ],
-    }),
-  );
-};
 
 /** The whole sidebar. */
 export const sidebar = <M>(h: Html.H<M>, options: SidebarOptions<M>) => {
@@ -134,6 +97,25 @@ export const sidebar = <M>(h: Html.H<M>, options: SidebarOptions<M>) => {
             }),
       ),
     ),
+    options.inSettings
+      ? h.div
+          .key("back")
+          .class("mt-4")
+          .children(
+            navLink(
+              h,
+              {
+                key: "back",
+                label: "Back to downloads",
+                icon: "back",
+                href: AppRoute.Downloads.href(),
+                count: null,
+                current: false,
+              },
+              { rail, onFollowLink: options.onFollowLink },
+            ),
+          )
+      : null,
     navigation(h, {
       sections: options.sections,
       rail,
@@ -142,14 +124,19 @@ export const sidebar = <M>(h: Html.H<M>, options: SidebarOptions<M>) => {
       onToggleSection: options.onToggleSection,
       onFollowLink: options.onFollowLink,
     }),
-    speedCard(
-      h,
-      options.speed,
-      rail,
-      prefix,
-      rail ? null : limitMenu(h, options, `${prefix}-limit`),
-    ),
     h.div.class("mt-2 space-y-1 border-t border-slate-200 pt-2 dark:border-slate-800").children(
+      navLink(
+        h,
+        {
+          key: "settings",
+          label: "Settings",
+          icon: "settings",
+          href: options.settingsHref,
+          count: null,
+          current: options.inSettings ? "area" : false,
+        },
+        { rail, onFollowLink: options.onFollowLink },
+      ),
       serverState(h, options.health, rail),
       h.div.class(`flex items-center gap-1 ${rail ? "flex-col" : ""}`).children(
         menu(h, {

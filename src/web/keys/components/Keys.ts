@@ -13,7 +13,7 @@ import { ListJobs } from "../../downloads/queries/ListJobs.ts";
 import { JobsApi } from "../../downloads/services/JobsApi.ts";
 import { waiting } from "../../shared/parts.ts";
 import { isSignedOut } from "../../shared/request.ts";
-import { panel, statusBar, topBar, viewHeader } from "../../shell/Panel.ts";
+import { panel, statusBar, settingsLink, topBar, viewHeader } from "../../shell/Panel.ts";
 import { CreateKey, DeleteKey } from "../commands.ts";
 import { ListKeys } from "../queries/ListKeys.ts";
 import { findKey, KeyValidation, unfinishedBy } from "../rules.ts";
@@ -171,6 +171,7 @@ export const KeysNoDeps = Html.component({
       topBar(
         h,
         KeysMessage.ClickedOpenNavigation(),
+        settingsLink(h),
         button(h, {
           kind: "icon-text",
           tone: "primary",

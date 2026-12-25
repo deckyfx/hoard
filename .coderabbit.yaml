@@ -366,6 +366,14 @@ reviews:
         instants, so the suite passes in any timezone. Accepted by the owner: the Add URL
         dialog's picture is the lookup's thumbnail, loaded by the browser straight from its site
         with no referrer, outside the server's host guard, as a video site's own page does.
+
+        Settled design for the sidebar and the queue, so do not report it: the settings are an
+        area of their own with their own menu, reached from one fixed Settings link; the old
+        `/settings/speed-limit` address leads to `/settings/speed`. Unfinished always opens in
+        queue order, which is not kept in the address nor carried to the other views. Rows drag
+        by a handle, only in that order; the row menu does the same for keyboards and touch, and
+        the other orders and All offer Move to top alone. The speed card's open state and whether
+        it shows belong to one browser, not to the account.
     - path: "src/server/tools/**"
       instructions: >-
         The Tools page's version checks are diagnostics, read once at start. Accepted by

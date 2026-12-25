@@ -8,13 +8,13 @@ import type { ApiKeyInfo } from "../../../domain/ApiKey.ts";
 import { type Job, LIMITS } from "../../../domain/Job.ts";
 import { Notice } from "../../../ui/Notice.ts";
 import type { DownloadsRoute } from "../../routes.ts";
-import { formatClock } from "../../shared/format.ts";
+import { formatClock, formatSpeed } from "../../shared/format.ts";
 import { statusBar } from "../../shell/Panel.ts";
 import type { H, Model } from "../components/model.ts";
 import { formatLimit } from "../../settings/speedLimit.ts";
 import { countRunning, inView, type ViewInfo, viewInfo } from "../list.ts";
 import { shownIn } from "../selection.ts";
-import { sortJobs } from "../sort.ts";
+import { sortJobs, sortOf } from "../sort.ts";
 import { emptyState, jobTable, skeletonTable } from "./Table.ts";
 
 /** What the list draws from. */
@@ -39,7 +39,8 @@ export const listFacts = (
   route: DownloadsRoute,
   query: string,
 ): ListFacts => {
-  const { view, sort, dir } = route.search;
+  const { view } = route.search;
+  const { sort, dir } = sortOf(route.search);
   const jobs = AsyncResult.value(result);
   const all = Option.getOrElse(jobs, () => []);
   return {
@@ -106,18 +107,19 @@ export const listContent = (
                 "Search looks in file names, hosts, tags and who added them.",
                 "clear",
               )
-            : jobTable(h, facts.shown, model, route, keys, busy),
+            : jobTable(h, facts, model, route, keys, busy),
   });
 
 /**
- * The status bar: what runs, when the list was last fetched, the speed limit
- * when one is set, and the cap on what is listed.
+ * The status bar: what runs, when the list was last fetched, the total speed
+ * when its card is hidden, the speed limit when one is set, and the cap on what is listed.
  */
 export const listStatus = (
   h: H,
   all: ReadonlyArray<Job>,
   updatedAt: number | null,
-  limit: number | null,
+  /** The speed limit when one is set, and the total speed when no card shows it. */
+  { limit, speed }: { readonly limit: number | null; readonly speed: number | null },
 ) => {
   const counts = countRunning(all);
   return statusBar(
@@ -138,6 +140,9 @@ export const listStatus = (
             ),
     ],
     [
+      speed === null
+        ? null
+        : h.span.attr("data-total-speed", "").children(`Total: ${formatSpeed(speed)}`),
       limit === null
         ? null
         : h.span.attr("data-limit", "").children(`Limit: ${formatLimit(limit)}`),

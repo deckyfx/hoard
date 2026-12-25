@@ -1,5 +1,5 @@
 /**
- * The Speed limit page's Schemas: its Model, messages and events. Their own
+ * The Speed & queue page's Schemas: its Model, messages and events. Their own
  * module, so the form draws with them without importing the page.
  */
 import { Schema } from "effect";
@@ -30,6 +30,12 @@ export const SettingsMessage = UiSchema.TaggedEnum({
   SubmittedSettings: {},
   SucceededSaveSettings: { settings: ServerSettings },
   FailedSaveSettings: { status: Schema.Finite, reason: Schema.String },
+  /** How many downloads run at once, chosen from the list: saved at once. */
+  ChoseAtOnce: { count: Schema.Finite },
+  SucceededSaveAtOnce: { count: Schema.Finite },
+  FailedSaveAtOnce: { status: Schema.Finite, reason: Schema.String },
+  /** Show speed indicator was ticked or unticked, for this browser. */
+  ToggledShowSpeed: { shown: Schema.Boolean },
   ClickedApply: {},
   SucceededApplySettings: { applied: AppliedSettings },
   FailedApplySettings: { status: Schema.Finite, reason: Schema.String },
@@ -41,7 +47,12 @@ export const SettingsMessage = UiSchema.TaggedEnum({
 export type SettingsMessage = typeof SettingsMessage.Type;
 
 /** What the page tells its parent. */
-export const SettingsEvents = UiSchema.TaggedEnum({ LostSession: {}, OpenedNavigation: {} });
+export const SettingsEvents = UiSchema.TaggedEnum({
+  LostSession: {},
+  OpenedNavigation: {},
+  /** The speed indicator is to show, or not, in this browser. */
+  ChangedShowSpeed: { shown: Schema.Boolean },
+});
 
 /** What the page says after an action: a success, or a refusal in plain words. */
 export const SettingsNotice = UiSchema.TaggedEnum({
@@ -50,7 +61,10 @@ export const SettingsNotice = UiSchema.TaggedEnum({
   Refused: { reason: Schema.String },
 });
 
-/** The Speed limit page's Model. The saved settings live in the query; this is the form. */
+/** Decoded form of {@link SettingsNotice}. */
+export type SettingsNotice = typeof SettingsNotice.Type;
+
+/** The Speed & queue page's Model. The saved settings live in the query; this is the form. */
 export const SettingsModel = Schema.Struct({
   mode: LimitMode,
   /** The number as typed. */
@@ -69,6 +83,10 @@ export const SettingsModel = Schema.Struct({
     Schema.Struct({ mode: LimitMode, amount: Schema.String, unit: LimitUnit }),
   ),
   notice: SettingsNotice,
+  /** The number of downloads at once just chosen, until the server has saved it. */
+  atOnce: Schema.NullOr(Schema.Finite),
+  /** What the last change of that number came to. */
+  queueNotice: SettingsNotice,
 });
 
 /** Decoded form of {@link SettingsModel}. */

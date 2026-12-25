@@ -52,7 +52,7 @@ import { type CookiesUnreadable, makeCookieCipher } from "./cookieCipher.ts";
 import { sanitizeFileName } from "./fileName.ts";
 import { HostGuard } from "./hostGuard.ts";
 import { checkPublishedFile, deletePublishedFile } from "./publishedFile.ts";
-import { lastPlace, placesAfterMove, queueOf } from "./queue.ts";
+import { lastPlace, placesAfterMove, queueOf } from "../../domain/queue.ts";
 import { checkAddress, originOnly } from "./requestChecks.ts";
 
 /** Settings of the job core itself. */

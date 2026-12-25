@@ -1,7 +1,7 @@
 /**
- * The person's choices for this browser: the colour scheme, whether the
- * sidebar is a narrow rail, and which of its sections are folded. Kept in `localStorage`, so they outlive a sign-out,
- * and in a service, so tests need no browser.
+ * The person's choices for this browser: the colour scheme, the sidebar (a
+ * narrow rail, folded sections) and the speed card. Kept in `localStorage`, so
+ * they outlive a sign-out, and in a service, so tests need no browser.
  */
 import { Context, Effect, Layer, Option, Schema } from "effect";
 import { Command } from "effect/ui";
@@ -17,19 +17,31 @@ export const Prefs = Schema.Struct({
   theme: Theme,
   collapsed: Schema.Boolean,
   folded: Schema.Array(Schema.String),
+  /** The speed card floats over the page; off, the status bar shows the total speed. */
+  showSpeed: Schema.Boolean,
+  /** The speed card is open, or closed to its round button; `null` until chosen: closed on phones. */
+  speedOpen: Schema.NullOr(Schema.Boolean),
 });
 
 /** Decoded form of {@link Prefs}. */
 export type Prefs = typeof Prefs.Type;
 
 /** What a new browser starts with. */
-export const DEFAULT_PREFS: Prefs = { theme: "system", collapsed: false, folded: [] };
+export const DEFAULT_PREFS: Prefs = {
+  theme: "system",
+  collapsed: false,
+  folded: [],
+  showSpeed: true,
+  speedOpen: null,
+};
 
 /** The `localStorage` keys. The theme key is read by the inline script in `index.html` too. */
 export const STORAGE_KEYS = {
   theme: "hoard:theme",
   collapsed: "hoard:sidebar",
   folded: "hoard:folded",
+  showSpeed: "hoard:speed",
+  speedOpen: "hoard:speed-card",
 } as const;
 
 /** The parts of `localStorage` used here, so a test can pass a map. */
@@ -88,10 +100,13 @@ export const readPrefs = (storage: KeyValues | undefined): Prefs => {
   try {
     if (storage === undefined) return DEFAULT_PREFS;
     const theme = decodeTheme(storage.getItem(STORAGE_KEYS.theme));
+    const card = storage.getItem(STORAGE_KEYS.speedOpen);
     return {
       theme: theme._tag === "Some" ? theme.value : "system",
       collapsed: storage.getItem(STORAGE_KEYS.collapsed) === "collapsed",
       folded: Option.getOrElse(decodeFolded(storage.getItem(STORAGE_KEYS.folded)), () => []),
+      showSpeed: storage.getItem(STORAGE_KEYS.showSpeed) !== "hidden",
+      speedOpen: card === "open" ? true : card === "closed" ? false : null,
     };
   } catch {
     return DEFAULT_PREFS;
@@ -99,8 +114,8 @@ export const readPrefs = (storage: KeyValues | undefined): Prefs => {
 };
 
 /**
- * Stores the choices. `system`, an open sidebar and no folded section are the
- * defaults, so they remove their entries rather than pin a value.
+ * Stores the choices. A default (`system`, an open sidebar, no folded section, a
+ * speed card shown and never opened or closed) removes its entry rather than pin a value.
  */
 export const writePrefs = (storage: KeyValues, prefs: Prefs): void => {
   if (prefs.theme === "system") storage.removeItem(STORAGE_KEYS.theme);
@@ -109,6 +124,10 @@ export const writePrefs = (storage: KeyValues, prefs: Prefs): void => {
   else storage.removeItem(STORAGE_KEYS.collapsed);
   if (prefs.folded.length > 0) storage.setItem(STORAGE_KEYS.folded, encodeFolded(prefs.folded));
   else storage.removeItem(STORAGE_KEYS.folded);
+  if (prefs.showSpeed) storage.removeItem(STORAGE_KEYS.showSpeed);
+  else storage.setItem(STORAGE_KEYS.showSpeed, "hidden");
+  if (prefs.speedOpen === null) storage.removeItem(STORAGE_KEYS.speedOpen);
+  else storage.setItem(STORAGE_KEYS.speedOpen, prefs.speedOpen ? "open" : "closed");
 };
 
 /**

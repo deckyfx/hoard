@@ -14,6 +14,9 @@ import { SortDirection, SortKey } from "../sort.ts";
 /** A change of state the user can ask for. */
 export const Action = Schema.Literals(["pause", "resume", "remove"]);
 
+/** Where a waiting job goes from its menu. */
+export const Step = Schema.Literals(["top", "up", "down"]);
+
 /** The changes that run at once, without a question first. */
 export const RunAction = Schema.Literals(["pause", "resume"]);
 
@@ -109,6 +112,17 @@ export const DownloadsMessage = UiSchema.TaggedEnum({
   /** The add dialog added `job`. */
   AddedJob: { job: Job },
   ClickedControl: { id: Schema.String, action: RunAction },
+  /** Move to top, Move up or Move down, in a waiting job's menu. */
+  ClickedMove: { id: Schema.String, step: Step },
+  /** A waiting job's handle started to be dragged. */
+  StartedDrag: { id: Schema.String },
+  /** The drag came over another waiting job, or left it. */
+  DraggedOver: { id: Schema.String },
+  DraggedOut: { id: Schema.String },
+  /** The dragged job `id` was dropped on `over`. */
+  DroppedOn: { id: Schema.String, over: Schema.String },
+  EndedDrag: {},
+  SucceededMoveJob: { announcement: Schema.String },
   /** Resume all or Pause all: every job of the view (as searched) whose state allows it. */
   ClickedAll: { action: RunAction },
   /** Resume selected or Pause selected, from the With selected menu. */
@@ -221,6 +235,8 @@ export const Model = Schema.Struct({
   pressing: Schema.NullOr(
     Schema.Struct({ id: Schema.String, token: Schema.Finite, x: Schema.Finite, y: Schema.Finite }),
   ),
+  /** A waiting job being dragged by its handle, and the one it is over. */
+  dragging: Schema.NullOr(Schema.Struct({ id: Schema.String, over: Schema.NullOr(Schema.String) })),
   /** Counts presses, so a timer that fires late for an old press is ignored. */
   pressCount: Schema.Finite,
 });
@@ -254,6 +270,7 @@ export const INITIAL: Model = {
   searchOpen: false,
   selecting: false,
   pressing: null,
+  dragging: null,
   pressCount: 0,
 };
 
@@ -269,6 +286,7 @@ export const restoreDownloads = (model: Model): Model => ({
   menuFor: null,
   announcement: "",
   pressing: null,
+  dragging: null,
   batch: null,
   trackingEnded: model.trackingEnded || model.batch !== null,
 });

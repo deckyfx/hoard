@@ -4,6 +4,8 @@ import { Command, Component, Head, Router, Subscription } from "effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 
 import type { ApiError } from "../../../domain/ApiError.ts";
+import type { Job } from "../../../domain/Job.ts";
+import { beforeForDrop, beforeForStep, placesAfterMove, queueOf } from "../../../domain/queue.ts";
 import { ListKeys } from "../../keys/queries/ListKeys.ts";
 import { KeysApi } from "../../keys/services/KeysApi.ts";
 import { AppRoute, DownloadsRoute } from "../../routes.ts";
@@ -25,14 +27,15 @@ import {
   ControlJob,
   CopyLink,
   HoldTimer,
+  MoveJob,
   RefreshJobs,
   RemoveJob,
 } from "../commands.ts";
-import { inView, matchesSearch, summarize, viewInfo } from "../list.ts";
+import { inView, matchesSearch, summarize, totalSpeed, viewInfo } from "../list.ts";
 import { ListJobs } from "../queries/ListJobs.ts";
 import { drifted, held, jobsOf, shownNow, tickedOf, toggleAll, toggleRow } from "../selection.ts";
 import { JobsApi } from "../services/JobsApi.ts";
-import { nextSort, sortAnnouncement } from "../sort.ts";
+import { nextSort, sortAnnouncement, sortOf, sortSearch } from "../sort.ts";
 import { banners } from "../views/Banners.ts";
 import { type BulkFacts, clearListButton, selectionBar } from "../views/BulkActions.ts";
 import { compactSort } from "../views/CompactSort.ts";
@@ -68,6 +71,21 @@ const patch = (
   }>,
 ) => Router.patchSearch(AppRoute, route, search).pipe(Command.asNoop);
 
+/** Moves a waiting job, or `null` when there is nowhere to go (`before` is `undefined`). */
+const moveJob = (jobs: ReadonlyArray<Job>, id: string, before: string | null | undefined) => {
+  const job = jobs.find((each) => each.id === id);
+  if (job === undefined || before === undefined) return null;
+  const waiting = queueOf(jobs);
+  const target = jobs.find((each) => each.id === before) ?? null;
+  const place = placesAfterMove(jobs, id, target).find((each) => each.id === id);
+  const to = waiting.findIndex((each) => each.queuePosition === place?.queuePosition) + 1;
+  return MoveJob.make({
+    id,
+    before,
+    announcement: `Moved ${jobName(job)} to number ${to} of ${waiting.length} in the queue.`,
+  });
+};
+
 /** Says the sign-in is gone when a query finds it so. */
 const lostSession = (result: AsyncResult.AsyncResult<unknown, ApiError>) =>
   Option.exists(AsyncResult.error(result), isSignedOut)
@@ -77,7 +95,11 @@ const lostSession = (result: AsyncResult.AsyncResult<unknown, ApiError>) =>
 /** The downloads page, without its Layers, for tests. */
 export const DownloadsNoDeps = Html.component({
   name: "Downloads",
-  props: Schema.Struct({ route: DownloadsRoute }),
+  props: Schema.Struct({
+    route: DownloadsRoute,
+    /** The speed card is hidden: the status bar shows the total speed instead. */
+    speedInStatus: Schema.optional(Schema.Boolean),
+  }),
   model: Model,
   message: DownloadsMessage,
   events: DownloadsEvents,
@@ -113,6 +135,29 @@ export const DownloadsNoDeps = Html.component({
       $.evolve({ actionError: null, menuFor: null, trackingEnded: false }).run(
         ControlJob.make({ id, action, batch: null }),
       ),
+    ClickedMove: ($, { id, step }) => {
+      const jobs = jobsOf($.queries.jobs);
+      const move = moveJob(jobs, id, beforeForStep(jobs, id, step));
+      const next = $.evolve({ actionError: null, menuFor: null, announcement: "" });
+      return move === null ? next : next.run(move);
+    },
+    StartedDrag: ($, { id }) => $.evolve({ dragging: () => ({ id, over: null }), menuFor: null }),
+    DraggedOver: ($, { id }) =>
+      $.model.dragging === null
+        ? $.model
+        : $.evolve({ dragging: { id: $.model.dragging.id, over: id } }),
+    DraggedOut: ($, { id }) =>
+      $.model.dragging?.over === id
+        ? $.evolve({ dragging: { id: $.model.dragging.id, over: null } })
+        : $.model,
+    DroppedOn: ($, { id, over }) => {
+      const jobs = jobsOf($.queries.jobs);
+      const move = moveJob(jobs, id, beforeForDrop(jobs, id, over));
+      const next = $.evolve({ dragging: null, actionError: null, announcement: "" });
+      return move === null ? next : next.run(move);
+    },
+    EndedDrag: ($) => ($.model.dragging === null ? $.model : $.evolve({ dragging: null })),
+    SucceededMoveJob: ($, { announcement }) => $.evolve({ announcement }),
     // Every job the view shows (as searched) whose state allows it, as one batch.
     ClickedAll: ($, { action }) => {
       const next = planRun($.model, shownNow($.queries.jobs, $.props.route, $.model.query), action);
@@ -211,14 +256,16 @@ export const DownloadsNoDeps = Html.component({
     ToggledAll: ($, { ids, checked }) =>
       $.evolve({ selected: (selected) => toggleAll(selected, ids, checked) }),
     ClickedSort: ($, { key }) => {
-      const next = nextSort($.props.route.search.sort, $.props.route.search.dir, key);
+      const { search } = $.props.route;
+      const now = sortOf(search);
+      const next = nextSort(now.sort, now.dir, key);
       return $.evolve({ announcement: sortAnnouncement(next.sort, next.dir) }).run(
-        patch($.props.route, next),
+        patch($.props.route, sortSearch(search.view, next.sort, next.dir)),
       );
     },
     ChoseSort: ($, { key, dir }) =>
       $.evolve({ menuFor: null, announcement: sortAnnouncement(key, dir) }).run(
-        patch($.props.route, { sort: key, dir }),
+        patch($.props.route, sortSearch($.props.route.search.view, key, dir)),
       ),
     ChangedQuery: ($, { value }) => $.evolve({ query: value }),
     ClearedQuery: ($) => $.evolve({ query: "" }).run(focusSearch),
@@ -353,7 +400,10 @@ export const DownloadsNoDeps = Html.component({
         ),
       model.compact && (model.selecting || ticked.length > 0)
         ? selectionBar(h, model, bulk)
-        : listStatus(h, facts.all, facts.updatedAt, limit),
+        : listStatus(h, facts.all, facts.updatedAt, {
+            limit,
+            speed: h.props.speedInStatus === true ? totalSpeed(facts.all) : null,
+          }),
       // One live region for the page: a copy, a sort, a new download. Loading has its own words.
       h.p
         .class("sr-only live-region")
@@ -379,7 +429,13 @@ export const DownloadsNoDeps = Html.component({
 /** The downloads page with its Layers. The root provides the Eden client, Router and clipboard. */
 export const Downloads = DownloadsNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(ListJobs.layer, ControlJob.layer, RemoveJob.layer, RefreshJobs.layer).pipe(
+    Layer.mergeAll(
+      ListJobs.layer,
+      ControlJob.layer,
+      MoveJob.layer,
+      RemoveJob.layer,
+      RefreshJobs.layer,
+    ).pipe(
       Layer.provide(JobsApi.layer),
       Layer.merge(ListKeys.layer.pipe(Layer.provide(KeysApi.layer))),
       Layer.merge(GetSettings.layer.pipe(Layer.provide(SettingsApi.layer))),

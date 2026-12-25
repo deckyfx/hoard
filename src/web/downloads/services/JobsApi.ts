@@ -48,7 +48,7 @@ const explainResolve: Explain = ({ status, error, detail }) => {
   return null;
 };
 
-/** What a refused pause or resume means. */
+/** What a refused pause, resume or move means. */
 const explainControl: Explain = ({ status, detail }) => {
   if (status === 409 && detail !== null) return `${detail}. The list shows its state now.`;
   if (status === 404) return "That download is gone from the server.";
@@ -72,6 +72,8 @@ export class JobsApi extends Context.Service<
     /** Looks an address up: a page with what can be taken from it, or a file with its size. */
     resolve(url: string): Effect.Effect<Resolved, ApiError>;
     control(id: string, action: RunAction): Effect.Effect<Job, ApiError>;
+    /** Moves a waiting job to just before another one, or to the end for `null`. */
+    move(id: string, before: string | null): Effect.Effect<Job, ApiError>;
     /**
      * Removes a job. An unfinished one is stopped and its partial files are
      * deleted; a finished one keeps its file unless `deleteFile`.
@@ -108,6 +110,8 @@ export class JobsApi extends Context.Service<
           ),
         control: (id, action) =>
           request(() => client.api.jobs({ id })[action].post(), explainControl),
+        move: (id, before) =>
+          request(() => client.api.jobs({ id }).move.post({ before }), explainControl),
         remove: (id, deleteFile) =>
           request(
             () =>

@@ -9,6 +9,7 @@ import { nativeHints } from "../../ui/IconButton.ts";
 import { icon, type IconName } from "../../ui/icons.ts";
 import { FOCUS } from "../../ui/tokens.ts";
 import { type DownloadsView, VIEWS } from "../downloads/list.ts";
+import { sortOf, sortSearch } from "../downloads/sort.ts";
 import { AppRoute } from "../routes.ts";
 
 /** One link of the navigation. */
@@ -18,9 +19,10 @@ export interface NavItem {
   readonly label: string;
   readonly icon: IconName;
   readonly href: string;
-  /** `null` while not known yet. */
+  /** `null` while not known yet, or for a page with nothing to count. */
   readonly count: number | null;
-  readonly current: boolean;
+  /** The page shown, or `"area"` for a link to the group of pages the shown one is in. */
+  readonly current: boolean | "area";
 }
 
 /** A group of links under a heading that folds them. */
@@ -28,7 +30,14 @@ export interface NavSection {
   /** Unique in the navigation; the stored fold state names sections by it. */
   readonly key: string;
   readonly heading: string;
+  /** A plain heading that never folds. */
+  readonly fixed?: boolean;
   readonly items: ReadonlyArray<NavItem>;
+}
+
+/** A group of settings pages, each with a line on what it is for. */
+export interface SettingsSection extends NavSection {
+  readonly items: ReadonlyArray<NavItem & { readonly hint: string }>;
 }
 
 /** What the navigation counts. */
@@ -37,13 +46,31 @@ export interface NavCounts {
   readonly keys: number | null;
 }
 
-/**
- * The navigation as data. A new group, such as categories or queues, is one
- * more entry here; the view draws whatever is listed.
- */
-export const navSections = (route: AppRoute, counts: NavCounts): ReadonlyArray<NavSection> => {
-  // A view link keeps the current sort, so moving between views keeps the order.
-  const sort = route._tag === "Downloads" ? route.search : null;
+/** The pages of the settings area. `/keys` keeps the address the extension links to. */
+const SETTINGS_ROUTES: ReadonlySet<AppRoute["_tag"]> = new Set([
+  "Settings",
+  "Speed",
+  "SpeedLimit",
+  "Keys",
+  "Tools",
+  "About",
+]);
+
+/** Whether `route` is a settings page, where the sidebar shows the settings' own menu. */
+export const inSettings = (route: AppRoute): boolean => SETTINGS_ROUTES.has(route._tag);
+
+/** The downloads' navigation: its views. A new group, such as categories, is one more entry here. */
+export const downloadSections = (route: AppRoute, counts: NavCounts): ReadonlyArray<NavSection> => {
+  // A view keeps the sort chosen, so moving between views keeps the order. Unfinished always
+  // opens as the queue, and the queue's order goes no further than Unfinished.
+  const sort = route._tag === "Downloads" ? sortOf(route.search) : null;
+  const searchOf = (view: DownloadsView) => {
+    const kept = view === "unfinished" || sort === null || sort.sort === "queue" ? null : sort;
+    const { sort: key, dir } = sortSearch(view, kept?.sort ?? "added", kept?.dir ?? "desc");
+    return view === "unfinished" || key === undefined
+      ? { view, dir: view === "unfinished" ? ("desc" as const) : dir }
+      : { view, sort: key, dir };
+  };
   return [
     {
       key: "downloads",
@@ -52,54 +79,77 @@ export const navSections = (route: AppRoute, counts: NavCounts): ReadonlyArray<N
         key: view,
         label,
         icon,
-        href: AppRoute.Downloads.href({
-          search: { view, sort: sort?.sort ?? "added", dir: sort?.dir ?? "desc" },
-        }),
+        href: AppRoute.Downloads.href({ search: searchOf(view) }),
         count: counts.views?.[view] ?? null,
         current: route._tag === "Downloads" && route.search.view === view,
       })),
     },
-    {
-      key: "settings",
-      heading: "Settings",
-      items: [
-        {
-          key: "keys",
-          label: "API keys",
-          icon: "key",
-          href: AppRoute.Keys.href(),
-          count: counts.keys,
-          current: route._tag === "Keys",
-        },
-        {
-          key: "speed-limit",
-          label: "Speed limit",
-          icon: "limit",
-          href: AppRoute.SpeedLimit.href(),
-          count: null,
-          // `/settings` shows this page until the app replaces the address.
-          current: route._tag === "SpeedLimit" || route._tag === "Settings",
-        },
-        {
-          key: "tools",
-          label: "Tools",
-          icon: "tools",
-          href: AppRoute.Tools.href(),
-          count: null,
-          current: route._tag === "Tools",
-        },
-        {
-          key: "about",
-          label: "About",
-          icon: "about",
-          href: AppRoute.About.href(),
-          count: null,
-          current: route._tag === "About",
-        },
-      ],
-    },
   ];
 };
+
+/** The settings area's menu, and what the Settings page lists. A new page is one more entry here. */
+export const settingsSections = (
+  route: AppRoute,
+  counts: Pick<NavCounts, "keys">,
+): ReadonlyArray<SettingsSection> => [
+  {
+    key: "settings-general",
+    heading: "General",
+    fixed: true,
+    items: [
+      {
+        key: "speed",
+        label: "Speed & queue",
+        hint: "How fast downloads go, and how many run at once",
+        icon: "limit",
+        href: AppRoute.Speed.href(),
+        count: null,
+        current: route._tag === "Speed" || route._tag === "SpeedLimit",
+      },
+    ],
+  },
+  {
+    key: "settings-access",
+    heading: "Access",
+    fixed: true,
+    items: [
+      {
+        key: "keys",
+        label: "API keys",
+        hint: "What the browser extension and scripts sign in with",
+        icon: "key",
+        href: AppRoute.Keys.href(),
+        count: counts.keys,
+        current: route._tag === "Keys",
+      },
+    ],
+  },
+  {
+    key: "settings-system",
+    heading: "System",
+    fixed: true,
+    items: [
+      {
+        key: "tools",
+        label: "Tools",
+        hint: "The programs Hoard downloads with, and their updates",
+        icon: "tools",
+        href: AppRoute.Tools.href(),
+        count: null,
+        current: route._tag === "Tools",
+      },
+      {
+        key: "about",
+        label: "About",
+        hint: "Which Hoard this server runs",
+        icon: "about",
+        href: AppRoute.About.href(),
+        count: null,
+        current: route._tag === "About",
+      },
+    ],
+  },
+];
 
 /** What the navigation draws, and the messages it sends. */
 export interface NavOptions<M> {
@@ -120,8 +170,11 @@ export const followed = <M, L extends { on: (event: "click", message: M) => L }>
   onFollow: M | null,
 ): L => (onFollow === null ? link : link.on("click", onFollow));
 
-/** A link of the navigation; in the rail, its label is a tooltip. `hidden` while its section is folded. */
-const navLink = <M>(h: Html.H<M>, item: NavItem, options: NavOptions<M>, hidden: boolean) => {
+/** How a link is drawn: in the rail or not, and what following it also sends. */
+export type LinkOptions<M> = Pick<NavOptions<M>, "rail" | "onFollowLink">;
+
+/** A link of the navigation; in the rail, its label is a tooltip. */
+export const navLink = <M>(h: Html.H<M>, item: NavItem, options: LinkOptions<M>) => {
   const rail = options.rail;
   const hint = rail && nativeHints() ? h.id("nav-hint", item.key) : undefined;
   const link = h.a
@@ -134,7 +187,7 @@ const navLink = <M>(h: Html.H<M>, item: NavItem, options: NavOptions<M>, hidden:
     )
     .attrs({
       href: item.href,
-      "aria-current": item.current ? "page" : undefined,
+      "aria-current": item.current === "area" ? "true" : item.current ? "page" : undefined,
       title: rail && hint === undefined ? item.label : undefined,
       interestfor: hint,
     })
@@ -163,9 +216,8 @@ const navLink = <M>(h: Html.H<M>, item: NavItem, options: NavOptions<M>, hidden:
             )
             .children(String(item.count)),
     );
-  return h.li
-    .key(item.key)
-    .attr("hidden", hidden ? "" : undefined)
+  return h.div
+    .class("contents")
     .children(
       followed(link, options.onFollowLink),
       hint === undefined
@@ -181,6 +233,14 @@ const navLink = <M>(h: Html.H<M>, item: NavItem, options: NavOptions<M>, hidden:
 const heading = <M>(h: Html.H<M>, section: NavSection, options: NavOptions<M>, folded: boolean) => {
   const id = h.id(options.prefix, `section-${section.key}`);
   if (options.rail) return h.h2.class("sr-only").attr("id", id).children(section.heading);
+  if (section.fixed === true) {
+    return h.h2
+      .class(
+        "mb-1 px-2.5 py-1 text-[0.6875rem] font-semibold tracking-wider text-slate-500 uppercase dark:text-slate-500",
+      )
+      .attr("id", id)
+      .children(section.heading);
+  }
   return h.h2
     .class("mb-1")
     .attr("id", id)
@@ -206,14 +266,15 @@ const heading = <M>(h: Html.H<M>, section: NavSection, options: NavOptions<M>, f
     );
 };
 
-/** The navigation: each section's heading and links. */
+/** The navigation: each section's heading and links. The one part of the sidebar that scrolls. */
 export const navigation = <M>(h: Html.H<M>, options: NavOptions<M>) =>
   h.nav
     .class("mt-4 flex-1 space-y-4 overflow-y-auto")
     .attrs({ "aria-label": "Sections", id: options.prefix === "side" ? "sidebar-nav" : undefined })
     .children(
       options.sections.map((section, index) => {
-        const folded = !options.rail && options.folded.includes(section.key);
+        const folded =
+          !options.rail && section.fixed !== true && options.folded.includes(section.key);
         // A folded section still shows the link to the page you are on.
         const hidden = (item: NavItem) => folded && !item.current;
         const shown = section.items.some((item) => !hidden(item));
@@ -231,7 +292,15 @@ export const navigation = <M>(h: Html.H<M>, options: NavOptions<M>) =>
               "aria-labelledby": h.id(options.prefix, `section-${section.key}`),
               hidden: shown ? undefined : "",
             })
-            .children(section.items.map((item) => navLink(h, item, options, hidden(item)))),
+            .children(
+              section.items.map((item) =>
+                // Hidden while its section is folded.
+                h.li
+                  .key(item.key)
+                  .attr("hidden", hidden(item) ? "" : undefined)
+                  .children(navLink(h, item, options)),
+              ),
+            ),
         );
       }),
     );

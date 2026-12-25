@@ -37,7 +37,7 @@ import { ServerAddress } from "./setup/services/SetupApi.ts";
 import { BatchDeadline } from "./downloads/components/model.ts";
 import { Clipboard } from "./shared/CopyButton.ts";
 import { type Prefs, Preferences } from "./shell/Preferences.ts";
-import { lastPlace, placesAfterMove } from "../server/jobs/queue.ts";
+import { lastPlace, placesAfterMove } from "../domain/queue.ts";
 import { fakeLookup } from "../server/jobs/testKit.testing.ts";
 
 /** Ids of the keys every test database holds, in the order they were made. */

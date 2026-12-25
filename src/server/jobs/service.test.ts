@@ -10,7 +10,7 @@ import type { Resolved } from "../../domain/Resolve.ts";
 import { logText } from "../testing.ts";
 
 import { hostGuardLayer, type Lookup } from "./hostGuard.ts";
-import { queueOf } from "./queue.ts";
+import { queueOf } from "../../domain/queue.ts";
 import { jobCoreLayer } from "./service.ts";
 import {
   cookie,

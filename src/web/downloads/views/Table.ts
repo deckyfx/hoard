@@ -11,7 +11,9 @@ import { icon, type IconName } from "../../../ui/icons.ts";
 import type { DownloadsRoute } from "../../routes.ts";
 import { DownloadsMessage, type H, type Model } from "../components/model.ts";
 import { sourceLabel, viewInfo } from "../list.ts";
-import type { SortKey } from "../sort.ts";
+import { type SortKey, sortOf } from "../sort.ts";
+import { queueOf } from "../../../domain/queue.ts";
+import type { ListFacts } from "./ListBody.ts";
 import { jobRow, skeletonRow } from "./Row.ts";
 
 /** A column of the table. `sort` makes its head a button. */
@@ -22,6 +24,9 @@ interface Column {
   /** Read by screen readers only; the head shows nothing. */
   readonly hidden?: boolean;
 }
+
+/** The Unfinished view's first column: each waiting download's number, and its handle. */
+const QUEUE_COLUMN: Column = { key: "queue", label: "Queue", sort: "queue" };
 
 const COLUMNS: ReadonlyArray<Column> = [
   { key: "tile", label: "Type", hidden: true },
@@ -37,18 +42,15 @@ const COLUMNS: ReadonlyArray<Column> = [
 
 /** The head of a sortable column: a button, with `aria-sort` on the cell while it sorts. */
 const sortableHead = (h: H, column: Column & { readonly sort: SortKey }, route: DownloadsRoute) => {
-  const active = route.search.sort === column.sort;
-  const glyph: IconName = !active
-    ? "sortable"
-    : route.search.dir === "asc"
-      ? "sortAscending"
-      : "sortDescending";
+  const { sort, dir } = sortOf(route.search);
+  const active = sort === column.sort;
+  const glyph: IconName = !active ? "sortable" : dir === "asc" ? "sortAscending" : "sortDescending";
   return h.th
     .key(column.key)
     .class(`c-${column.key}`)
     .attrs({
       scope: "col",
-      "aria-sort": active ? (route.search.dir === "asc" ? "ascending" : "descending") : undefined,
+      "aria-sort": active ? (dir === "asc" ? "ascending" : "descending") : undefined,
     })
     .children(
       h.button
@@ -87,7 +89,7 @@ const selectAll = (h: H, shown: ReadonlyArray<Job>, selected: ReadonlySet<string
 /** The table and its rows. */
 export const jobTable = (
   h: H,
-  shown: ReadonlyArray<Job>,
+  { shown, all }: Pick<ListFacts, "shown" | "all">,
   model: Model,
   route: DownloadsRoute,
   /** The API keys; none until they have loaded. */
@@ -96,6 +98,19 @@ export const jobTable = (
 ) => {
   const selected = new Set(model.selected);
   const captionId = h.id("jobs-caption");
+  const unfinished = route.search.view === "unfinished";
+  const columns = unfinished ? [QUEUE_COLUMN, ...COLUMNS] : COLUMNS;
+  // Numbered among all that wait, not only those a search shows.
+  const waiting = queueOf(all).map((job) => job.id);
+  const inOrder = sortOf(route.search).sort === "queue";
+  const dragged = model.dragging === null ? -1 : waiting.indexOf(model.dragging.id);
+  /** Where a drop on the job would put the dragged one: after it from above, before it from below. */
+  const dropSide = (id: string) =>
+    dragged === -1 || model.dragging?.over !== id || model.dragging.id === id
+      ? null
+      : dragged < waiting.indexOf(id)
+        ? "after"
+        : "before";
   return h.table
     .class("data-table jobs", model.compact && !model.selecting && "is-checkless")
     .attr("aria-labelledby", captionId)
@@ -108,7 +123,7 @@ export const jobTable = (
             .class("c-check")
             .attr("scope", "col")
             .children(h.label.class("check-target").children(selectAll(h, shown, selected))),
-          COLUMNS.map((column) =>
+          columns.map((column) =>
             column.sort === undefined
               ? h.th
                   .key(column.key)
@@ -133,6 +148,18 @@ export const jobTable = (
             checkless: model.compact && !model.selecting,
             holdable: model.compact,
             pressing: model.pressing?.id === job.id,
+            queue:
+              job.state === "queued"
+                ? {
+                    place: waiting.indexOf(job.id) + 1,
+                    of: waiting.length,
+                    // Up and down mean something only while the rows are in the queue's order.
+                    ordered: inOrder,
+                    dragged: model.dragging?.id === job.id,
+                    drop: dropSide(job.id),
+                  }
+                : null,
+            queueColumn: unfinished,
           }),
         ),
       ),

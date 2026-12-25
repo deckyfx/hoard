@@ -1,7 +1,7 @@
 import { Clock, Effect, Layer, Option, Schedule, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
-import { Html, HtmlSubscription } from "effect/ui/html";
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 
 import { Downloads } from "./downloads/components/Downloads.ts";
 import { countByView, totalSpeed } from "./downloads/list.ts";
@@ -15,7 +15,8 @@ import { KeysApi } from "./keys/services/KeysApi.ts";
 import { AppRoute } from "./routes.ts";
 import { SaveSettings } from "./settings/commands.ts";
 import { AboutPage } from "./settings/components/AboutPage.ts";
-import { SpeedLimit } from "./settings/components/SpeedLimit.ts";
+import { SettingsPage } from "./settings/components/SettingsPage.ts";
+import { SpeedQueue } from "./settings/components/SpeedQueue.ts";
 import { GetSettings } from "./settings/queries/GetSettings.ts";
 import { SettingsApi } from "./settings/services/SettingsApi.ts";
 import { GetSession } from "./session/queries/GetSession.ts";
@@ -26,10 +27,11 @@ import { pushSample } from "./shared/Sparkline.ts";
 import type { ApiError } from "../domain/ApiError.ts";
 import { Notice } from "../ui/Notice.ts";
 import { FOCUS } from "../ui/tokens.ts";
-import { panel, topBar, viewHeader } from "./shell/Panel.ts";
+import { panel, PHONE, topBar, viewHeader } from "./shell/Panel.ts";
 import { DEFAULT_PREFS, Prefs, SavePrefs, Theme } from "./shell/Preferences.ts";
-import { navSections } from "./shell/Nav.ts";
-import { sidebar, type SpeedFacts } from "./shell/Sidebar.ts";
+import { downloadSections, inSettings, settingsSections } from "./shell/Nav.ts";
+import { sidebar } from "./shell/Sidebar.ts";
+import { speedCard, type SpeedFacts, SpeedToggleRef } from "./shell/SpeedCard.ts";
 
 /** Below this width the sidebar is a drawer; `styles.css` uses the same width. */
 export const NARROW = "(width < 56.25rem)";
@@ -55,7 +57,14 @@ export const ShellMessage = UiSchema.TaggedEnum({
   FailedSaveLimit: { status: Schema.Finite, reason: Schema.String },
   /** Custom… in the speed card's menu. */
   ClickedCustomLimit: {},
+  /** The speed card was opened, or closed to its round button. */
+  ToggledSpeedCard: {},
+  /** The control that took its place has the focus. */
+  FocusedSpeedCard: {},
+  /** Show speed indicator, on the Speed & queue page. */
+  ChangedShowSpeed: { shown: Schema.Boolean },
   ChangedWidth: { narrow: Schema.Boolean },
+  ChangedPhone: { phone: Schema.Boolean },
 });
 
 /**
@@ -64,7 +73,7 @@ export const ShellMessage = UiSchema.TaggedEnum({
  */
 export const ShellEvents = UiSchema.TaggedEnum({
   LostSession: {},
-  ChangedPrefs: Prefs.fields,
+  ChangedPrefs: { prefs: Prefs },
 });
 
 /** Signs out. A success stores the signed-out state, which shows the sign-in form. */
@@ -97,6 +106,10 @@ const Model = Schema.Struct({
   drawer: Schema.Boolean,
   /** The open menu of the sidebar, by id, or `null`. */
   openMenu: Schema.NullOr(Schema.String),
+  showSpeed: Prefs.fields.showSpeed,
+  speedOpen: Prefs.fields.speedOpen,
+  /** A phone-sized window, where the speed card starts closed. */
+  phone: Schema.Boolean,
   /** Total speed, one sample per poll, newest last. */
   samples: Schema.Array(Schema.Finite),
   error: Schema.NullOr(Schema.String),
@@ -109,7 +122,15 @@ const prefsOf = (model: typeof Model.Type, change: Partial<Prefs>): Prefs => ({
   theme: change.theme ?? model.theme,
   collapsed: change.collapsed ?? model.collapsed,
   folded: change.folded ?? model.folded,
+  showSpeed: change.showSpeed ?? model.showSpeed,
+  speedOpen: change.speedOpen ?? model.speedOpen,
 });
+
+/** Whether the speed card is open: as chosen, else open but on a phone. */
+const speedIsOpen = (model: typeof Model.Type): boolean => model.speedOpen ?? !model.phone;
+
+/** Focuses the control that opens or closes the speed card, once it took the other's place. */
+const focusSpeedToggle = HtmlCommand.focus(SpeedToggleRef, () => ShellMessage.FocusedSpeedCard());
 
 /**
  * Says the sign-in is gone when one of the shell's own queries finds it so. A
@@ -167,6 +188,9 @@ export const ShellNoDeps = Html.component({
       theme: prefs.theme,
       collapsed: prefs.collapsed,
       folded: prefs.folded,
+      showSpeed: prefs.showSpeed,
+      speedOpen: prefs.speedOpen,
+      phone: false,
       drawer: false,
       openMenu: null,
       samples: [],
@@ -184,14 +208,16 @@ export const ShellNoDeps = Html.component({
       const prefs = prefsOf($.model, { collapsed: !$.model.collapsed });
       return $.evolve({ collapsed: prefs.collapsed, openMenu: null })
         .run(SavePrefs.make(prefs))
-        .emit(ShellEvents.ChangedPrefs(prefs));
+        .emit(ShellEvents.ChangedPrefs({ prefs }));
     },
     ToggledSection: ($, { section }) => {
       const folded = $.model.folded.includes(section)
         ? $.model.folded.filter((key) => key !== section)
         : [...$.model.folded, section];
       const prefs = prefsOf($.model, { folded });
-      return $.evolve({ folded }).run(SavePrefs.make(prefs)).emit(ShellEvents.ChangedPrefs(prefs));
+      return $.evolve({ folded })
+        .run(SavePrefs.make(prefs))
+        .emit(ShellEvents.ChangedPrefs({ prefs }));
     },
     OpenedDrawer: ($) => $.evolve({ drawer: true }),
     ClosedDrawer: ($) => ($.model.drawer ? $.evolve({ drawer: false, openMenu: null }) : $.model),
@@ -205,7 +231,7 @@ export const ShellNoDeps = Html.component({
       const prefs = prefsOf($.model, { theme });
       return $.evolve({ theme, openMenu: null })
         .run(SavePrefs.make(prefs))
-        .emit(ShellEvents.ChangedPrefs(prefs));
+        .emit(ShellEvents.ChangedPrefs({ prefs }));
     },
     Sampled: ($) =>
       Option.match(AsyncResult.value($.queries.jobs), {
@@ -230,8 +256,22 @@ export const ShellNoDeps = Html.component({
         : $.evolve({ error: `The speed limit was not changed. ${reason}` }),
     ClickedCustomLimit: ($) =>
       $.evolve({ openMenu: null, drawer: false }).run(
-        Router.push(AppRoute, AppRoute.SpeedLimit()).pipe(Command.asNoop),
+        Router.push(AppRoute, AppRoute.Speed()).pipe(Command.asNoop),
       ),
+    ToggledSpeedCard: ($) => {
+      const prefs = prefsOf($.model, { speedOpen: !speedIsOpen($.model) });
+      return $.evolve({ speedOpen: prefs.speedOpen, openMenu: null })
+        .run(SavePrefs.make(prefs), focusSpeedToggle)
+        .emit(ShellEvents.ChangedPrefs({ prefs }));
+    },
+    FocusedSpeedCard: ($) => $.model,
+    ChangedShowSpeed: ($, { shown }) => {
+      const prefs = prefsOf($.model, { showSpeed: shown });
+      return $.evolve({ showSpeed: shown })
+        .run(SavePrefs.make(prefs))
+        .emit(ShellEvents.ChangedPrefs({ prefs }));
+    },
+    ChangedPhone: ($, { phone }) => $.evolve({ phone }),
     // A drawer has no place on a wide screen, where the sidebar shows.
     ChangedWidth: ($, { narrow }) =>
       !narrow && $.model.drawer ? $.evolve({ drawer: false }) : $.model,
@@ -244,15 +284,20 @@ export const ShellNoDeps = Html.component({
       ),
     ),
     HtmlSubscription.onMediaQuery(NARROW, (narrow) => ShellMessage.ChangedWidth({ narrow })),
+    HtmlSubscription.onMediaQuery(PHONE, (phone) => ShellMessage.ChangedPhone({ phone })),
   ],
   view: (h, model) => {
     const { route, username } = h.props;
     const jobs = AsyncResult.value(h.queries.jobs);
     const keys = AsyncResult.value(h.queries.keys);
-    const sections = navSections(route, {
+    const counts = {
       views: Option.getOrNull(Option.map(jobs, countByView)),
       keys: Option.getOrNull(Option.map(keys, (all) => all.length)),
-    });
+    };
+    const settingsArea = inSettings(route);
+    const sections = settingsArea
+      ? settingsSections(route, counts)
+      : downloadSections(route, counts);
     const limit = Option.match(AsyncResult.value(h.queries.settings), {
       onNone: () => undefined,
       onSome: (settings) => settings.downloadSpeedLimit,
@@ -271,8 +316,8 @@ export const ShellNoDeps = Html.component({
         folded: model.folded,
         collapsed: model.collapsed,
         inDrawer,
-        speed,
-        limit,
+        inSettings: settingsArea,
+        settingsHref: (inDrawer ? AppRoute.Settings : AppRoute.Speed).href(),
         health: h.queries.health,
         theme: model.theme,
         username,
@@ -285,17 +330,31 @@ export const ShellNoDeps = Html.component({
         onToggleMenu: (menu, open) => ShellMessage.ToggledMenu({ menu, open }),
         onChooseTheme: (theme) => ShellMessage.ChoseTheme({ theme }),
         onSignOut: ShellMessage.ClickedSignOut(),
-        onChooseLimit: (bytes) => ShellMessage.ChoseLimit({ bytes }),
-        onCustomLimit: ShellMessage.ClickedCustomLimit(),
       });
     const pageEvents = {
       LostSession: () => ShellMessage.LostSession(),
       OpenedNavigation: () => ShellMessage.OpenedDrawer(),
     };
 
+    const settingsEvents = {
+      ...pageEvents,
+      ChangedShowSpeed: ({ shown }: { readonly shown: boolean }) =>
+        ShellMessage.ChangedShowSpeed({ shown }),
+    };
+    const speedPage = () =>
+      SpeedQueue(h, {
+        key: "speed",
+        props: { showSpeed: model.showSpeed },
+        onEmit: settingsEvents,
+      });
+
     return h.div
       .class("shell")
-      .attr("data-collapsed", model.collapsed ? "" : undefined)
+      .attrs({
+        "data-collapsed": model.collapsed ? "" : undefined,
+        // The lists end clear of the card or its button.
+        "data-speed": model.showSpeed ? (speedIsOpen(model) ? "open" : "closed") : undefined,
+      })
       .children(
         h.a
           .class(
@@ -313,17 +372,34 @@ export const ShellNoDeps = Html.component({
               : Notice(h, "danger", { announce: true, className: "m-3" }).children(model.error),
             AppRoute.match(route, {
               Downloads: (downloads) =>
-                Downloads(h, { key: "downloads", props: { route: downloads }, onEmit: pageEvents }),
+                Downloads(h, {
+                  key: "downloads",
+                  props: { route: downloads, speedInStatus: !model.showSpeed },
+                  onEmit: pageEvents,
+                }),
               Keys: () => Keys(h, { key: "keys", onEmit: pageEvents }),
-              // `/settings` shows the speed limit until the app replaces the address.
-              Settings: () => SpeedLimit(h, { key: "speed-limit", onEmit: pageEvents }),
-              SpeedLimit: () => SpeedLimit(h, { key: "speed-limit", onEmit: pageEvents }),
+              Settings: () => SettingsPage(h, { key: "settings", onEmit: settingsEvents }),
+              Speed: speedPage,
+              // The old address shows the page too, until the app replaces it.
+              SpeedLimit: speedPage,
               Tools: () => ToolsPage(h, { key: "tools", onEmit: pageEvents }),
-              About: () => AboutPage(h, { key: "about", onEmit: pageEvents }),
+              About: () => AboutPage(h, { key: "about", onEmit: settingsEvents }),
               // The app shows the wizard before it ever draws the shell for this route.
               Setup: () => null,
               NotFound: () => notFound(h),
             }),
+            model.showSpeed
+              ? speedCard(h, {
+                  speed,
+                  open: speedIsOpen(model),
+                  limit,
+                  openMenu: model.openMenu,
+                  onToggle: ShellMessage.ToggledSpeedCard(),
+                  onToggleMenu: (menu, open) => ShellMessage.ToggledMenu({ menu, open }),
+                  onChooseLimit: (bytes) => ShellMessage.ChoseLimit({ bytes }),
+                  onCustomLimit: ShellMessage.ClickedCustomLimit(),
+                })
+              : null,
           ),
         // The narrow screen's navigation: the same sidebar in a modal drawer.
         h.dialog

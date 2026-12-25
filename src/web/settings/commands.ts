@@ -1,5 +1,5 @@
 /**
- * The settings Commands. Saving is shared by the Speed limit page and the speed
+ * The settings Commands. Saving is shared by the Speed & queue page and the speed
  * card's Limit menu, so it returns the settings and keeps its typed error:
  * each caller maps it to its own messages with `Command.match`.
  */

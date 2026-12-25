@@ -4,6 +4,7 @@ import { Command } from "effect/ui";
 
 import { Clipboard } from "../shared/CopyButton.ts";
 import { ListKeys } from "../keys/queries/ListKeys.ts";
+import { placesAfterMove } from "../../domain/queue.ts";
 import { type Batch, DownloadsMessage, RunAction } from "./components/model.ts";
 import { ListJobs } from "./queries/ListJobs.ts";
 import { JobsApi } from "./services/JobsApi.ts";
@@ -25,6 +26,50 @@ export class ControlJob extends Command.Service<ControlJob>()("downloads/Control
             onSuccess: () => DownloadsMessage.SucceededControlJob({ id, batch }),
             onFailure: ({ status, reason }) =>
               DownloadsMessage.FailedControlJob({ id, batch, status, reason }),
+          }),
+        );
+    }),
+  );
+}
+
+/**
+ * Moves a waiting job in the queue. The list shows it moved at once; moves run
+ * one after the other, so the last one made is the one that stays.
+ */
+export class MoveJob extends Command.Service<MoveJob>()("downloads/MoveJob", {
+  args: {
+    id: Schema.String,
+    /** The job to go before, or `null` for the end of the queue. */
+    before: Schema.NullOr(Schema.String),
+    /** What to say once it moved. */
+    announcement: Schema.String,
+  },
+  mode: "queue",
+  success: DownloadsMessage,
+  invalidates: () => [ListJobs],
+  optimistic: ({ id, before }) => [
+    ListJobs.patch({}, (jobs) => {
+      const target = jobs.find((job) => job.id === before) ?? null;
+      const places = new Map(
+        placesAfterMove(jobs, id, target).map((place) => [place.id, place.queuePosition]),
+      );
+      return jobs.map((job) => {
+        const queuePosition = places.get(job.id);
+        return queuePosition === undefined ? job : { ...job, queuePosition };
+      });
+    }),
+  ],
+}) {
+  /** Runs through {@link JobsApi}. */
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* JobsApi;
+      return ({ id, before, announcement }) =>
+        api.move(id, before).pipe(
+          Effect.match({
+            onSuccess: () => DownloadsMessage.SucceededMoveJob({ announcement }),
+            onFailure: ({ status, reason }) =>
+              DownloadsMessage.FailedControlJob({ id, batch: null, status, reason }),
           }),
         );
     }),

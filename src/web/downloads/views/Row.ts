@@ -1,7 +1,7 @@
 /** One job as a table row: tick box, file tile, name and origin, numbers and actions. */
 import type { Job } from "../../../domain/Job.ts";
 import { button } from "../../../ui/IconButton.ts";
-import { icon } from "../../../ui/icons.ts";
+import { icon, type IconName } from "../../../ui/icons.ts";
 import { fileKind, KIND_LOOK } from "../../shared/fileKind.ts";
 import {
   formatAdded,
@@ -31,7 +31,70 @@ export interface RowContext {
   readonly holdable: boolean;
   /** This card is held down right now. */
   readonly pressing: boolean;
+  /** A waiting job's place in the queue; `null` for any other. */
+  readonly queue: QueuePlace | null;
+  /** The table has the Queue column. */
+  readonly queueColumn: boolean;
 }
+
+/** A waiting job's place, and what a drag does to it. */
+interface QueuePlace {
+  /** 1 for the next to start. */
+  readonly place: number;
+  readonly of: number;
+  /** The rows are in the queue's order, so it can be dragged and moved by one. */
+  readonly ordered: boolean;
+  /** It is the one being dragged. */
+  readonly dragged: boolean;
+  /** The dragged job would land on this side of it. */
+  readonly drop: "before" | "after" | null;
+}
+
+/** The drag type of a waiting job, so nothing else can be dropped on a row. */
+export const QUEUE_DRAG = "application/x-hoard-job";
+
+/** The moves a waiting job's menu offers: up and down only in the queue's order. */
+const queueItems = (id: string, queue: QueuePlace | null) => {
+  if (queue === null) return [];
+  const step = (label: string, glyph: IconName, to: "top" | "up" | "down", end: boolean) => ({
+    label,
+    icon: glyph,
+    disabled: end,
+    onClick: DownloadsMessage.ClickedMove({ id, step: to }),
+  });
+  return [
+    { ...step("Move to top", "moveTop", "top", queue.place === 1), separated: true },
+    ...(queue.ordered
+      ? [
+          step("Move up", "moveUp", "up", queue.place === 1),
+          step("Move down", "moveDown", "down", queue.place === queue.of),
+        ]
+      : []),
+  ];
+};
+
+/**
+ * The Queue column's cell: a waiting job's number, and the handle it is dragged
+ * by. The handle is for a mouse; the menu's moves do the same for the keyboard
+ * and touch, so assistive technology is not told of it.
+ */
+const queueCell = (h: H, job: Job, queue: QueuePlace | null) =>
+  h.td.class("c-queue").children(
+    queue === null
+      ? none(h, "Not waiting")
+      : h.span.class("queue-cell").children(
+          h.span.class("queue-number").children(String(queue.place)),
+          queue.ordered
+            ? h.span
+                .class("queue-handle")
+                .attrs({ "aria-hidden": "true", title: "Drag to change the order" })
+                .draggable({ [QUEUE_DRAG]: job.id }, { effectAllowed: "move" })
+                .on("dragstart", DownloadsMessage.StartedDrag({ id: job.id }))
+                .on("dragend", DownloadsMessage.EndedDrag())
+                .children(icon(h, "drag", { size: "size-4" }))
+            : null,
+        ),
+  );
 
 /** The state's main action, shown on hover or focus: pause or resume. */
 const mainAction = (h: H, job: Job, name: string, busy: boolean) => {
@@ -51,8 +114,8 @@ const mainAction = (h: H, job: Job, name: string, busy: boolean) => {
   });
 };
 
-/** The "⋯" menu: pause or resume, copy the link, remove. */
-const rowMenu = (h: H, job: Job, name: string, open: boolean) =>
+/** The "⋯" menu: pause or resume, a waiting job's moves, copy the link, remove. */
+const rowMenu = (h: H, job: Job, name: string, open: boolean, queue: QueuePlace | null) =>
   menu(h, {
     id: `row:${job.id}`,
     open,
@@ -78,9 +141,11 @@ const rowMenu = (h: H, job: Job, name: string, open: boolean) =>
             },
           ]
         : []),
+      ...queueItems(job.id, queue),
       {
         label: "Copy link",
         icon: "link" as const,
+        separated: queue !== null,
         onClick: DownloadsMessage.ClickedCopyLink({ url: job.url, name }),
       },
       {
@@ -120,6 +185,8 @@ export const jobRow = (h: H, job: Job, context: RowContext) => {
     "data-new": context.highlighted ? "" : undefined,
     "data-pressing": context.pressing ? "" : undefined,
     "data-state": job.state,
+    "data-dragged": context.queue?.dragged === true ? "" : undefined,
+    "data-drop": context.queue?.drop ?? undefined,
     // A card without a bar folds its state, size and date into one row.
     "data-progress":
       hasProgress(job) && !(job.state === "failed" || job.state === "done") ? "bar" : "none",
@@ -137,7 +204,19 @@ export const jobRow = (h: H, job: Job, context: RowContext) => {
   const tracked = context.pressing
     ? held.on("pointermove", ({ x, y }) => DownloadsMessage.MovedPointer({ x, y }))
     : held;
-  return tracked.children(
+  const { queue } = context;
+  // In the queue's order a waiting row takes another one's drop.
+  const target =
+    queue?.ordered === true
+      ? tracked
+          .dropTarget({ accepts: [QUEUE_DRAG], dropEffect: "move" })
+          .on("dragenter", DownloadsMessage.DraggedOver({ id: job.id }))
+          .on("dragleave", DownloadsMessage.DraggedOut({ id: job.id }))
+          .on("drop", ({ data }) =>
+            DownloadsMessage.DroppedOn({ id: data[QUEUE_DRAG] ?? "", over: job.id }),
+          )
+      : tracked;
+  return target.children(
     // The label around the box is the touch target, 44 px on touch screens.
     context.checkless
       ? null
@@ -150,6 +229,7 @@ export const jobRow = (h: H, job: Job, context: RowContext) => {
               .on("change", ({ checked }) => DownloadsMessage.ToggledRow({ id: job.id, checked })),
           ),
         ),
+    context.queueColumn ? queueCell(h, job, queue) : null,
     h.td.class("c-tile").children(
       h.span
         .class(`file-tile ring-1 ring-inset ${kind.tint}`)
@@ -171,7 +251,11 @@ export const jobRow = (h: H, job: Job, context: RowContext) => {
       .class("c-size")
       .attr("data-empty", job.sizeBytes === null ? "" : undefined)
       .children(job.sizeBytes === null ? none(h, "Unknown size") : formatBytes(job.sizeBytes)),
-    h.td.class("c-status").children(statusLabel(h, job.state)),
+    h.td
+      .class("c-status")
+      .children(
+        statusLabel(h, job.state, context.queueColumn ? (context.queue?.place ?? null) : null),
+      ),
     h.td
       .class("c-progress")
       .children(hasProgress(job) ? progressCell(h, job, name) : none(h, "Not started")),
@@ -187,7 +271,10 @@ export const jobRow = (h: H, job: Job, context: RowContext) => {
     controls(h.td.class("c-actions"), context.holdable).children(
       h.div
         .class("flex items-center justify-end gap-0.5")
-        .children(mainAction(h, job, name, context.busy), rowMenu(h, job, name, context.menuOpen)),
+        .children(
+          mainAction(h, job, name, context.busy),
+          rowMenu(h, job, name, context.menuOpen, context.queue),
+        ),
     ),
   );
 };
