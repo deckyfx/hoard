@@ -15,8 +15,8 @@ const TURN_LIMIT = Duration.seconds(30);
  * left: a Command ends with its page, so it must not wait in the Command's own
  * `mode: "queue"`, which drops what has not started. One that gets no answer
  * fails after {@link TURN_LIMIT}, so it can't block the rest. Should the network
- * still deliver that one later, it counts as made then: the page shows what the
- * server holds, and the choice can be made again.
+ * still deliver that one later, it counts as made then, and the page shows the
+ * old value until it reads again. The choice can be made again.
  */
 export const makeTurns = Effect.map(
   Semaphore.make(1),

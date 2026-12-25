@@ -381,9 +381,10 @@ reviews:
         Settings saves and queue moves each take turns in one queue shared by all pages
         (src/web/shared/turns.ts). A call without an answer gives way after 30 seconds. Should
         the network still deliver that one later, it applies then, and may replace a newer
-        choice or move. That is accepted: it needs a request that stalls that long and still
-        arrives, the page shows what the server holds, and the choice can be made again. Do not
-        ask for sequence numbers, versions or cancellation for it, for settings or for moves.
+        choice or move, while the page keeps showing the old value until it reads again. That
+        is accepted: it needs a request that stalls that long and still arrives, and the choice
+        can be made again. Do not ask for sequence numbers, versions or cancellation for it, for
+        settings or for moves.
     - path: "src/server/tools/**"
       instructions: >-
         The Tools page's version checks are diagnostics, read once at start. Accepted by
