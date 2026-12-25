@@ -28,6 +28,8 @@ const job: Job = {
   fileName: null,
   state: "paused",
   tags: [],
+  category: "other",
+  folder: "",
   sizeBytes: null,
   doneBytes: 0,
   speedBps: 0,
@@ -55,6 +57,7 @@ const paused = () => {
         remove: () => Effect.die("unused"),
         restartRunning: () => Effect.die("unused"),
         move: () => Effect.die("unused"),
+        setCategory: () => Effect.die("unused"),
         settingsChanged: Effect.void,
         watch: () =>
           Stream.succeed(job).pipe(
@@ -158,6 +161,7 @@ describe("request limits", () => {
             remove: () => Effect.die("unused"),
             restartRunning: () => Effect.die("unused"),
             move: () => Effect.die("unused"),
+            setCategory: () => Effect.die("unused"),
             settingsChanged: Effect.void,
             watch: () => Stream.succeed(job),
           }),
@@ -180,6 +184,7 @@ describe("request limits", () => {
         await runtime.dispose();
       }
       expect(received[0]).toMatchObject({ url: "https://example.com/a", tags: [], cookies: [] });
+      expect(received[0]).not.toHaveProperty("category");
       expect(received[1]).toMatchObject({ tags: ["iso"], cookies: [cookie] });
     });
 
@@ -191,6 +196,14 @@ describe("request limits", () => {
       });
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({ tags: ["iso"] });
+    });
+
+    test("takes a category, and leaves it out of the job core's hands when nobody names one", async () => {
+      const url = "https://example.com/a";
+      const chosen = await create({ url, category: "music" });
+      expect(await chosen.json()).toMatchObject({ category: "music" });
+      expect((await create({ url, category: "x".repeat(65) })).status).toBe(422);
+      expect((await create({ url, category: ["music"] })).status).toBe(422);
     });
 
     test("still checks the tags and the cookies it is given", async () => {
@@ -310,6 +323,7 @@ describe("looking an address up", () => {
           remove: () => Effect.die("unused"),
           restartRunning: () => Effect.die("unused"),
           move: () => Effect.die("unused"),
+          setCategory: () => Effect.die("unused"),
           settingsChanged: Effect.void,
           watch: () => Stream.die("unused"),
         }),
@@ -566,6 +580,7 @@ describe("removing a job", () => {
           },
           restartRunning: () => Effect.die("unused"),
           move: () => Effect.die("unused"),
+          setCategory: () => Effect.die("unused"),
           settingsChanged: Effect.void,
           watch: () => Stream.succeed(job),
         }),

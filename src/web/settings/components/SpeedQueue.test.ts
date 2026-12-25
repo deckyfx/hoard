@@ -218,7 +218,11 @@ describe("Speed limit: applying to running downloads", () => {
 describe("Speed limit: a limit changed elsewhere", () => {
   /** The settings query answering with `bytes`, as each refetch does. */
   const loaded = (bytes: number | null) => (s: Story.Steps<typeof SpeedQueueNoDeps>) =>
-    s.loaded("settings", { downloadSpeedLimit: bytes, simultaneousDownloads: 3 });
+    s.loaded("settings", {
+      downloadSpeedLimit: bytes,
+      simultaneousDownloads: 3,
+      sortIntoFolders: true,
+    });
 
   test("an untouched form follows each result, as when the speed card changed it", () => {
     const s = Story.start(SpeedQueueNoDeps, { showSpeed: true }).pipe(loaded(1024 ** 2));
@@ -278,7 +282,11 @@ describe("Speed limit: a limit changed elsewhere", () => {
       .send(SettingsMessage.ChangedAmount({ value: "5" }))
       .send(
         SettingsMessage.SucceededSaveSettings({
-          settings: { downloadSpeedLimit: 1024 ** 2, simultaneousDownloads: 3 },
+          settings: {
+            downloadSpeedLimit: 1024 ** 2,
+            simultaneousDownloads: 3,
+            sortIntoFolders: true,
+          },
         }),
       );
     expect([s.model.amount, s.model.unit, s.model.edited]).toEqual(["5", "MiB", true]);
@@ -303,7 +311,11 @@ describe("Speed limit: a limit changed elsewhere", () => {
       .keepPending(SaveSettings)
       .send(
         SettingsMessage.SucceededSaveSettings({
-          settings: { downloadSpeedLimit: 1024 ** 2, simultaneousDownloads: 3 },
+          settings: {
+            downloadSpeedLimit: 1024 ** 2,
+            simultaneousDownloads: 3,
+            sortIntoFolders: true,
+          },
         }),
       );
     expect([s.model.edited, s.model.submitted]).toEqual([false, null]);
@@ -372,7 +384,11 @@ describe("Speed & queue: downloads at once", () => {
   test("the late failure of an earlier choice neither clears the later one nor speaks for it", () => {
     const chose = (count: number) => SettingsMessage.ChoseAtOnce({ count });
     const s = Story.start(SpeedQueueNoDeps, { showSpeed: true })
-      .loaded("settings", { downloadSpeedLimit: null, simultaneousDownloads: 3 })
+      .loaded("settings", {
+        downloadSpeedLimit: null,
+        simultaneousDownloads: 3,
+        sortIntoFolders: true,
+      })
       .send(chose(5))
       .keepPending(SaveSettings)
       .send(chose(7))

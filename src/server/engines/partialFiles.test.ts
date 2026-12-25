@@ -50,7 +50,11 @@ describe.skipIf(process.getuid?.() === 0)("publishing when cleanup fails", () =>
     // Readable, so the file can be linked, but nothing in it can be removed.
     chmodSync(locked(staging), 0o500);
 
-    expect(publishStaged(staging, directory)).toEqual({ fileName: "a.bin", sizeBytes: 4 });
+    expect(publishStaged(staging, directory)).toEqual({
+      fileName: "a.bin",
+      folder: "",
+      sizeBytes: 4,
+    });
     expect(existsSync(join(directory, "a.bin"))).toBe(true);
     expect(warn).toHaveBeenCalledTimes(1);
   });
@@ -147,5 +151,40 @@ describe("publishing again", () => {
 
     expect(publishStaged(staging, directory).fileName).toBe("a (1).bin");
     expect(publishStaged(staging, directory).fileName).toBe("a (1).bin");
+  });
+
+  test("reports the folder it went to, whatever the category says by then", () => {
+    const { directory, staging } = stagedDownload();
+    const first = publishStaged(staging, directory, () => "Video");
+    expect(first).toEqual({ fileName: "a.bin", folder: "Video", sizeBytes: 4 });
+    expect(readdirSync(join(directory, "Video"))).toEqual(["a.bin"]);
+    expect(publishStaged(staging, directory, () => "Films")).toEqual(first);
+
+    // Stopped before the staged link was removed.
+    prepareStaging(staging);
+    linkSync(join(directory, "Video", "a.bin"), join(staging, "a.bin"));
+    expect(publishStaged(staging, directory, () => "Films")).toEqual(first);
+    expect(existsSync(join(directory, "Films"))).toBe(false);
+  });
+
+  test("a note from before there were folders is a file in the download folder", () => {
+    const { directory, staging } = stagedDownload();
+    writeFileSync(join(directory, "a.bin"), "data");
+    rmSync(join(staging, "a.bin"));
+    writeFileSync(join(directory, ".hoard", "finished", "job-1"), "4\na.bin");
+    expect(publishStaged(staging, directory, () => "Video")).toEqual({
+      fileName: "a.bin",
+      folder: "",
+      sizeBytes: 4,
+    });
+  });
+
+  test("a folder that can't be used keeps the staged file, to be published again", () => {
+    const { directory, staging } = stagedDownload();
+    writeFileSync(join(directory, "Video"), "a file in the way");
+    expect(() => publishStaged(staging, directory, () => "Video")).toThrow();
+    expect(() => publishStaged(staging, directory, () => "../up")).toThrow();
+    expect(isComplete(staging)).toBe(true);
+    expect(publishStaged(staging, directory, () => "").fileName).toBe("a.bin");
   });
 });

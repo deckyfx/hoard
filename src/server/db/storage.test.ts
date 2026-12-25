@@ -16,6 +16,7 @@ import { dirname, join } from "node:path";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { migrate } from "drizzle-orm/bun-sqlite/migrator";
 import { Cause, Effect, Exit, Logger, Option } from "effect";
+import { BUILT_IN_CATEGORIES } from "../../domain/Category.ts";
 import { TestClock } from "effect/testing";
 
 import { LoginFailed } from "../../domain/Auth.ts";
@@ -23,6 +24,7 @@ import { SPEED_LIMIT } from "../../domain/Settings.ts";
 import { hashSecret } from "../auth/secret.ts";
 import { Admins } from "../ports/Admins.ts";
 import { ApiKeys } from "../ports/ApiKeys.ts";
+import { Categories } from "../ports/Categories.ts";
 import { type JobRecord, JobRepository } from "../ports/JobRepository.ts";
 import { Settings } from "../ports/Settings.ts";
 import { openDatabase } from "./database.ts";
@@ -56,6 +58,9 @@ const record = (id: string, fields: Partial<JobRecord> = {}): JobRecord => ({
   fileName: null,
   state: "queued",
   tags: ["a", "b"],
+  category: "documents",
+  categoryChosen: true,
+  folder: "Documents",
   sizeBytes: null,
   doneBytes: 0,
   speedBps: 0,
@@ -382,23 +387,82 @@ describe("The queue's order", () => {
   });
 });
 
+describe("Categories", () => {
+  const comics = {
+    name: "Comics",
+    icon: "book",
+    extensions: [".CBZ", "cbr"],
+    folder: "Comics",
+  } as const;
+
+  test("a new database holds the built-in ones, and one made later comes before Other", async () => {
+    expect(await run(Categories.use((store) => store.list))).toEqual([...BUILT_IN_CATEGORIES]);
+    const made = await run(Categories.use((store) => store.create(comics)));
+    expect(made).toMatchObject({ extensions: ["cbz", "cbr"], builtIn: false });
+    const listed = await run(Categories.use((store) => store.list));
+    expect(listed.at(-2)).toEqual(made);
+    expect(listed.at(-1)?.id).toBe("other");
+  });
+
+  test("a built-in one changes but stays; what can't be kept changes nothing", async () => {
+    const video = BUILT_IN_CATEGORIES[0]!;
+    const films = { ...video, name: "Films", folder: "Films" };
+    expect(await run(Categories.use((store) => store.update("video", films)))).toEqual(films);
+    const refuse = <A>(use: (store: Categories["Service"]) => Effect.Effect<A, { _tag: string }>) =>
+      run(Categories.use(use).pipe(Effect.flip));
+    expect((await refuse((store) => store.remove("video")))._tag).toBe("CategoryRefused");
+    expect((await refuse((store) => store.remove("gone")))._tag).toBe("CategoryNotFound");
+    expect((await refuse((store) => store.update("gone", comics)))._tag).toBe("CategoryNotFound");
+    expect(await refuse((store) => store.create({ ...comics, extensions: ["mkv"] }))).toMatchObject(
+      { _tag: "CategoryRefused", reason: "mkv belongs to Films" },
+    );
+    expect((await refuse((store) => store.create({ ...comics, folder: "../up" })))._tag).toBe(
+      "CategoryRefused",
+    );
+    expect(await run(Categories.use((store) => store.list))).toHaveLength(
+      BUILT_IN_CATEGORIES.length,
+    );
+  });
+
+  test("deleting one moves its downloads to Other, and leaves their files' folder", async () => {
+    const { id } = await run(Categories.use((store) => store.create(comics)));
+    await run(
+      JobRepository.use((store) =>
+        Effect.all([
+          store.insert(record("a", { category: id, folder: "Comics" })),
+          store.insert(record("b", { category: "video" })),
+        ]),
+      ),
+    );
+    await run(Categories.use((store) => store.remove(id)));
+    const jobs = await run(JobRepository.use((store) => store.list));
+    expect(jobs.map(({ category, folder }) => [category, folder])).toEqual([
+      ["other", "Comics"],
+      ["video", "Documents"],
+    ]);
+  });
+});
+
 describe("Settings", () => {
   test("start with no speed limit, and keep a change across reopen", async () => {
     expect(await run(Settings.use((settings) => settings.get))).toEqual({
       downloadSpeedLimit: null,
       simultaneousDownloads: 3,
+      sortIntoFolders: true,
     });
     expect(
       await run(Settings.use((settings) => settings.set({ downloadSpeedLimit: 65_536 }))),
-    ).toEqual({ downloadSpeedLimit: 65_536, simultaneousDownloads: 3 });
+    ).toEqual({ downloadSpeedLimit: 65_536, simultaneousDownloads: 3, sortIntoFolders: true });
     expect(await run(Settings.use((settings) => settings.get))).toEqual({
       downloadSpeedLimit: 65_536,
       simultaneousDownloads: 3,
+      sortIntoFolders: true,
     });
     await run(Settings.use((settings) => settings.set({ downloadSpeedLimit: null })));
     expect(await run(Settings.use((settings) => settings.get))).toEqual({
       downloadSpeedLimit: null,
       simultaneousDownloads: 3,
+      sortIntoFolders: true,
     });
     // Each setting is saved on its own.
     await run(Settings.use((settings) => settings.set({ simultaneousDownloads: 9 })));
@@ -407,6 +471,7 @@ describe("Settings", () => {
     expect(await run(Settings.use((settings) => settings.get))).toEqual({
       downloadSpeedLimit: 2048,
       simultaneousDownloads: 9,
+      sortIntoFolders: true,
     });
     const sqlite = new Database(databasePath);
     expect(sqlite.query("SELECT count(*) AS n FROM settings").get()).toEqual({ n: 1 });
@@ -451,6 +516,7 @@ describe("Settings", () => {
     expect(await run(Settings.use((settings) => settings.get))).toEqual({
       downloadSpeedLimit: null,
       simultaneousDownloads: 3,
+      sortIntoFolders: true,
     });
     // A value edited by hand is a defect, not a runtime yt-dlp is given.
     const sqlite = new Database(databasePath);
@@ -836,6 +902,10 @@ describe("migrations", () => {
       doneBytes: 4,
       sizeBytes: 10,
       tags: ["t"],
+      // Told from its name, b.bin; its file is not moved.
+      category: "programs",
+      categoryChosen: false,
+      folder: "",
       cookies: new Uint8Array([1, 2, 3]),
     });
     const failed = Option.getOrThrow(await run(JobRepository.use((store) => store.find("failed"))));
@@ -843,6 +913,7 @@ describe("migrations", () => {
     expect(await run(Settings.use((settings) => settings.get))).toEqual({
       downloadSpeedLimit: null,
       simultaneousDownloads: 3,
+      sortIntoFolders: true,
     });
 
     const sqlite = new Database(databasePath);
@@ -888,5 +959,26 @@ describe("migrations", () => {
       n: (await Bun.file(join(MIGRATIONS_DIR, "meta", "_journal.json")).json()).entries.length,
     });
     sqlite.close();
+  });
+
+  test("give downloads from before categories the one their name says", async () => {
+    const old = await olderDatabase(7);
+    const insert = old.query(
+      `INSERT INTO jobs (id, url, file_name, state, engine, media, tags, done_bytes, speed_bps, created_at)
+       VALUES (?, 'https://example.com/', ?, 'done', ?, ?, '["t"]', 0, 0, '2026-01-01T00:00:00.000Z')`,
+    );
+    const cases = [
+      ["Film.MKV", "aria2", null, "video"],
+      ["a.tar.gz", "aria2", null, "compressed"],
+      ["notes", "aria2", null, "other"],
+      ["talk", "ytdlp", '{"kind":"audio","maxHeight":null}', "music"],
+      [null, "ytdlp", '{"kind":"video","maxHeight":null}', "video"],
+      ["mkv", "aria2", null, "other"],
+    ] as const;
+    cases.forEach(([name, engine, media], index) => insert.run(`j${index}`, name, engine, media));
+    old.close();
+    const jobs = await run(JobRepository.use((store) => store.list));
+    expect(jobs.map((job) => job.category)).toEqual(cases.map(([, , , category]) => category));
+    expect(jobs.every((job) => job.folder === "" && !job.categoryChosen)).toBe(true);
   });
 });

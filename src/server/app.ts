@@ -6,6 +6,7 @@ import type { LoginLimiter } from "./auth/limits.ts";
 import type { SetupKey } from "./auth/setup-key.ts";
 import { type ApiRuntime, makeAccess, type RouteOptions } from "./routes/access.ts";
 import { accountRoutes, sessionRoutes } from "./routes/auth.ts";
+import { categoryListRoute, categoryRoutes } from "./routes/categories.ts";
 import { jobRoutes } from "./routes/jobs.ts";
 import { settingsRoutes } from "./routes/settings.ts";
 import { toolRoutes } from "./routes/tools.ts";
@@ -32,6 +33,8 @@ export const createApp = (
       .use(sessionRoutes(access, loginLimiter, setupKey, setupChecks))
       .use(accountRoutes(access))
       .use(jobRoutes(access))
+      .use(categoryListRoute(access))
+      .use(categoryRoutes(access))
       .use(settingsRoutes(access))
       .use(toolRoutes(access))
       // Unknown API paths must not fall through to the web page.

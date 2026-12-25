@@ -28,6 +28,7 @@ import { jobsLayerWith } from "../jobs/index.ts";
 import {
   cookie,
   CREATOR,
+  memoryCategories,
   memoryRepository,
   memorySettings,
   request,
@@ -485,7 +486,7 @@ const setup = (
 ) => {
   const downloadDir = shared.downloadDir ?? mkdtempSync(join(root, "downloads-"));
   const repository = shared.repository ?? memoryRepository();
-  const settings = memorySettings({ downloadSpeedLimit: speedLimit });
+  const settings = memorySettings({ downloadSpeedLimit: speedLimit, sortIntoFolders: false });
   const jobs = startJobs(
     jobsLayerWith(
       {
@@ -501,7 +502,11 @@ const setup = (
         allowedHosts: ALLOWED,
       },
       { lookup, retryWaitSeconds: 0 },
-    ).pipe(Layer.provide(repository.layer), Layer.provide(settings.layer)),
+    ).pipe(
+      Layer.provide(repository.layer),
+      Layer.provide(settings.layer),
+      Layer.provide(memoryCategories().layer),
+    ),
   );
   cleanups.push(jobs.dispose);
   const staging = (id: string) => join(downloadDir, ".hoard", "partial", id);

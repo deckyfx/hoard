@@ -9,6 +9,7 @@ import { TestMediaQueries } from "effect/ui/html/testing";
 import { TestHost } from "effect/ui/testing";
 
 import { ApiClient } from "../client/ApiClient.ts";
+import { BUILT_IN_CATEGORIES } from "../domain/Category.ts";
 import {
   DEFAULT_MEDIA,
   InvalidJobState,
@@ -52,6 +53,8 @@ export const job = (fields: Partial<Job> & Pick<Job, "id">): Job => ({
   fileName: null,
   state: "queued",
   tags: [],
+  category: "other",
+  folder: "",
   sizeBytes: null,
   doneBytes: 0,
   speedBps: 0,
@@ -169,6 +172,19 @@ const seededJobs = (seed: ReadonlyArray<Job>, missing: ReadonlySet<string>) =>
             jobs.set(place.id, { ...(yield* get(place.id)), queuePosition: place.queuePosition });
           }
           return yield* get(id);
+        }),
+      // As the real service with sorting on: a finished job's file goes along.
+      setCategory: (id, category) =>
+        Effect.gen(function* () {
+          const found = yield* get(id);
+          const known = BUILT_IN_CATEGORIES.find((one) => one.id === category);
+          const next = {
+            ...found,
+            category,
+            folder: found.state === "done" ? (known?.folder ?? "") : found.folder,
+          };
+          jobs.set(id, next);
+          return next;
         }),
       settingsChanged: Effect.void,
       remove: (id, { deleteFile }) =>

@@ -15,6 +15,8 @@ const job = (state: JobState, doneBytes = 0): Job => ({
   fileName: "f.zip",
   state,
   tags: [],
+  category: "other",
+  folder: "",
   sizeBytes: 100,
   doneBytes,
   speedBps: 10,

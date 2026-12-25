@@ -25,6 +25,7 @@ const settingsOf = (row: typeof settings.$inferSelect | undefined): ServerSettin
     ? decode({
         downloadSpeedLimit: row.downloadSpeedLimit,
         simultaneousDownloads: row.simultaneousDownloads,
+        sortIntoFolders: row.sortIntoFolders,
       })
     : DEFAULT_SETTINGS;
 

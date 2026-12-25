@@ -22,7 +22,7 @@ export class SettingsApi extends Context.Service<
      * resume. Saves go one after the other, from any page, and one made is sent even if its page is left.
      */
     save(change: SettingsChange): Effect.Effect<ServerSettings, ApiError>;
-    /** Restarts the running downloads so they take the settings now. */
+    /** Restarts the running downloads so they take the settings now, once the saves made are done. */
     readonly apply: Effect.Effect<AppliedSettings, ApiError>;
   }
 >()("hoard/web/SettingsApi") {
@@ -36,7 +36,8 @@ export class SettingsApi extends Context.Service<
         get: request(() => client.api.settings.get()),
         save: (change) =>
           inTurn(request(() => client.api.settings.patch({ ...change }), explainSave)),
-        apply: request(() => client.api.settings.apply.post()),
+        // After any save still on its way, so the downloads don't start again on the old limit.
+        apply: inTurn(request(() => client.api.settings.apply.post())),
       };
     }),
   );

@@ -33,6 +33,11 @@ export const ServerSettings = Schema.Struct({
   simultaneousDownloads: Schema.Int.check(
     Schema.isBetween({ minimum: SIMULTANEOUS.min, maximum: SIMULTANEOUS.max }),
   ),
+  /**
+   * Whether a finished file goes to its category's folder inside the download
+   * folder. Read as each download finishes: files already there stay.
+   */
+  sortIntoFolders: Schema.Boolean,
 });
 
 /** Decoded form of {@link ServerSettings}. */
@@ -42,12 +47,14 @@ export type ServerSettings = typeof ServerSettings.Type;
 export const DEFAULT_SETTINGS: ServerSettings = {
   downloadSpeedLimit: null,
   simultaneousDownloads: 3,
+  sortIntoFolders: true,
 };
 
 /** Some of the settings, to store; the others stay as they are. */
 export const SettingsChange = Schema.Struct({
   downloadSpeedLimit: Schema.optionalKey(ServerSettings.fields.downloadSpeedLimit),
   simultaneousDownloads: Schema.optionalKey(ServerSettings.fields.simultaneousDownloads),
+  sortIntoFolders: Schema.optionalKey(ServerSettings.fields.sortIntoFolders),
 });
 
 /** Decoded form of {@link SettingsChange}. */

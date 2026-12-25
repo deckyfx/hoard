@@ -148,6 +148,10 @@ export const Job = Schema.Struct({
   fileName: Schema.NullOr(Schema.String),
   state: JobState,
   tags: Schema.Array(Schema.String),
+  /** A category's id, told from the file's name until a person chose one. */
+  category: Schema.String,
+  /** The folder a finished file is in, inside the download folder; empty for that folder itself. */
+  folder: Schema.String,
   sizeBytes: Schema.NullOr(Schema.Finite),
   doneBytes: Schema.Finite,
   speedBps: Schema.Finite,
@@ -200,6 +204,8 @@ export const CreateJob = Schema.Struct({
   media: Schema.optionalKey(Media),
   fileName: Schema.optionalKey(Schema.String),
   tags: Schema.Array(Schema.String),
+  /** A category's id, which then stays; when absent the file's name says. */
+  category: Schema.optionalKey(Schema.String),
   referer: Schema.optionalKey(Schema.String),
   userAgent: Schema.optionalKey(Schema.String),
   cookies: Schema.Array(Cookie),
@@ -252,9 +258,9 @@ export const RemovedJob = Schema.Struct({
 export type RemovedJob = typeof RemovedJob.Type;
 
 /**
- * The finished file is not one Hoard may delete: its name leads outside the
- * download folder, or it is not a regular file (a link, a folder). The job is
- * left as it was. `reason` is safe to show.
+ * The finished file is not one Hoard may delete or move: its name leads outside
+ * the download folder, or it is not a regular file (a link, a folder); or it
+ * could not be moved. The job is left as it was. `reason` is safe to show.
  */
 export class FileRefused extends Schema.TaggedError<FileRefused>()("FileRefused", {
   reason: Schema.String,

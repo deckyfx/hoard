@@ -15,6 +15,8 @@ const downloading: Job = {
   fileName: "big.iso",
   state: "downloading",
   tags: [],
+  category: "other",
+  folder: "",
   sizeBytes: 4 * 1024 * 1024,
   doneBytes: 1024 * 1024,
   speedBps: 1024 * 1024,

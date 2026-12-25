@@ -1,5 +1,6 @@
 import { Cause, Effect, Layer, ManagedRuntime, Option, Queue, Stream } from "effect";
 
+import { BUILT_IN_CATEGORIES, type Category } from "../../domain/Category.ts";
 import {
   type Cookie,
   type CreateJob,
@@ -27,6 +28,7 @@ import {
   type SettingsChange,
 } from "../../domain/Settings.ts";
 import type { EjsEngine } from "../../domain/Tools.ts";
+import { Categories } from "../ports/Categories.ts";
 import { type JobRecord, JobRepository } from "../ports/JobRepository.ts";
 import { Jobs } from "../ports/Jobs.ts";
 import { PageLookup } from "../ports/PageLookup.ts";
@@ -45,6 +47,8 @@ export const fakeEngine = () => {
   const discarded: string[] = [];
   /** Bytes each job last reported, which a publish reports again. */
   const done = new Map<string, number>();
+  /** The name each job last reported, which a publish gives its file. */
+  const names = new Map<string, string>();
   /** Jobs whose transfer finished and was not discarded since. */
   const complete = new Set<string>();
   /** Lets a test hold a publish open, or make it or `discard` fail. */
@@ -72,13 +76,14 @@ export const fakeEngine = () => {
         if (control.completedFails) throw new Error("Permission denied");
         return complete.has(job.jobId);
       }),
-    publish: (job) =>
+    publish: (job, folderFor) =>
       Effect.gen(function* () {
         control.publishing = true;
         yield* Effect.promise(() => control.publishGate);
         if (control.publishFails) return yield* new EngineError({ reason: "Disk is read only" });
-        const doneBytes = done.get(job.jobId) ?? 0;
-        return { fileName: null, sizeBytes: null, doneBytes, speedBps: 0 };
+        const fileName = names.get(job.jobId) ?? job.fileName ?? "download";
+        const sizeBytes = done.get(job.jobId) ?? 0;
+        return { fileName, folder: folderFor(fileName), sizeBytes };
       }),
     discard: (job) =>
       Effect.sync(() => {
@@ -101,6 +106,7 @@ export const fakeEngine = () => {
     control,
     progress: (id: string, progress: EngineProgress) => {
       done.set(id, progress.doneBytes);
+      if (progress.fileName !== null) names.set(id, progress.fileName);
       return Queue.offerUnsafe(queueOf(id), progress);
     },
     complete: (id: string) => {
@@ -295,6 +301,19 @@ export const memorySettings = (initial: SettingsChange = {}) => {
       return control.ejsEngine;
     }),
     setEjsEngine: (engine) => Effect.sync(() => (control.ejsEngine = engine)),
+  });
+  return { control, layer };
+};
+
+/** The categories a new server has, in memory; `current` replaces them. Only reading works. */
+export const memoryCategories = (current: ReadonlyArray<Category> = BUILT_IN_CATEGORIES) => {
+  const control = { current };
+  const unused = () => Effect.die(new Error("The job core only reads the categories"));
+  const layer = Layer.succeed(Categories, {
+    list: Effect.sync(() => control.current),
+    create: unused,
+    update: unused,
+    remove: unused,
   });
   return { control, layer };
 };

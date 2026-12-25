@@ -38,6 +38,7 @@ describe("settings", () => {
     expect(await (await call(app, "/api/settings", admin)).json()).toEqual({
       downloadSpeedLimit: null,
       simultaneousDownloads: 3,
+      sortIntoFolders: true,
     });
 
     const put = await call(app, "/api/settings", {
@@ -46,10 +47,15 @@ describe("settings", () => {
       ...admin,
     });
     expect(put.status).toBe(200);
-    expect(await put.json()).toEqual({ downloadSpeedLimit: 262_144, simultaneousDownloads: 3 });
+    expect(await put.json()).toEqual({
+      downloadSpeedLimit: 262_144,
+      simultaneousDownloads: 3,
+      sortIntoFolders: true,
+    });
     expect(await (await call(app, "/api/settings", admin)).json()).toEqual({
       downloadSpeedLimit: 262_144,
       simultaneousDownloads: 3,
+      sortIntoFolders: true,
     });
 
     const off = await call(app, "/api/settings", {
@@ -57,7 +63,11 @@ describe("settings", () => {
       body: { downloadSpeedLimit: null },
       ...admin,
     });
-    expect(await off.json()).toEqual({ downloadSpeedLimit: null, simultaneousDownloads: 3 });
+    expect(await off.json()).toEqual({
+      downloadSpeedLimit: null,
+      simultaneousDownloads: 3,
+      sortIntoFolders: true,
+    });
   });
 
   test("take limits from 1 KiB/s to 10 GiB/s, whole bytes only", async () => {
@@ -73,6 +83,7 @@ describe("settings", () => {
     expect(await (await call(app, "/api/settings", admin)).json()).toEqual({
       downloadSpeedLimit: SPEED_LIMIT.max,
       simultaneousDownloads: 3,
+      sortIntoFolders: true,
     });
   });
 
@@ -86,15 +97,18 @@ describe("settings", () => {
     expect(await (await patch({ simultaneousDownloads: 9 })).json()).toEqual({
       downloadSpeedLimit: 65_536,
       simultaneousDownloads: 9,
+      sortIntoFolders: true,
     });
     expect(await (await patch({ downloadSpeedLimit: null })).json()).toEqual({
       downloadSpeedLimit: null,
       simultaneousDownloads: 9,
+      sortIntoFolders: true,
     });
     // Nothing sent, nothing changed.
     expect(await (await patch({})).json()).toEqual({
       downloadSpeedLimit: null,
       simultaneousDownloads: 9,
+      sortIntoFolders: true,
     });
   });
 
@@ -131,6 +145,7 @@ describe("settings", () => {
     expect(await (await call(app, "/api/settings", admin)).json()).toEqual({
       downloadSpeedLimit: null,
       simultaneousDownloads: 3,
+      sortIntoFolders: true,
     });
   });
 });

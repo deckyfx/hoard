@@ -314,6 +314,8 @@ const fakeJobs = Layer.sync(Jobs, () => {
           fileName: input.fileName ?? null,
           state: "queued",
           tags: input.tags,
+          category: input.category ?? "other",
+          folder: "",
           sizeBytes: null,
           doneBytes: 0,
           speedBps: 0,
@@ -338,6 +340,13 @@ const fakeJobs = Layer.sync(Jobs, () => {
           jobs.set(place.id, { ...(yield* get(place.id)), queuePosition: place.queuePosition });
         }
         return yield* get(id);
+      }),
+    // Files are not modelled, so none moves.
+    setCategory: (id, category) =>
+      Effect.map(get(id), (job) => {
+        const next = { ...job, category };
+        jobs.set(id, next);
+        return next;
       }),
     settingsChanged: Effect.void,
     // Files are not modelled: a finished job's file is "deleted" whenever asked.

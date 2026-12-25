@@ -1,5 +1,6 @@
 import { Context, type Effect, type Stream } from "effect";
 
+import type { CategoryNotFound } from "../../domain/Category.ts";
 import type {
   CreateJob,
   FileRefused,
@@ -25,7 +26,10 @@ export class Jobs extends Context.Service<
   Jobs,
   {
     /** `creator` is a label stored with the job; the job never depends on it. */
-    create(input: CreateJob, creator: JobCreator): Effect.Effect<Job, UrlRefused>;
+    create(
+      input: CreateJob,
+      creator: JobCreator,
+    ): Effect.Effect<Job, UrlRefused | CategoryNotFound>;
     get(id: string): Effect.Effect<Job, JobNotFound>;
     /** Newest first. */
     readonly list: Effect.Effect<ReadonlyArray<Job>>;
@@ -64,6 +68,17 @@ export class Jobs extends Context.Service<
      * end for `null`. Before one that has just started is the front.
      */
     move(id: string, before: string | null): Effect.Effect<Job, JobNotFound | InvalidJobState>;
+    /**
+     * Puts the job in a category, which then stays whatever its file turns out to
+     * be. A finished job's file moves to that category's folder while downloads
+     * are sorted into folders, with a counter if its name is taken there; one
+     * that is gone already is not an error. Fails, changing nothing, when the
+     * file may not be moved.
+     */
+    setCategory(
+      id: string,
+      category: string,
+    ): Effect.Effect<Job, JobNotFound | CategoryNotFound | FileRefused>;
     /** Starts waiting jobs if the settings now let more run. */
     readonly settingsChanged: Effect.Effect<void>;
     /** The job now, then every change. Ends once the job is finished or removed. */
