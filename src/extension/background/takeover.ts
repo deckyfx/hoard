@@ -3,20 +3,13 @@
  * rules catch is cancelled there and opens in the download window, which can
  * give it back. Runs only while "Capture downloads" is on.
  */
-import type { CaptureRules } from "../../domain/Capture.ts";
 import { DEFAULT_CAPTURE_RULES } from "../../domain/captureMatch.ts";
 import { confirmInWindow } from "../shared/handoffWindow.ts";
 import { FEATURES_KEY, PAUSED_KEY, RULES_KEY, SETTINGS_KEY } from "../shared/keys.ts";
 import { type Features, NO_FEATURES } from "../shared/featureModel.ts";
+import type { PageMessage } from "../shared/pageMessages.ts";
 import { type ChromeDownload, type LastClick, takenOver } from "../shared/takeover.ts";
-
-/** What the extension's own pages wrote, checked by them as they did. */
-interface Stored {
-  readonly [FEATURES_KEY]?: Partial<Features>;
-  readonly [PAUSED_KEY]?: boolean;
-  readonly [RULES_KEY]?: CaptureRules;
-  readonly [SETTINGS_KEY]?: { readonly server: string };
-}
+import type { Stored } from "./stored.ts";
 
 const stored = (): Promise<Stored> =>
   chrome.storage.local.get<Stored>([FEATURES_KEY, PAUSED_KEY, RULES_KEY, SETTINGS_KEY]);
@@ -113,7 +106,7 @@ export const takeOverDownloads = (): void => {
   chrome.storage.local.onChanged.addListener((changes) => {
     if (FEATURES_KEY in changes) void follow();
   });
-  chrome.runtime.onMessage.addListener((message: { readonly clicked?: ReadonlyArray<string> }) => {
-    if (Array.isArray(message.clicked)) click = { keys: message.clicked, at: Date.now() };
+  chrome.runtime.onMessage.addListener((message: PageMessage) => {
+    if ("clicked" in message) click = { keys: message.clicked, at: Date.now() };
   });
 };

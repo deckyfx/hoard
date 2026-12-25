@@ -4,16 +4,9 @@ import { CaptureRules } from "../../domain/Capture.ts";
 import { DEFAULT_CAPTURE_RULES } from "../../domain/captureMatch.ts";
 import type { Cookie } from "../../domain/Job.ts";
 import { selectCookies } from "./cookies.ts";
-import { confirmInWindow, partitionOf, storeOf } from "./handoffWindow.ts";
+import { confirmInWindow, partitionOf, storeOf, streamsOf } from "./handoffWindow.ts";
 import { type Features, NO_FEATURES } from "./featureModel.ts";
-import {
-  FEATURES_KEY,
-  PAUSED_KEY,
-  pendingKey,
-  RULES_KEY,
-  SETTINGS_KEY,
-  streamsKey,
-} from "./keys.ts";
+import { FEATURES_KEY, PAUSED_KEY, pendingKey, RULES_KEY, SETTINGS_KEY } from "./keys.ts";
 import {
   Features as FeaturesSchema,
   type PartitionKey,
@@ -130,6 +123,7 @@ export class FeatureStore extends Context.Service<
         ...saved,
         streams: saved.streams && sites,
         downloads: saved.downloads && sites && downloads,
+        button: saved.button && sites,
       };
     }),
     save: (features) => call(() => chrome.storage.local.set({ [FEATURES_KEY]: features })),
@@ -161,13 +155,6 @@ export class RulesStore extends Context.Service<
     clear: call(() => chrome.storage.local.remove(RULES_KEY)),
   });
 }
-
-/** The addresses the popup's tab loaded, as the worker noted them. */
-const foundIn = async (tabId: number): Promise<ReadonlyArray<FoundStream>> => {
-  const key = streamsKey(tabId);
-  const items = await chrome.storage.session.get<Record<string, ReadonlyArray<FoundStream>>>(key);
-  return items[key] ?? [];
-};
 
 /**
  * The tab the popup was opened over. Chrome shows its address to the popup
@@ -210,13 +197,13 @@ export class ActiveTab extends Context.Service<
     }),
     found: call(async () => {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      return tab?.id === undefined ? [] : foundIn(tab.id);
+      return tab?.id === undefined ? [] : streamsOf(tab.id);
     }),
     sendStream: (url) =>
       call(async () => {
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
         if (tab?.id === undefined) return false;
-        const found = await foundIn(tab.id);
+        const found = await streamsOf(tab.id);
         const stream = found.find((one) => one.url === url);
         if (stream === undefined) return false;
         const [storeId, partitionKey] = await Promise.all([

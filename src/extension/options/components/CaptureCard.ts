@@ -19,7 +19,14 @@ import { ALL_SITES, originPattern } from "../../shared/url.ts";
 import { settingRow, settingsCard } from "../views/rows.ts";
 
 /** The features that are on or off. */
-const SwitchName = Schema.Literals(["streams", "downloads", "onlyWithKey"]);
+const SwitchName = Schema.Literals([
+  "streams",
+  "downloads",
+  "onlyWithKey",
+  "button",
+  "smallButton",
+  "buttonAlways",
+]);
 
 /** Facts the card reacts to. */
 export const CaptureMessage = UiSchema.TaggedEnum({
@@ -146,6 +153,7 @@ export const CaptureCardNoDeps = Html.component({
     };
     const keyId = h.id("key");
     const keyHint = h.id("key-hint");
+    const noButton = features?.button !== true;
     const noTakeover = features?.downloads !== true;
     return settingsCard(h, "Automatic capture", h.id("title")).children(
       row(
@@ -183,6 +191,18 @@ export const CaptureCardNoDeps = Html.component({
         "Capture only with the key",
         "The other way round: Chrome keeps every download, except when the key is held. Needs a key other than None.",
         noTakeover || features.bypassKey === "none",
+      ),
+      row(
+        "button",
+        "Download button on videos",
+        "Puts a Download button on the videos of every page. Sites looked up for their videos, listed below, offer all their qualities; elsewhere it takes the video itself, or a stream when Find streams is on. Chrome will ask to let Hoard access all sites.",
+      ),
+      row("smallButton", "Small button", "Just a round icon.", noButton),
+      row(
+        "buttonAlways",
+        "Always show the button",
+        "Turned off, it appears when the pointer is over the video.",
+        noButton,
       ),
       // Always there, so the reason is announced when it appears.
       h.div

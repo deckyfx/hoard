@@ -18,6 +18,7 @@ const SCRIPTS: ReadonlyArray<{
     file: "content/clicks.js",
     needed: ({ downloads, bypassKey }) => downloads && bypassKey !== "none",
   },
+  { id: "button", file: "content/button.js", needed: ({ button }) => button },
 ];
 
 /** Puts a script into the pages already open; Chrome only adds it to those opened later. */

@@ -10,6 +10,7 @@ import { handoffFrom, pageHandoffFrom } from "./handoff.ts";
 import { keepContentScripts } from "./contentScripts.ts";
 import { findStreams } from "./sniff.ts";
 import { takeOverDownloads } from "./takeover.ts";
+import { answerVideoButton } from "./videoButton.ts";
 
 const MENU_ID = "download-with-hoard";
 const PAGE_MENU_ID = "send-page-to-hoard";
@@ -17,6 +18,10 @@ const PAGE_MENU_ID = "send-page-to-hoard";
 findStreams();
 takeOverDownloads();
 keepContentScripts();
+answerVideoButton();
+
+// The scripts in pages ask the worker for what they need: the key in storage is not theirs to read.
+void chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
 
 chrome.runtime.onInstalled.addListener(({ reason }) => {
   // Menu items outlive the worker, so they are made once per install or update.

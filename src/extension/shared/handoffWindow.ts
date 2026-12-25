@@ -3,8 +3,9 @@
  * and the window itself. Plain `chrome.*` calls, shared by the service worker
  * and the popup, so the worker stays small.
  */
-import { pendingKey } from "./keys.ts";
+import { pendingKey, streamsKey } from "./keys.ts";
 import type { PartitionKey, PendingDownload } from "./Settings.ts";
+import type { FoundStream } from "./streams.ts";
 
 /** Opens the download window, always outside the page. */
 export const openWindow = (query: string) =>
@@ -37,6 +38,13 @@ export const partitionOf = async (
   } catch {
     return null;
   }
+};
+
+/** The streams and subtitles a tab loaded, as the worker noted them. */
+export const streamsOf = async (tabId: number): Promise<ReadonlyArray<FoundStream>> => {
+  const key = streamsKey(tabId);
+  const items = await chrome.storage.session.get<Record<string, ReadonlyArray<FoundStream>>>(key);
+  return items[key] ?? [];
 };
 
 /** Keeps the download until it is confirmed, and opens the window that confirms it. */

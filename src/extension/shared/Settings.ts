@@ -70,4 +70,7 @@ export const Features = Schema.Struct({
   downloads: Schema.Boolean,
   bypassKey: Schema.Literals(BYPASS_KEYS),
   onlyWithKey: Schema.Boolean,
+  button: Schema.Boolean,
+  smallButton: Schema.Boolean,
+  buttonAlways: Schema.Boolean,
 }) satisfies Schema.Schema<FeaturesModel>;

@@ -3,6 +3,7 @@
  * notes the addresses worth offering in session storage, which Chrome keeps in
  * memory. Runs only while "Find streams" is on and the pause switch is not.
  */
+import { streamsOf } from "../shared/handoffWindow.ts";
 import { FEATURES_KEY, PAUSED_KEY, streamsKey, tabOf } from "../shared/keys.ts";
 import { addFound, badgeText, classify, type FoundStream } from "../shared/streams.ts";
 
@@ -32,12 +33,10 @@ const show = async (tabId: number, found: ReadonlyArray<FoundStream>): Promise<v
 
 const note = async (tabId: number, next: FoundStream): Promise<void> => {
   if (!(await isOn())) return;
-  const key = streamsKey(tabId);
-  const stored = await chrome.storage.session.get<Record<string, ReadonlyArray<FoundStream>>>(key);
-  const found = stored[key] ?? [];
+  const found = await streamsOf(tabId);
   const more = addFound(found, next);
   if (more === found) return;
-  await chrome.storage.session.set({ [key]: more });
+  await chrome.storage.session.set({ [streamsKey(tabId)]: more });
   await show(tabId, more);
 };
 

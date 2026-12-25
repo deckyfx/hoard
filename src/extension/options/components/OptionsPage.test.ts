@@ -566,6 +566,38 @@ describe("Capture downloads", () => {
     ));
 });
 
+describe("Download button on videos", () => {
+  const onVideos = role("switch", { name: "Download button on videos" });
+  const small = role("switch", { name: "Small button" });
+  const always = role("switch", { name: "Always show the button" });
+
+  test("asks for all sites alone, and its looks wait for it", () =>
+    play({ settings: { ...SAVED, cookies: false }, granted: [] }, ({ state }) =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        yield* page.expect(small).toBeDisabled();
+        yield* page.expect(always).toBeDisabled();
+        yield* page.click(onVideos);
+        yield* page.expect(onVideos).toBeChecked();
+        expect(state.requested).toEqual([ALL_SITES]);
+        expect(state.downloadsAllowed).toBe(false);
+        // Seen all the time, until chosen otherwise.
+        yield* page.expect(always).toBeChecked();
+        yield* page.click(always);
+        yield* page.click(small);
+        yield* page.expect(small).toBeChecked();
+        expect(state.features).toMatchObject({
+          button: true,
+          smallButton: true,
+          buttonAlways: false,
+        });
+        yield* page.click(onVideos);
+        yield* page.expect(onVideos).toBeChecked(false);
+        expect(ALL_SITES.some((site) => state.granted.has(site))).toBe(false);
+      }),
+    ));
+});
+
 describe("Capture rules", () => {
   const types = role("textbox", { name: "File types to capture" });
   const said = role("status", { name: "Capture rules" });

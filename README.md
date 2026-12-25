@@ -258,6 +258,18 @@ manage downloads. The window can hand a file back: **Let Chrome download it**.
   stay with Chrome. A file behind a login needs **Send cookies**.
 - **Catch downloads automatically** in the popup pauses it.
 
+## The button on videos
+
+**Download button on videos**, in the extension's settings, puts a Download button on the videos of
+every page. It is off until you turn it on, and needs access to all sites.
+
+- On the sites under **Sites looked up for their videos** it sends the page, so the window offers every
+  quality and subtitle. Elsewhere it takes the video's own file, or the stream the page plays when
+  **Find streams** is on, or else looks the page up.
+- **Always show the button** is on at first; without it the button appears when the pointer is over
+  the video. **Small button** leaves only the icon. The × hides it until the page is loaded again.
+- It is not shown on small videos, in full screen, or on the sites that are never captured.
+
 ## End-to-end test
 
 `bun run e2e` drives the real thing: a headless Chromium loads the built
@@ -268,7 +280,7 @@ removing a download from the extension's window, a refused 30 MB body without a 
 stream while that key's download still completes intact, removing jobs with and
 without their files, a speed limit set through the settings API that reaches
 aria2 and slows the download (and turning it off and applying it), a download taken over
-from Chrome, a stream found on a page and saved with its subtitles, and that no
+from Chrome, a stream found on a page and saved with its subtitles, the button on a video, and that no
 cookie or key leaks into the server log.
 
 ```sh

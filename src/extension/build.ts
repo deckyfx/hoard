@@ -8,7 +8,7 @@ const source = import.meta.dir;
 const out = join(source, "../../dist/extension");
 
 /** Scripts the service worker puts into pages. */
-const CONTENT = ["content/clicks.ts"];
+const CONTENT = ["content/button.ts", "content/clicks.ts"];
 
 /** Files copied as they are. The manifest is written below, with the release's version. */
 const STATIC = [

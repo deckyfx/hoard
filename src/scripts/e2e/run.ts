@@ -258,6 +258,32 @@ const takeOver = async (context: BrowserContext, base: string, library: string):
   return window;
 };
 
+/** Turns the button on videos on, and presses it on a page's video. Returns the window it opens. */
+const pressVideoButton = async (
+  context: BrowserContext,
+  base: string,
+  url: string,
+): Promise<Page> => {
+  const site = await context.newPage();
+  await site.goto(url);
+  const options = await context.newPage();
+  await options.goto(`${base}/options/index.html`);
+  await options.getByRole("switch", { name: "Download button on videos" }).click();
+  await options.getByRole("switch", { name: "Download button on videos", checked: true }).waitFor();
+  await options.close();
+  await site.bringToFront();
+  // The page was open already: the button comes without a reload.
+  await site.locator("hoard-video-button").waitFor({ state: "attached" });
+  const box = await site.locator("video").boundingBox();
+  if (box === null) return fail("the page shows no video");
+  const opened = context.waitForEvent("page", { timeout: 10_000 });
+  // Its inside is closed to the page, and so to Playwright: pressed by where it is.
+  await site.mouse.click(box.x + box.width - 80, box.y + 26);
+  const window = await opened;
+  await site.close();
+  return window;
+};
+
 /**
  * Turns "Find streams" on, opens a page that plays one, and downloads it from
  * the popup. Paused, as the step before leaves it, nothing is found.
@@ -971,6 +997,13 @@ const scenario = async (workdir: string, tools: Tools) => {
         fail("the stream's subtitles were not saved beside it");
       }
       step("a stream found on a page is saved from the popup, with its subtitles beside it");
+
+      const pressed = await pressVideoButton(context, base, pageUrl);
+      await pressed.getByRole("button", { name: /^(Download|Start) / }).waitFor();
+      const shown = await pressed.locator("form").innerText();
+      if (!shown.includes("/watch/clip.mp4")) fail(`the video button offers: ${shown}`);
+      await pressed.close();
+      step("the button on a video opens the window for that video");
     }
 
     const secret = readFileSync(join(dataDir, "secret.key"), "utf8").trim();
