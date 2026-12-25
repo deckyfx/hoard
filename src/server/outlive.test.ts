@@ -111,7 +111,7 @@ const world = (concurrency: number) => {
   };
 
   const create = async (caller: Caller): Promise<string> => {
-    const body = { url: `http://files.example/${crypto.randomUUID()}`, tags: [], cookies: [] };
+    const body = { url: `http://files.example/${crypto.randomUUID()}`, cookies: [] };
     const response = await send("/api/jobs", caller, { method: "POST", body });
     expect(response.status).toBe(200);
     return ((await response.json()) as Job).id;

@@ -6,6 +6,8 @@ import type { Job, JobNotFound } from "../../domain/Job.ts";
 export interface JobRecord extends Job {
   readonly referer: string | null;
   readonly userAgent: string | null;
+  /** A person chose the category, so finding out the file's name does not change it. */
+  readonly categoryChosen: boolean;
   /** Encrypted cookies; `null` when there are none or the job is finished. */
   readonly cookies: Uint8Array | null;
 }

@@ -72,8 +72,13 @@ describe("ConfirmPage", () => {
         yield* window.click(role("checkbox", { name: "English" }));
         yield* window.click(role("checkbox", { name: "German (auto-generated)" }));
         yield* window.expect(role("textbox", { name: "File name" })).toHaveValue("A concert");
-        yield* window.type(role("textbox", { name: "Tags (optional)" }), "live");
-        yield* window.click(role("button", { name: "music" }));
+        // Suggested from what is saved; another one can be picked.
+        const category = role("combobox", { name: "Category" });
+        yield* window.expect(category).toHaveValue("video");
+        yield* window.click(radio("Audio only"));
+        yield* window.expect(category).toHaveValue("music");
+        yield* window.click(radio("Video"));
+        yield* window.change(category, "documents");
         yield* window.click(download);
 
         yield* window.expect(status).toHaveText("Queued");
@@ -89,7 +94,7 @@ describe("ConfirmPage", () => {
             ],
           },
           fileName: "A concert",
-          tags: ["live", "music"],
+          category: "documents",
         });
         // The lookup went with what reaches the site, cookies too: "Send cookies" is on.
         expect(lookup.asked).toEqual([
@@ -102,6 +107,22 @@ describe("ConfirmPage", () => {
         ]);
         expect(state.pending.size).toBe(0);
       }),
+    ));
+
+  test("the suggestion is sent as shown, but not Other, which the server may know better", () =>
+    play(
+      { lookup: fakeLookup(() => Effect.succeed({ ...TEST_FILE, suggestedName: "get" })) },
+      ({ runtime }) =>
+        Effect.gen(function* () {
+          const window = yield* HtmlPlay.make(DownloadWindow, { pendingId: "p1", jobId: null });
+          const category = role("combobox", { name: "Category" });
+          yield* window.expect(category).toHaveValue("other");
+          yield* window.type(role("textbox", { name: "File name" }), "notes.pdf");
+          yield* window.expect(category).toHaveValue("documents");
+          yield* window.click(download);
+          yield* window.expect(status).toHaveText("Queued");
+          expect(yield* sent(runtime)).toMatchObject({ category: "documents" });
+        }),
     ));
 
   test("many automatic subtitles are folded away", () =>

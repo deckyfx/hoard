@@ -1,26 +1,20 @@
 import {
-  closeSync,
   existsSync,
-  linkSync,
   lstatSync,
   mkdirSync,
-  openSync,
   readdirSync,
   readFileSync,
   renameSync,
   rmSync,
-  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
-import { numberedFileName, sanitizeFileName } from "../jobs/fileName.ts";
+import { sanitizeFileName } from "../jobs/fileName.ts";
+import { errorCode, moveInto } from "../jobs/moveFile.ts";
 
 /** aria2 keeps the state of `name` in `name.aria2` until the file is complete. */
 const CONTROL_SUFFIX = ".aria2";
-
-/** Errors of filesystems that have no hard links. */
-const NO_HARD_LINKS: ReadonlySet<string> = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"]);
 
 /**
  * The private folder a job downloads into. It is on the same filesystem as the
@@ -74,7 +68,7 @@ const removeStaging = (staging: string): void => rmSync(staging, { recursive: tr
 
 /**
  * The note that a job's transfer is complete. It is outside the staging folder
- * so that it outlives it. Empty until a name is chosen, then `size\nname`.
+ * so that it outlives it. Empty until a name is chosen, then `size\nname\nfolder`.
  */
 const recordPath = (staging: string): string =>
   join(dirname(dirname(staging)), "finished", basename(staging));
@@ -87,10 +81,6 @@ const writeRecord = (staging: string, text: string): void => {
   renameSync(`${path}.tmp`, path);
 };
 
-/** The `code` of a system error, such as `ENOENT`; empty for anything else. */
-const errorCode = (error: unknown): string =>
-  error instanceof Error && "code" in error ? String(error.code) : "";
-
 /** The note's text, `null` if there is none. A note that cannot be read throws. */
 const readRecord = (staging: string): string | null => {
   try {
@@ -102,12 +92,19 @@ const readRecord = (staging: string): string | null => {
   }
 };
 
+/** A finished file in the download folder. */
+export interface PlacedFile {
+  readonly fileName: string;
+  /** The folder it is in, inside the download folder; empty for that folder itself. */
+  readonly folder: string;
+  readonly sizeBytes: number;
+}
+
 /** The file a job was, or was about to be, published as. */
-const recordedFile = (
-  staging: string,
-): { readonly fileName: string; readonly sizeBytes: number } | null => {
-  const [size, fileName] = readRecord(staging)?.split("\n") ?? [];
-  return fileName ? { fileName, sizeBytes: Number(size) } : null;
+const recordedFile = (staging: string): PlacedFile | null => {
+  // A note from before there were folders ends after the name.
+  const [size, fileName, folder = ""] = readRecord(staging)?.split("\n") ?? [];
+  return fileName ? { fileName, folder, sizeBytes: Number(size) } : null;
 };
 
 /**
@@ -155,50 +152,14 @@ const dropStaging = (staging: string): void => {
   }
 };
 
-/** Moves `source` to `target` only if `target` does not exist. */
-const moveExclusive = (source: string, target: string): boolean => {
-  let linked = false;
-  try {
-    linkSync(source, target);
-    linked = true;
-  } catch (error) {
-    const code = errorCode(error);
-    if (code === "EEXIST") return false;
-    if (!NO_HARD_LINKS.has(code)) throw error;
-  }
-  if (linked) {
-    // The file is at `target` now, so nothing from here on may fail the move.
-    try {
-      unlinkSync(source);
-    } catch {
-      // Removing the staging folder, which follows, deletes it or reports.
-    }
-    return true;
-  }
-  try {
-    // Claim the name first: `rename` alone would replace an existing file.
-    closeSync(openSync(target, "wx"));
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "EEXIST") return false;
-    throw error;
-  }
-  try {
-    renameSync(source, target);
-  } catch (error) {
-    // The claim is an empty file, which must not look like a download.
-    rmSync(target, { force: true });
-    throw error;
-  }
-  return true;
-};
-
 /**
- * Moves the finished file into the download folder under a free name and
- * removes the staging folder. Synchronous, so it cannot be interrupted halfway.
- * Calling it again, even after a crash, reports the same file.
+ * Moves the finished file into the download folder, or a folder in it, under a
+ * free name and removes the staging folder. Synchronous, so it cannot be
+ * interrupted halfway. Calling it again, even after a crash, reports the same file.
  *
  * @param staging - The job's staging folder.
  * @param directory - The download folder.
+ * @param folderFor - The folder inside it for a file of this name; empty for the download folder.
  * @param from - The folder inside `staging` that holds the one finished file:
  *   `staging` itself for aria2, its `out` folder for yt-dlp, whose work files
  *   stay beside it.
@@ -206,14 +167,16 @@ const moveExclusive = (source: string, target: string): boolean => {
 export const publishStaged = (
   staging: string,
   directory: string,
+  folderFor: (fileName: string) => string = () => "",
   from: string = staging,
-): { readonly fileName: string; readonly sizeBytes: number } => {
+): PlacedFile => {
   const entries = stagedEntries(from);
   const [entry, ...others] = entries;
   const earlier = recordedFile(staging);
   if (
     earlier &&
-    (entry === undefined || sameFile(join(from, entry), join(directory, earlier.fileName)))
+    (entry === undefined ||
+      sameFile(join(from, entry), join(directory, earlier.folder, earlier.fileName)))
   ) {
     dropStaging(staging);
     return earlier;
@@ -224,14 +187,13 @@ export const publishStaged = (
   if (!stats.isFile()) throw new Error("The download is not a regular file");
 
   const name = sanitizeFileName(entry) ?? "download";
-  for (let n = 0; n < 10_000; n += 1) {
-    const fileName = n === 0 ? name : numberedFileName(name, n);
+  const folder = folderFor(name);
+  const fileName = moveInto(source, directory, folder, name, {
     // Noted before the move, so a crash right after it is still recognised.
-    writeRecord(staging, `${stats.size}\n${fileName}`);
-    if (moveExclusive(source, join(directory, fileName))) {
-      dropStaging(staging);
-      return { fileName, sizeBytes: stats.size };
-    }
-  }
-  throw new Error("No free file name");
+    before: (tried) => writeRecord(staging, `${stats.size}\n${tried}\n${folder}`),
+    // The whole staging folder goes next.
+    ownsSource: true,
+  });
+  dropStaging(staging);
+  return { fileName, folder, sizeBytes: stats.size };
 };

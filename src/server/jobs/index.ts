@@ -2,6 +2,7 @@ import { Layer } from "effect";
 
 import { enginesLayer } from "../engines/index.ts";
 import type { YtdlpSource } from "../engines/ytdlp.ts";
+import type { Categories } from "../ports/Categories.ts";
 import type { JobRepository } from "../ports/JobRepository.ts";
 import type { Jobs } from "../ports/Jobs.ts";
 import type { PageLookup } from "../ports/PageLookup.ts";
@@ -32,7 +33,7 @@ export interface JobsOverrides {
 export const jobsLayerWith = (
   config: JobsConfig,
   overrides: JobsOverrides,
-): Layer.Layer<Jobs | PageLookup, never, JobRepository | Settings> => {
+): Layer.Layer<Jobs | PageLookup, never, JobRepository | Settings | Categories> => {
   const engines = enginesLayer(
     {
       aria2cPath: config.aria2cPath,
@@ -49,4 +50,5 @@ export const jobsLayerWith = (
 /** The job core over the aria2 and yt-dlp engines, and the format lookup. */
 export const jobsLayer = (
   config: JobsConfig,
-): Layer.Layer<Jobs | PageLookup, never, JobRepository | Settings> => jobsLayerWith(config, {});
+): Layer.Layer<Jobs | PageLookup, never, JobRepository | Settings | Categories> =>
+  jobsLayerWith(config, {});

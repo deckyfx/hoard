@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 import { Effect, Predicate } from "effect";
 
-import { LIMITS, SUBTITLE_LANG, UrlRefused } from "../../domain/Job.ts";
+import { SUBTITLE_LANG, UrlRefused } from "../../domain/Job.ts";
 import {
   LOOKUP_LIMITS,
   LookupBusy,
@@ -310,7 +310,6 @@ export const summarize = (info: unknown, url: string): Resolved | LookupFailed =
   const named =
     title !== "" && known !== null ? `${title}.${known}` : direct ? fileNameIn(url) : title;
   const duration = page["duration"];
-  const category = shownText(list(page["categories"])[0], LIMITS.tagLength);
   const hasAudio = formats.length === 0 || formats.some(hasSound);
   const uploader =
     shownText(page["channel"], LOOKUP_LIMITS.uploaderLength) ??
@@ -331,7 +330,6 @@ export const summarize = (info: unknown, url: string): Resolved | LookupFailed =
     audio: direct || !hasAudio ? null : audioOf(formats),
     subtitles: offeredSubtitles(page).slice(0, LOOKUP_LIMITS.subtitles),
     suggestedName: (named === "" ? null : sanitizeFileName(named)) ?? "",
-    suggestedTags: direct || category === null ? [] : [category.toLowerCase()],
     file: null,
   };
 };
@@ -361,7 +359,6 @@ export const fileAnswer = (url: string, probed: Probed, fallbackName = ""): Reso
     audio: null,
     subtitles: [],
     suggestedName: name,
-    suggestedTags: [],
     file: probed.file,
   };
 };

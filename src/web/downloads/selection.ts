@@ -8,7 +8,7 @@ import { AsyncResult } from "effect/reactivity";
 import type { Job } from "../../domain/Job.ts";
 import type { DownloadsRoute } from "../routes.ts";
 import type { Model } from "./components/model.ts";
-import { type DownloadsView, inView, matchesSearch } from "./list.ts";
+import { isShown, matchesSearch, type Shown } from "./list.ts";
 
 /** The selection with `id` ticked or unticked. */
 export const toggleRow = (
@@ -27,14 +27,14 @@ export const toggleAll = (
   checked ? [...new Set([...selected, ...ids])] : selected.filter((one) => !ids.includes(one));
 
 /**
- * The jobs the page shows in `view` for `query`. A ticked row outside them
+ * The jobs the page shows for what its address picks and `query`. A ticked row outside them
  * stays ticked but is not acted on.
  */
 export const shownIn = (
   jobs: ReadonlyArray<Job>,
-  view: DownloadsView,
+  shown: Shown,
   query: string,
-): ReadonlyArray<Job> => jobs.filter((job) => inView(view, job.state) && matchesSearch(job, query));
+): ReadonlyArray<Job> => jobs.filter((job) => isShown(shown, job) && matchesSearch(job, query));
 
 /** The jobs of the list query, or none yet. */
 export const jobsOf = (result: AsyncResult.AsyncResult<ReadonlyArray<Job>, unknown>) =>
@@ -45,7 +45,7 @@ export const shownNow = (
   result: AsyncResult.AsyncResult<ReadonlyArray<Job>, unknown>,
   route: DownloadsRoute,
   query: string,
-): ReadonlyArray<Job> => shownIn(jobsOf(result), route.search.view, query);
+): ReadonlyArray<Job> => shownIn(jobsOf(result), route.search, query);
 
 /** The ticked ones among `jobs`. */
 export const tickedOf = (jobs: ReadonlyArray<Job>, selected: ReadonlyArray<string>) => {

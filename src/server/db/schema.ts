@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { check, customType, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 // Types only: drizzle-kit loads this file on its own.
+import type { CategoryIcon } from "../../domain/Category.ts";
 import type { JobEngine, JobState, Media } from "../../domain/Job.ts";
 import type { EjsEngine } from "../../domain/Tools.ts";
 
@@ -23,7 +24,12 @@ export const jobs = sqliteTable("jobs", {
   engine: text("engine").$type<JobEngine>().notNull().default("aria2"),
   /** What a `ytdlp` job takes, as JSON; `null` for `aria2` and an unsettled `auto`. */
   media: text("media", { mode: "json" }).$type<Media>(),
-  tags: text("tags", { mode: "json" }).$type<ReadonlyArray<string>>().notNull(),
+  /** A category's id. Without a foreign key: deleting one moves its jobs to `other` first. */
+  category: text("category").notNull().default("other"),
+  /** A person chose the category, so finding out the file's name does not change it. */
+  categoryChosen: integer("category_chosen", { mode: "boolean" }).notNull().default(false),
+  /** The folder inside the download folder a finished file is in; empty for that folder itself. */
+  folder: text("folder").notNull().default(""),
   sizeBytes: integer("size_bytes"),
   doneBytes: integer("done_bytes").notNull(),
   speedBps: integer("speed_bps").notNull(),
@@ -42,6 +48,18 @@ export const jobs = sqliteTable("jobs", {
   createdByKeyId: integer("created_by_key_id"),
   /** Where the job stands in the queue: the lowest starts first. Kept once it has started. */
   queuePosition: integer("queue_position").notNull().default(0),
+});
+
+/** What downloads are sorted into. Property names match `Category`. */
+export const categories = sqliteTable("categories", {
+  /** Order made; the built-in ones come with the migration, first. */
+  seq: integer("seq").primaryKey({ autoIncrement: true }),
+  id: text("id").notNull().unique(),
+  name: text("name").notNull(),
+  icon: text("icon").$type<CategoryIcon>().notNull(),
+  extensions: text("extensions", { mode: "json" }).$type<ReadonlyArray<string>>().notNull(),
+  folder: text("folder").notNull(),
+  builtIn: integer("built_in", { mode: "boolean" }).notNull().default(false),
 });
 
 /**
@@ -67,6 +85,8 @@ export const settings = sqliteTable(
     downloadSpeedLimit: integer("download_speed_limit"),
     /** How many downloads run at once. Checked against `SIMULTANEOUS` as it is read. */
     simultaneousDownloads: integer("simultaneous_downloads").notNull().default(3),
+    /** Finished files go to their category's folder. */
+    sortIntoFolders: integer("sort_into_folders", { mode: "boolean" }).notNull().default(true),
     /**
      * The runtime yt-dlp runs YouTube's challenge code in: `quickjs` or `deno`.
      * Checked against `EjsEngine` as it is read.

@@ -7,16 +7,15 @@ import { EVERY_STATE, eventually, job } from "../../testing.ts";
 import { button, jobRows, play, row, search } from "../testing.ts";
 
 describe("Downloads: search", () => {
-  test("filters as you type, by name, host, tag and creator", () =>
+  test("filters as you type, by name, host and creator", () =>
     play(
       {
         jobs: [
           ...EVERY_STATE,
           job({
-            id: "tagged",
+            id: "song",
             url: "https://cdn.example.org/a/b.mp3",
             fileName: "song.mp3",
-            tags: ["music"],
           }),
         ],
       },
@@ -28,8 +27,6 @@ describe("Downloads: search", () => {
           yield* page.expect(row("ubuntu.iso")).toExist();
           yield* page.type(search, "cdn.example.org");
           yield* page.expect(row("song.mp3")).toExist();
-          yield* page.type(search, "music");
-          yield* page.expect(jobRows).toHaveCount(1);
           yield* page.type(search, "laptop");
           yield* page.expect(jobRows).toHaveCount(2);
           yield* page

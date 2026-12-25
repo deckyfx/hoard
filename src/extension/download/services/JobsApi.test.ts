@@ -9,7 +9,7 @@ import type { Settings } from "../../shared/Settings.ts";
 import { SAVED, testBrowser, type Setup } from "../../testing.ts";
 import { JobsApi } from "./JobsApi.ts";
 
-const input = { url: "https://a.example/2024-01-01", tags: ["2024-02-02"], cookies: [] };
+const input = { url: "https://a.example/2024-01-01", fileName: "2024-02-02", cookies: [] };
 
 /** Runs a program against {@link JobsApi} over the in-memory server. */
 const run = <A, E>(program: Effect.Effect<A, E, JobsApi>, setup: Setup = {}) =>
@@ -34,7 +34,7 @@ describe("JobsApi", () => {
     expect(events.map(({ state }) => state)).toEqual(["paused"]);
     expect(read).toMatchObject({ id: created.id, state: "paused" });
     // Date-like text stays text.
-    expect(created.tags).toEqual(["2024-02-02"]);
+    expect(created.fileName).toBe("2024-02-02");
     expect(typeof events[0]?.createdAt).toBe("string");
   });
 

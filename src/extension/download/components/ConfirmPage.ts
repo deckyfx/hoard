@@ -9,15 +9,18 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import type { Category } from "../../../domain/Category.ts";
 import { Engine, Media } from "../../../domain/Job.ts";
 import type { Resolved } from "../../../domain/Resolve.ts";
 import { button } from "../../../ui/IconButton.ts";
 import { Notice } from "../../../ui/Notice.ts";
 import { takeForm } from "../../../ui/TakeForm.ts";
 import {
+  categoryOf,
   downloadLabel,
   mediaOf,
   NO_CHOICES,
+  sentCategory,
   suggestedNameOf,
   TAKE_FIELDS,
   toggleSubtitle,
@@ -31,6 +34,7 @@ import {
 } from "../../shared/Browser.ts";
 import { OpenSettings } from "../../shared/commands.ts";
 import { waiting } from "../../shared/parts.ts";
+import { ListCategories } from "../queries/ListCategories.ts";
 import { LookupPage, pageCookies } from "../queries/LookupPage.ts";
 import { buildJob } from "../services/buildJob.ts";
 import { JobsApi } from "../services/JobsApi.ts";
@@ -41,12 +45,17 @@ export const ConfirmPageMessage = UiSchema.TaggedEnum({
   ChoseHeight: { height: Schema.NullOr(Schema.Finite) },
   ToggledSubtitle: { lang: Schema.String, auto: Schema.Boolean },
   UpdatedFileName: { value: Schema.String },
-  UpdatedTags: { value: Schema.String },
+  ChoseCategory: { category: Schema.String },
   LeftField: {},
   /** The lookup failed, and the link is to be downloaded as it is. */
   ClickedAsFile: {},
   ClickedRetry: {},
-  SubmittedForm: { engine: Engine, fileName: Schema.String, media: Schema.NullOr(Media) },
+  SubmittedForm: {
+    engine: Engine,
+    fileName: Schema.String,
+    category: Schema.NullOr(Schema.String),
+    media: Schema.NullOr(Media),
+  },
   ClickedOpenSettings: {},
   SucceededAddPage: { jobId: Schema.String },
   FailedAddPage: { reason: Schema.String },
@@ -73,7 +82,8 @@ export class AddPage extends Command.Service<AddPage>()("extension/AddPage", {
   args: {
     pendingId: Schema.String,
     fileName: Schema.String,
-    tags: Schema.String,
+    /** `null` leaves it to the server. */
+    category: Schema.NullOr(Schema.String),
     engine: Engine,
     media: Schema.NullOr(Media),
   },
@@ -86,7 +96,7 @@ export class AddPage extends Command.Service<AddPage>()("extension/AddPage", {
       const page = yield* ExtensionPage;
       const api = yield* JobsApi;
       const context = yield* Effect.context<SettingsStore | HostAccess | CookieJar>();
-      return ({ pendingId, fileName, tags, engine, media }) =>
+      return ({ pendingId, fileName, category, engine, media }) =>
         Effect.gen(function* () {
           const pending = yield* downloads.get(pendingId);
           if (Option.isNone(pending)) {
@@ -94,7 +104,13 @@ export class AddPage extends Command.Service<AddPage>()("extension/AddPage", {
           }
           const cookies = yield* pageCookies(pending.value).pipe(Effect.provideContext(context));
           const job = yield* api.create(
-            buildJob(pending.value, { fileName, tags }, { engine, media }, cookies, page.userAgent),
+            buildJob(
+              pending.value,
+              { fileName, category },
+              { engine, media },
+              cookies,
+              page.userAgent,
+            ),
           );
           yield* page.showsJob(job.id);
           // The server has the job now, so a leftover entry only wastes space.
@@ -114,7 +130,6 @@ const ConfirmPageModel = Schema.Struct({
   ...TAKE_FIELDS,
   /** `null` until the user types, so the suggestion shows. */
   fileName: Schema.NullOr(Schema.String),
-  tags: Schema.String,
   /** The link is downloaded as a file, though it could not be looked up. */
   asFile: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
@@ -135,7 +150,6 @@ const unknownFile = (suggestedName: string): Resolved => ({
   audio: null,
   subtitles: [],
   suggestedName,
-  suggestedTags: [],
   file: null,
 });
 
@@ -157,10 +171,13 @@ const form = (
   model: Model,
   props: typeof Props.Type,
   resolved: Resolved,
+  /** `null` when they could not be read: the server picks one then. */
+  categories: ReadonlyArray<Category> | null,
   sending: boolean,
 ) => {
   const media = mediaOf(model, resolved, props.url);
   const fileName = model.fileName ?? suggestedNameOf(resolved);
+  const clues = { resolved, media, fileName };
   return h.form
     .class("mt-5 space-y-4")
     .on(
@@ -168,6 +185,7 @@ const form = (
       ConfirmPageMessage.SubmittedForm({
         engine: resolved.engine,
         fileName,
+        category: sentCategory(model, categories, clues),
         media: resolved.engine === "ytdlp" ? media : null,
       }),
     )
@@ -186,11 +204,14 @@ const form = (
             onInput: (value) => ConfirmPageMessage.UpdatedFileName({ value }),
             onBlur: ConfirmPageMessage.LeftField(),
           },
-          tags: {
-            value: model.tags,
-            onInput: (value) => ConfirmPageMessage.UpdatedTags({ value }),
-            onBlur: ConfirmPageMessage.LeftField(),
-          },
+          category:
+            categories === null
+              ? null
+              : {
+                  categories,
+                  chosen: categoryOf(model, categories, clues),
+                  onChoose: (category) => ConfirmPageMessage.ChoseCategory({ category }),
+                },
           disabled: sending,
           onKind: (kind) => ConfirmPageMessage.ChoseKind({ kind }),
           onHeight: (height) => ConfirmPageMessage.ChoseHeight({ height }),
@@ -237,12 +258,12 @@ export const ConfirmPageNoDeps = Html.component({
   events: ConfirmPageEvents,
   queries: {
     lookup: { query: LookupPage, args: ({ props }) => ({ id: props.pendingId }) },
+    categories: { query: ListCategories, args: () => ({}) },
   },
 }).make({
   init: () => ({
     ...NO_CHOICES,
     fileName: null,
-    tags: "",
     asFile: false,
     error: null,
   }),
@@ -252,13 +273,13 @@ export const ConfirmPageNoDeps = Html.component({
     ToggledSubtitle: ($, { lang, auto }) =>
       $.evolve({ subtitles: (chosen) => toggleSubtitle(chosen, { lang, auto }) }),
     UpdatedFileName: ($, { value }) => $.evolve({ fileName: () => value }),
-    UpdatedTags: ($, { value }) => $.evolve({ tags: () => value }),
+    ChoseCategory: ($, { category }) => $.evolve({ category: () => category }),
     LeftField: ($) => $.model,
     ClickedAsFile: ($) => $.evolve({ asFile: true }),
     ClickedRetry: ($) => $.run(RetryLookup.make()),
-    SubmittedForm: ($, { engine, fileName, media }) =>
+    SubmittedForm: ($, { engine, fileName, category, media }) =>
       $.evolve({ error: () => null }).run(
-        AddPage.make({ pendingId: $.props.pendingId, fileName, tags: $.model.tags, engine, media }),
+        AddPage.make({ pendingId: $.props.pendingId, fileName, category, engine, media }),
       ),
     ClickedOpenSettings: ($) => $.run(OpenSettings.make()),
     SucceededAddPage: ($, { jobId }) => $.emit(ConfirmPageEvents.Added({ jobId })),
@@ -267,6 +288,7 @@ export const ConfirmPageNoDeps = Html.component({
   view: (h, model) => {
     const { props } = h;
     const sending = h.isRunning(AddPage);
+    const categories = Option.getOrNull(AsyncResult.value(h.queries.categories));
     const failed = (reason: string) =>
       h.div.class("mt-5 space-y-3").children(
         Notice(h, "danger", { announce: true }).children(reason),
@@ -300,12 +322,12 @@ export const ConfirmPageNoDeps = Html.component({
             "Set the server address and API key in the settings first.",
           ),
       model.asFile
-        ? form(h, model, props, unknownFile(props.suggestedName), sending)
+        ? form(h, model, props, unknownFile(props.suggestedName), categories, sending)
         : AsyncResult.matchWithError(h.queries.lookup, {
             onInitial: () => waiting(h, "Looking it up… This can take up to a minute."),
             onError: ({ reason }) => failed(reason),
             onDefect: () => failed("Can't look the address up."),
-            onSuccess: ({ value }) => form(h, model, props, value, sending),
+            onSuccess: ({ value }) => form(h, model, props, value, categories, sending),
           }),
     );
   },
@@ -314,8 +336,12 @@ export const ConfirmPageNoDeps = Html.component({
 /** The page step. Entry modules provide the platform. */
 export const ConfirmPage = ConfirmPageNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(LookupPage.layer, RetryLookup.layer, AddPage.layer, OpenSettings.layer).pipe(
-      Layer.provide(JobsApi.layer),
-    ),
+    Layer.mergeAll(
+      LookupPage.layer,
+      ListCategories.layer,
+      RetryLookup.layer,
+      AddPage.layer,
+      OpenSettings.layer,
+    ).pipe(Layer.provide(JobsApi.layer)),
   ),
 );

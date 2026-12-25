@@ -10,6 +10,7 @@ import {
   addDialog,
   address,
   button,
+  category,
   currentRoute,
   fileName,
   inRow,
@@ -19,7 +20,6 @@ import {
   role,
   row,
   search,
-  tags,
 } from "../testing.ts";
 
 /** The top bar's Add URL; a phone layout has a floating one too. */
@@ -50,10 +50,9 @@ describe("Downloads: adding a link", () => {
         yield* page.expect(Locator.attr("data-size")).toHaveText("5.0 MB");
         yield* page.expect(fileName).toHaveValue("file.bin");
         yield* page.type(fileName, "renamed.iso");
-        // A tag is suggested from the site, and a click types it.
-        yield* page.click(button("example"));
-        yield* page.expect(tags).toHaveValue("example");
-        yield* page.expect(button("example")).toHaveAttribute("aria-pressed", "true");
+        // Suggested from the name as typed; another one can be picked.
+        yield* page.expect(category).toHaveValue("compressed");
+        yield* page.change(category, "video");
         yield* page.click(button("Start download"));
         yield* eventually(page.expect(addDialog).toBeAbsent());
         yield* eventually(page.expect(row("renamed.iso")).toExist());
@@ -63,6 +62,7 @@ describe("Downloads: adding a link", () => {
         expect(yield* Effect.promise(() => created(server))).toMatchObject({
           engine: "aria2",
           media: null,
+          category: "video",
         });
         // Opened again, it starts blank, at step 1.
         yield* page.click(button("Add URL"));

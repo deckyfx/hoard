@@ -1,15 +1,16 @@
 import { describe, expect, test } from "bun:test";
 
 import { TEST_FILE, TEST_PAGE } from "../server/jobs/testKit.testing.ts";
+import { BUILT_IN_CATEGORIES } from "../domain/Category.ts";
 import {
+  categoryOf,
+  sentCategory,
   containerOf,
   defaultHeight,
   downloadLabel,
-  hasTag,
   mediaOf,
   NO_CHOICES,
   suggestedNameOf,
-  toggleTag,
 } from "./takeModel.ts";
 
 const URL_OF_PAGE = "https://www.youtube.com/watch?v=abc";
@@ -68,10 +69,35 @@ describe("what to take: the choices", () => {
     expect(containerOf({ kind: "video", maxHeight: null, subtitles }, TEST_PAGE)).toBe("mkv");
   });
 
-  test("a suggested tag is added to what was typed, and taken away again", () => {
-    expect(toggleTag("", "music")).toBe("music");
-    expect(toggleTag("linux, ", "music")).toBe("linux, music");
-    expect(hasTag("Linux, Music", "music")).toBe(true);
-    expect(toggleTag("Linux, Music", "music")).toBe("Linux");
+  const clues = {
+    resolved: TEST_PAGE,
+    media: { kind: "video", maxHeight: 1080 },
+    fileName: "A",
+  } as const;
+  const file = { ...clues, resolved: TEST_FILE, fileName: "" } as const;
+  const all = BUILT_IN_CATEGORIES;
+
+  test("a page's category follows what is saved, a file's its name, then its content type", () => {
+    expect(categoryOf(NO_CHOICES, all, clues)).toBe("video");
+    const audio = { kind: "audio", maxHeight: null } as const;
+    expect(categoryOf(NO_CHOICES, all, { ...clues, media: audio })).toBe("music");
+    // Whatever is typed as a page's name: its extension comes after it.
+    expect(categoryOf(NO_CHOICES, all, { ...clues, fileName: "Talk.pdf" })).toBe("video");
+    expect(categoryOf(NO_CHOICES, all, file)).toBe("programs");
+    expect(categoryOf(NO_CHOICES, all, { ...file, fileName: "a.iso" })).toBe("compressed");
+    const typed = { ...TEST_FILE, suggestedName: "get" };
+    const pdf = { ...typed, file: { ...TEST_FILE.file!, contentType: "application/pdf" } };
+    expect(categoryOf(NO_CHOICES, all, { ...file, resolved: pdf })).toBe("documents");
+    expect(categoryOf(NO_CHOICES, all, { ...file, resolved: typed })).toBe("other");
+  });
+
+  test("a chosen category is kept while it is there, and Other is only sent when chosen", () => {
+    const unknown = { ...file, fileName: "get" };
+    expect(categoryOf({ category: "music" }, all, clues)).toBe("music");
+    expect(categoryOf({ category: "deleted" }, all, clues)).toBe("video");
+    expect(sentCategory(NO_CHOICES, all, clues)).toBe("video");
+    expect(sentCategory(NO_CHOICES, all, unknown)).toBeNull();
+    expect(sentCategory({ category: "other" }, all, unknown)).toBe("other");
+    expect(sentCategory({ category: "music" }, null, clues)).toBeNull();
   });
 });

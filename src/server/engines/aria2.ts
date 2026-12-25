@@ -339,13 +339,14 @@ const make = (options: Aria2Options, proxy: GuardProxy): DownloadEngine["Service
     );
 
   /** Moves the complete file into place. */
-  const publish = (request: EngineRequest) =>
+  const publish: DownloadEngine["Service"]["publish"] = (request, folderFor) =>
     Effect.try({
-      try: (): EngineProgress => {
-        const staging = stagingDirectory(request.directory, request.jobId);
-        const { fileName, sizeBytes } = publishStaged(staging, request.directory);
-        return { fileName, sizeBytes, doneBytes: sizeBytes, speedBps: 0 };
-      },
+      try: () =>
+        publishStaged(
+          stagingDirectory(request.directory, request.jobId),
+          request.directory,
+          folderFor,
+        ),
       catch: () => new EngineError({ reason: "Could not save the file to the download folder" }),
     });
 

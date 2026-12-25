@@ -8,7 +8,7 @@ import { SortDirection, SortKey } from "./downloads/sort.ts";
  * The dashboard's pages. The server answers every path outside `/api` with
  * the page, so these are plain paths. The extension links to `/keys`.
  *
- * The downloads page keeps its view and its sort in the address, so a link
+ * The downloads page keeps its view, its category and its sort in the address, so a link
  * or a reload shows the same list. What is usual the address leaves out: `/`
  * is every download, newest first, and `/?view=unfinished` the queue in order.
  *
@@ -19,6 +19,8 @@ export const AppRoute = Route.union({
   Downloads: Route.make("/", {
     search: {
       view: DownloadsView.pipe(Schema.withDecodingDefaultKey(Effect.succeed("all" as const))),
+      /** The id of the category shown; every one when left out. */
+      category: Schema.optionalKey(Schema.String),
       sort: Schema.optionalKey(SortKey),
       dir: SortDirection.pipe(Schema.withDecodingDefaultKey(Effect.succeed("desc" as const))),
     },
@@ -27,6 +29,7 @@ export const AppRoute = Route.union({
   Settings: Route.make("/settings"),
   Speed: Route.make("/settings/speed"),
   SpeedLimit: Route.make("/settings/speed-limit"),
+  Categories: Route.make("/settings/categories"),
   Tools: Route.make("/settings/tools"),
   About: Route.make("/settings/about"),
   Setup: Route.make("/setup"),

@@ -174,18 +174,27 @@ manages keys. Deleting a key leaves its downloads running, and they keep its nam
 as who added them; its open progress streams close. Keys revoked with an earlier
 release are deleted when the database migrates on the first start.
 
+## Folders by category
+
+Finished files go to a folder per category inside the download folder, such as
+`Video/` and `Music/`. Hoard makes these folders itself, as the user the container
+runs as. To keep every file in the download folder itself, turn off **Sort
+downloads into folders** under **Settings → Categories**. Files already there
+never move by themselves.
+
 ## Removing downloads and their files
 
 Removing a job (`DELETE /api/jobs/<id>`, any key or the admin) stops an unfinished
 one and deletes its partial files under `<download folder>/.hoard`. A finished
 job's file stays unless `?deleteFile=true` is added. Hoard deletes only a regular
-file directly inside the download folder (looked up through the folder's real
-path, so a mounted or linked folder works); a link, a folder or a name that leads
+file directly inside the download folder or a category's folder in it (looked up
+through the real path, so the download folder itself may be a mount or a link; a
+category's folder in it may not be a link); a link, a folder or a name that leads
 elsewhere is refused and the job is kept. A file that is already gone is reported
 as `missing` and the job is removed anyway. There is no cancel any more; jobs
 cancelled with an earlier release are deleted when the database migrates.
 
-As in other download managers, a download whose name is already taken in the
+As in other download managers, a download whose name is already taken in its
 folder is saved as `name (1).ext` (then `(2)`, and so on), so two jobs never
 share a file, and "delete the file" deletes the job's stored name, without
 checking the file's contents.
@@ -254,7 +263,7 @@ checked the same way, into `.tools/`.
   does not. It always asks `127.0.0.1` and the port in `SERVER_PORT`, so keep `SERVER_HOST` at the
   image's `0.0.0.0`: bound to one other address, the server would look down to it.
 - Add a download from a script, with an API key (see above); only `url` is required, and
-  `fileName`, `tags`, `referer`, `userAgent` and `cookies` are optional:
+  `fileName`, `category`, `referer`, `userAgent` and `cookies` are optional:
 
   ```sh
   curl -X POST http://localhost:3000/api/jobs \

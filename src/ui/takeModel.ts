@@ -5,6 +5,7 @@
  */
 import { Schema } from "effect";
 
+import { type Category, detectCategory, OTHER } from "../domain/Category.ts";
 import { Media, MEDIA_LIMITS, SubtitleChoice } from "../domain/Job.ts";
 import { withoutMediaExtension } from "../domain/mediaName.ts";
 import type { Resolved, ResolvedQuality } from "../domain/Resolve.ts";
@@ -17,13 +18,20 @@ export const TAKE_FIELDS = {
   /** `null` until chosen: see {@link defaultHeight}. */
   height: Schema.NullOr(Schema.Finite),
   subtitles: Schema.Array(SubtitleChoice),
+  /** A category's id; `null` until chosen: see {@link categoryOf}. */
+  category: Schema.NullOr(Schema.String),
 } as const;
 
 /** The choices made so far. */
 export type TakeChoices = Schema.Struct<typeof TAKE_FIELDS>["Type"];
 
 /** Nothing chosen yet: the page's own suggestion. */
-export const NO_CHOICES: TakeChoices = { kind: null, height: null, subtitles: [] };
+export const NO_CHOICES: TakeChoices = {
+  kind: null,
+  height: null,
+  subtitles: [],
+  category: null,
+};
 
 /** Heights above this may only come as VP9 or AV1, saved as MKV. */
 export const MP4_UP_TO = 1080;
@@ -67,24 +75,6 @@ export const toggleSubtitle = (
   return chosen.length >= MEDIA_LIMITS.subtitles ? chosen : [...chosen, { lang, auto }];
 };
 
-const tagsIn = (text: string): ReadonlyArray<string> =>
-  text
-    .split(",")
-    .map((tag) => tag.trim())
-    .filter(Boolean);
-
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-
-/** Whether the comma separated tags hold `tag`, in any case. */
-export const hasTag = (text: string, tag: string): boolean =>
-  tagsIn(text).some((one) => same(one, tag));
-
-/** The comma separated tags with `tag` added, or taken away when it is there. */
-export const toggleTag = (text: string, tag: string): string =>
-  (hasTag(text, tag) ? tagsIn(text).filter((one) => !same(one, tag)) : [...tagsIn(text), tag]).join(
-    ", ",
-  );
-
 /** The quality the page offers at `height`; `undefined` when it names none there. */
 const qualityAt = (resolved: Resolved, height: number | null): ResolvedQuality | undefined =>
   resolved.qualities.find((quality) => quality.height === height);
@@ -124,3 +114,57 @@ export const suggestedNameOf = (resolved: Resolved): string =>
   resolved.engine === "aria2"
     ? resolved.suggestedName
     : withoutMediaExtension(resolved.suggestedName);
+
+/** What a category is told from while the download is being chosen. */
+export interface CategoryClues {
+  readonly resolved: Resolved;
+  /** What would be taken now; only read for a page. */
+  readonly media: Media;
+  /** The name as typed. */
+  readonly fileName: string;
+}
+
+/** The category these clues say: a page's from what is saved, a file's from its name, then its content type. */
+const suggestedCategory = (
+  categories: ReadonlyArray<Category>,
+  { resolved, media, fileName }: CategoryClues,
+): string => {
+  if (resolved.engine === "aria2") {
+    return detectCategory(categories, {
+      fileName: fileName.trim() || resolved.suggestedName,
+      contentType: resolved.file?.contentType ?? null,
+    });
+  }
+  // A page's name is typed without its extension, so only what is saved says it.
+  const extension = savedExtension(media, resolved);
+  return detectCategory(categories, {
+    fileName: extension === null ? null : `file.${extension}`,
+    media,
+  });
+};
+
+/** The category the form shows: the one chosen, while it is there, else the suggestion. */
+export const categoryOf = (
+  choices: Pick<TakeChoices, "category">,
+  categories: ReadonlyArray<Category>,
+  clues: CategoryClues,
+): string =>
+  choices.category !== null && categories.some(({ id }) => id === choices.category)
+    ? choices.category
+    : suggestedCategory(categories, clues);
+
+/**
+ * The category to send, or `null` to leave it to the server. A suggestion is
+ * sent as it is shown, but for {@link OTHER}: that only says nothing is known
+ * yet, and the server may still learn the file's real name.
+ */
+export const sentCategory = (
+  choices: Pick<TakeChoices, "category">,
+  /** `null` when they could not be read: the form shows none then. */
+  categories: ReadonlyArray<Category> | null,
+  clues: CategoryClues,
+): string | null => {
+  if (categories === null) return null;
+  const category = categoryOf(choices, categories, clues);
+  return category === OTHER && choices.category !== OTHER ? null : category;
+};

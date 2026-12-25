@@ -180,3 +180,78 @@ describe("Downloads: row actions", () => {
       }),
     ));
 });
+
+describe("Downloads: the category of a download", () => {
+  const dialog = role("dialog", { name: "Category" });
+  const choice = (name: string | RegExp) => role("radio", { name });
+
+  test("is picked in a dialog, saved, and says where the file went", () =>
+    play({ jobs: EVERY_STATE }, (server, page) =>
+      Effect.gen(function* () {
+        yield* eventually(
+          page.expect(inRow("done.pdf", role("img", { name: "Documents" }))).toExist(),
+        );
+        yield* page.click(more("done.pdf"));
+        yield* page.click(menuItem("done.pdf", "Category…"));
+        yield* page.expect(dialog).toExist();
+        yield* page.expect(choice("Documents")).toBeChecked();
+        yield* page.click(choice("Images"));
+        expect(server.requests).not.toContain("POST /api/jobs/done/category");
+        yield* page.click(Locator.inside(dialog, button("Save")));
+        yield* page.expect(dialog).toBeAbsent();
+        yield* eventually(
+          page.expect(inRow("done.pdf", role("img", { name: "Images" }))).toExist(),
+        );
+        yield* page
+          .expect(Locator.text("Put done.pdf in Images. Its file is in the folder Images now."))
+          .toExist();
+      }),
+    ));
+
+  test("without the list of categories it says so, and nothing can be saved", () =>
+    play(
+      {
+        jobs: EVERY_STATE,
+        prepare: async (server) => void server.state.fail.set("/api/categories", 500),
+      },
+      (_, page) =>
+        Effect.gen(function* () {
+          yield* eventually(page.expect(row("done.pdf")).toExist());
+          yield* page.click(more("done.pdf"));
+          yield* page.click(menuItem("done.pdf", "Category…"));
+          yield* eventually(page.expect(Locator.inside(dialog, role("status"))).toHaveText(/\S/));
+          yield* page.expect(Locator.inside(dialog, button("Save"))).toBeDisabled();
+        }),
+    ));
+
+  test("Cancel changes nothing, and a file that can't go along keeps its category, with the reason", () =>
+    play({ jobs: EVERY_STATE }, (server, page) =>
+      Effect.gen(function* () {
+        const open = Effect.gen(function* () {
+          yield* page.click(more("done.pdf"));
+          yield* page.click(menuItem("done.pdf", "Category…"));
+          yield* page.click(choice("Music"));
+        });
+        yield* eventually(page.expect(choice("Music")).toBeAbsent());
+        yield* eventually(page.expect(row("done.pdf")).toExist());
+        yield* open;
+        yield* page.click(Locator.inside(dialog, button("Cancel")));
+        expect(server.requests).not.toContain("POST /api/jobs/done/category");
+
+        server.state.refuse.set("/api/jobs/done/category", {
+          error: "FileRefused",
+          detail: "Could not move the file to the folder Music",
+        });
+        yield* open;
+        yield* page.click(Locator.inside(dialog, button("Save")));
+        yield* eventually(
+          page
+            .expect(role("alert"))
+            .toHaveText(
+              "Could not move the file to the folder Music. The download keeps its category.",
+            ),
+        );
+        yield* page.expect(inRow("done.pdf", role("img", { name: "Documents" }))).toExist();
+      }),
+    ));
+});

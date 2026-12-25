@@ -29,12 +29,12 @@ import type { Lookup } from "../jobs/hostGuard.ts";
 import {
   cookie,
   CREATOR,
+  memoryCategories,
   memoryRepository,
   memorySettings,
   request,
   startJobs,
 } from "../jobs/testKit.testing.ts";
-import { DEFAULT_SETTINGS } from "../../domain/Settings.ts";
 import { content, startFixture, startTrap } from "./fixture.testing.ts";
 
 setDefaultTimeout(60_000);
@@ -104,7 +104,11 @@ afterAll(async () => {
 const setup = (options: { lookup?: Lookup; aria2cPath?: string; concurrency?: number } = {}) => {
   const downloadDir = mkdtempSync(join(root, "downloads-"));
   const repository = memoryRepository();
-  const settings = memorySettings({ simultaneousDownloads: options.concurrency ?? 3 });
+  const settings = memorySettings({
+    simultaneousDownloads: options.concurrency ?? 3,
+    // Where files go is the job core's to test; here they are looked for in one place.
+    sortIntoFolders: false,
+  });
   const start = () => {
     const jobs = startJobs(
       jobsLayerWith(
@@ -122,7 +126,11 @@ const setup = (options: { lookup?: Lookup; aria2cPath?: string; concurrency?: nu
           allowedHosts: ALLOWED,
         },
         { lookup: options.lookup ?? lookup, retryWaitSeconds: 0 },
-      ).pipe(Layer.provide(repository.layer), Layer.provide(settings.layer)),
+      ).pipe(
+        Layer.provide(repository.layer),
+        Layer.provide(settings.layer),
+        Layer.provide(memoryCategories().layer),
+      ),
     );
     cleanups.push(jobs.dispose);
     return jobs;
@@ -565,13 +573,16 @@ describe("pause, restart and remove", () => {
 
   test("the speed limit reaches aria2's command line, and applying it restarts aria2", async () => {
     const test = setup();
-    test.settings.control.current = { ...DEFAULT_SETTINGS, downloadSpeedLimit: 200_000 };
+    test.settings.control.current = {
+      ...test.settings.control.current,
+      downloadSpeedLimit: 200_000,
+    };
     const { jobs, id } = await startSlow(test);
     const limits = () =>
       aria2Processes().map(({ command }) => /--max-download-limit=(\d+)/.exec(command)?.[1]);
     expect(limits()).toEqual(["200000"]);
 
-    test.settings.control.current = { ...DEFAULT_SETTINGS, downloadSpeedLimit: null };
+    test.settings.control.current = { ...test.settings.control.current, downloadSpeedLimit: null };
     expect(await jobs.run((service) => service.restartRunning("all"))).toBe(1);
     // The restart returns once the new aria2 is forked, not once it runs. The old one
     // has stopped by now, so it stores no more progress: bytes past this count can

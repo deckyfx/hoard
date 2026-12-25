@@ -38,6 +38,15 @@ export interface EngineProgress {
   readonly speedBps: number;
 }
 
+/** A finished download, in its place. */
+export interface PublishedFile {
+  /** Its name, with a counter if the one it had was taken. */
+  readonly fileName: string;
+  /** The folder it is in, inside the download folder; empty for that folder itself. */
+  readonly folder: string;
+  readonly sizeBytes: number;
+}
+
 /** The engine could not finish. `reason` must not contain cookies. */
 export class EngineError extends Schema.TaggedError<EngineError>()("EngineError", {
   reason: Schema.String,
@@ -69,11 +78,15 @@ export class DownloadEngine extends Context.Service<
     /** Whether a transfer has finished, so only publishing may be left. */
     completed(request: EngineRequest): Effect.Effect<boolean>;
     /**
-     * Moves a completed transfer into the download folder. The caller does not
-     * interrupt this. Until `discard`, calling it again reports the same file,
+     * Moves a completed transfer into the download folder, into the folder there
+     * that `folderFor` gives for the file's name (empty for none). The caller does
+     * not interrupt this. Until `discard`, calling it again reports the same file,
      * also after a restart. A failure keeps the transferred bytes.
      */
-    publish(request: EngineRequest): Effect.Effect<EngineProgress, EngineError>;
+    publish(
+      request: EngineRequest,
+      folderFor: (fileName: string) => string,
+    ): Effect.Effect<PublishedFile, EngineError>;
     /** Deletes what is kept for a job, never a published file. */
     discard(request: EngineRequest): Effect.Effect<void>;
   }

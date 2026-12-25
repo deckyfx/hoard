@@ -1,8 +1,9 @@
 /** One job as a table row: tick box, file tile, name and origin, numbers and actions. */
+import type { Category } from "../../../domain/Category.ts";
 import type { Job } from "../../../domain/Job.ts";
+import { CATEGORY_LOOK } from "../../../ui/categoryLook.ts";
 import { button } from "../../../ui/IconButton.ts";
 import { icon, type IconName } from "../../../ui/icons.ts";
-import { fileKind, KIND_LOOK } from "../../shared/fileKind.ts";
 import {
   formatAdded,
   formatBytes,
@@ -19,6 +20,8 @@ import { metaLine, none, progressCell, statusLabel } from "./RowCells.ts";
 /** What a row needs besides its job. */
 export interface RowContext {
   readonly source: string | null;
+  /** The job's category; `null` until they have loaded. */
+  readonly category: Category | null;
   readonly now: number;
   readonly selected: boolean;
   /** A pause, resume or removal of this job is in flight. */
@@ -114,7 +117,7 @@ const mainAction = (h: H, job: Job, name: string, busy: boolean) => {
   });
 };
 
-/** The "⋯" menu: pause or resume, a waiting job's moves, copy the link, remove. */
+/** The "⋯" menu: pause or resume, a waiting job's moves, copy the link, change the category, remove. */
 const rowMenu = (h: H, job: Job, name: string, open: boolean, queue: QueuePlace | null) =>
   menu(h, {
     id: `row:${job.id}`,
@@ -149,6 +152,11 @@ const rowMenu = (h: H, job: Job, name: string, open: boolean, queue: QueuePlace 
         onClick: DownloadsMessage.ClickedCopyLink({ url: job.url, name }),
       },
       {
+        label: "Category…",
+        icon: "categories" as const,
+        onClick: DownloadsMessage.ClickedCategory({ id: job.id }),
+      },
+      {
         label: "Remove…",
         icon: "remove" as const,
         tone: "danger" as const,
@@ -172,7 +180,8 @@ const controls = <C extends { on: (event: "pointerdown", handler: () => undefine
 /** One row, keyed by the job's id, so a poll changes only what moved. */
 export const jobRow = (h: H, job: Job, context: RowContext) => {
   const name = jobName(job);
-  const kind = KIND_LOOK[fileKind(name)];
+  const kind = CATEGORY_LOOK[context.category?.icon ?? "file"];
+  const kindName = context.category?.name ?? "File";
   const moving = job.state === "downloading";
   const eta = moving ? formatEta(job.sizeBytes, job.doneBytes, job.speedBps) : null;
   const nameId = h.id("job", job.id);
@@ -233,7 +242,7 @@ export const jobRow = (h: H, job: Job, context: RowContext) => {
     h.td.class("c-tile").children(
       h.span
         .class(`file-tile ring-1 ring-inset ${kind.tint}`)
-        .attrs({ role: "img", "aria-label": kind.label, title: kind.label })
+        .attrs({ role: "img", "aria-label": kindName, title: kindName })
         .children(icon(h, kind.icon, { size: "size-4.5" })),
     ),
     h.td

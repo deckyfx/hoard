@@ -469,7 +469,7 @@ const scenario = async (workdir: string, tools: Tools) => {
     if (!site.seen.slice(beforeRestart).some((r) => r.range && !r.range.startsWith("bytes=0-"))) {
       fail("the restart did not use a range");
     }
-    const saved = await Bun.file(join(downloads, "report.bin")).bytes();
+    const saved = await Bun.file(join(downloads, "Programs/report.bin")).bytes();
     if (Bun.hash(saved) !== Bun.hash(data)) fail(`the file differs (${saved.length} bytes)`);
     step("finished file matches the source byte for byte");
     const [row] = jobs();
@@ -545,7 +545,6 @@ const scenario = async (workdir: string, tools: Tools) => {
       body: JSON.stringify({
         url: link,
         fileName: "revoke.bin",
-        tags: [],
         referer: `${siteUrl}/`,
         cookies: [session],
       }),
@@ -599,6 +598,7 @@ const scenario = async (workdir: string, tools: Tools) => {
     type Finished = {
       state: string;
       fileName: string | null;
+      folder: string;
       createdBy: string | null;
       error: string | null;
     };
@@ -620,7 +620,9 @@ const scenario = async (workdir: string, tools: Tools) => {
       fail(`the deleted key's job ended as ${finished?.state}`);
     }
     if (finished?.createdBy !== "temp") fail("the job does not name the key that added it");
-    const again = await Bun.file(join(downloads, finished?.fileName ?? "")).bytes();
+    const again = await Bun.file(
+      join(downloads, finished?.folder ?? "", finished?.fileName ?? ""),
+    ).bytes();
     if (Bun.hash(again) !== Bun.hash(data)) fail(`the file differs (${again.length} bytes)`);
     step("the deleted key's download still completes and matches byte for byte");
 
@@ -639,7 +641,7 @@ const scenario = async (workdir: string, tools: Tools) => {
     const listed: Listed[] = await fetch(`${address}/api/jobs`, { headers: asKey }).then((r) =>
       r.json(),
     );
-    const finishedFile = join(downloads, finished?.fileName ?? "");
+    const finishedFile = join(downloads, finished?.folder ?? "", finished?.fileName ?? "");
     const deletion = await remove(added.id, true);
     if (deletion.file !== "deleted") fail(`removing with its file answered ${deletion.file}`);
     if (existsSync(finishedFile)) fail("the finished file is still there after removing its job");
@@ -650,7 +652,8 @@ const scenario = async (workdir: string, tools: Tools) => {
     if (!report) fail("the first download is not listed as done");
     const keeping = await remove(report?.id ?? "");
     if (keeping.file !== "kept") fail(`removing without deleteFile answered ${keeping.file}`);
-    if (!existsSync(join(downloads, "report.bin"))) fail("removing a job deleted its file");
+    if (!existsSync(join(downloads, "Programs/report.bin")))
+      fail("removing a job deleted its file");
     step("removing a finished job without deleteFile keeps its file");
 
     // The admin sets a low limit through the settings API, as the dashboard will.
@@ -733,7 +736,7 @@ const scenario = async (workdir: string, tools: Tools) => {
     await Bun.sleep(500);
     if (aria2Running(workdir)) fail("aria2 kept running after its job was removed");
     if (partialJobs(downloads).includes(slowJob.id)) fail("the removed job left partial files");
-    if (existsSync(join(downloads, "limited.bin"))) fail("the removed job left a file");
+    if (existsSync(join(downloads, "Programs/limited.bin"))) fail("the removed job left a file");
     step("removing a running job stops aria2 and deletes its partial files");
 
     if (mediaSite === undefined) {
@@ -761,8 +764,8 @@ const scenario = async (workdir: string, tools: Tools) => {
           fail(`the streaming-site job failed: ${(now as { error: string }).error}`);
       }
       if (state !== "done") fail(`the streaming-site job did not finish: ${state}`);
-      if (!existsSync(join(downloads, "clip.mp4")))
-        fail("the streaming-site job saved no clip.mp4");
+      if (!existsSync(join(downloads, "Video/clip.mp4")))
+        fail("the streaming-site job saved no Video/clip.mp4");
       step(
         "a streaming-site job runs yt-dlp from the compiled server, through the guard proxy, and saves the video",
       );
@@ -801,7 +804,7 @@ const scenario = async (workdir: string, tools: Tools) => {
       if (pageJob?.engine !== "ytdlp" || pageJob.state !== "done") {
         fail(`the sent page's job is ${JSON.stringify(pageJob)}`);
       }
-      if (!existsSync(join(downloads, pageJob?.fileName ?? "")))
+      if (!existsSync(join(downloads, "Video", pageJob?.fileName ?? "")))
         fail("the sent page saved no file");
       await sentWindow.close();
       await video.close();

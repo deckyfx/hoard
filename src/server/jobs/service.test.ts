@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, lstatSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+  readdirSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -18,6 +27,7 @@ import {
   eventually,
   fakeEngine,
   fakeLookup,
+  memoryCategories,
   memoryRepository,
   TEST_PAGE,
   memorySettings,
@@ -47,6 +57,8 @@ const captureLogs = () => {
 const setup = (
   options: {
     concurrency?: number;
+    /** Finished files go to their category's folder. */
+    sort?: boolean;
     secret?: string;
     lookup?: Parameters<typeof fakeLookup>[0];
   } = {},
@@ -55,7 +67,11 @@ const setup = (
   cleanups.push(() => rmSync(downloadDir, { recursive: true, force: true }));
   const repository = memoryRepository();
   const engine = fakeEngine();
-  const settings = memorySettings({ simultaneousDownloads: options.concurrency ?? 3 });
+  const settings = memorySettings({
+    simultaneousDownloads: options.concurrency ?? 3,
+    sortIntoFolders: options.sort ?? false,
+  });
+  const categories = memoryCategories();
   const pages = fakeLookup(options.lookup);
   const names: Record<string, string[]> = {
     "files.example": [PUBLIC],
@@ -82,6 +98,7 @@ const setup = (
         Layer.provide(hostGuardLayer(["allowed.lan"], lookup)),
         Layer.provide(repository.layer),
         Layer.provide(settings.layer),
+        Layer.provide(categories.layer),
       ),
     );
     cleanups.push(jobs.dispose);
@@ -90,7 +107,7 @@ const setup = (
   const create = (jobs: ReturnType<typeof start>, path: string, extra = {}) =>
     jobs.run((service) => service.create(request(`http://files.example/${path}`, extra), CREATOR));
 
-  return { downloadDir, repository, engine, settings, pages, names, start, create };
+  return { downloadDir, repository, engine, settings, categories, pages, names, start, create };
 };
 
 describe("creating a job", () => {
@@ -98,7 +115,6 @@ describe("creating a job", () => {
     const { repository, engine, start, create } = setup();
     const jobs = start();
     const job = await create(jobs, "a.bin", {
-      tags: [" anime ", "anime", ""],
       referer: "http://files.example/page",
       userAgent: "Chrome",
       cookies: [cookie("files.example", "session", "s3cr3t-value")],
@@ -106,6 +122,7 @@ describe("creating a job", () => {
     });
 
     expect(Object.keys(job).sort()).toEqual([
+      "category",
       "createdAt",
       "createdBy",
       "createdByKeyId",
@@ -113,16 +130,15 @@ describe("creating a job", () => {
       "engine",
       "error",
       "fileName",
+      "folder",
       "id",
       "media",
       "queuePosition",
       "sizeBytes",
       "speedBps",
       "state",
-      "tags",
       "url",
     ]);
-    expect(job.tags).toEqual(["anime"]);
     expect(job.fileName).toBe("_.._etc_pass wd");
 
     const stored = repository.records.get(job.id);
@@ -1351,5 +1367,214 @@ describe("restart", () => {
     engine.complete(blocker.id);
     const failed = await jobs.until(b.id, (next) => next.state === "failed");
     expect(failed.error).toContain("cannot be decrypted");
+  });
+});
+
+describe("sorting into categories", () => {
+  /** A finished `name` with its file where the core put it, and the core that ran it. */
+  const finished = async (name: string, options: Parameters<typeof setup>[0] = { sort: true }) => {
+    const test = setup(options);
+    const jobs = test.start();
+    const { id } = await test.create(jobs, name);
+    await eventually(() => test.engine.running.has(id));
+    test.engine.progress(id, { fileName: name, sizeBytes: 5, doneBytes: 5, speedBps: 0 });
+    test.engine.complete(id);
+    const job = await jobs.until(id, (next) => next.state === "done");
+    mkdirSync(join(test.downloadDir, job.folder), { recursive: true });
+    writeFileSync(join(test.downloadDir, job.folder, name), "bytes");
+    return { ...test, jobs, id, job };
+  };
+
+  test("a job gets its category from its address, then its file's name, and its folder when done", async () => {
+    const { engine, start, create } = setup({ sort: true });
+    const jobs = start();
+    const job = await create(jobs, "get.zip?id=1");
+    expect(job).toMatchObject({ category: "compressed", folder: "" });
+    await eventually(() => engine.running.has(job.id));
+    engine.progress(job.id, { fileName: "film.mkv", sizeBytes: 9, doneBytes: 1, speedBps: 1 });
+    expect(await jobs.until(job.id, (next) => next.doneBytes === 1)).toMatchObject({
+      category: "video",
+      folder: "",
+    });
+    engine.complete(job.id);
+    expect(await jobs.until(job.id, (next) => next.state === "done")).toMatchObject({
+      category: "video",
+      folder: "Video",
+      fileName: "film.mkv",
+    });
+  });
+
+  test("with sorting off the category is told all the same, and the file stays in the download folder", async () => {
+    const { job } = await finished("film.mkv", { sort: false });
+    expect(job).toMatchObject({ category: "video", folder: "" });
+  });
+
+  test("a chosen category stays, whatever the file is", async () => {
+    const { engine, repository, start, create } = setup({ sort: true });
+    const jobs = start();
+    const job = await create(jobs, "a.zip", { category: "documents" });
+    expect(job.category).toBe("documents");
+    await eventually(() => engine.running.has(job.id));
+    engine.progress(job.id, { fileName: "film.mkv", sizeBytes: 9, doneBytes: 1, speedBps: 1 });
+    await jobs.until(job.id, (next) => next.doneBytes === 1);
+    engine.complete(job.id);
+    expect(await jobs.until(job.id, (next) => next.state === "done")).toMatchObject({
+      category: "documents",
+      folder: "Documents",
+    });
+    expect(repository.records.get(job.id)?.categoryChosen).toBe(true);
+  });
+
+  test("a category chosen while it runs decides the folder", async () => {
+    const { engine, start, create } = setup({ sort: true });
+    const jobs = start();
+    const { id } = await create(jobs, "film.mkv");
+    await eventually(() => engine.running.has(id));
+    await jobs.run((service) => service.setCategory(id, "other"));
+    engine.progress(id, { fileName: "film.mkv", sizeBytes: 9, doneBytes: 9, speedBps: 1 });
+    engine.complete(id);
+    expect(await jobs.until(id, (next) => next.state === "done")).toMatchObject({
+      category: "other",
+      folder: "Other",
+    });
+  });
+
+  test("a streaming download without a telling name is music or video by what it takes", async () => {
+    const { start, create } = setup();
+    const jobs = start();
+    const audio = { kind: "audio", maxHeight: null } as const;
+    expect((await create(jobs, "watch", { engine: "ytdlp", media: audio })).category).toBe("music");
+    expect((await create(jobs, "watch", { engine: "ytdlp" })).category).toBe("video");
+  });
+
+  test("a job looked up as it starts becomes a video once it is known to be one", async () => {
+    const { engine, start, create } = setup();
+    const jobs = start();
+    const job = await create(jobs, "watch?v=1", { engine: "auto" });
+    expect(job.category).toBe("other");
+    await eventually(() => engine.running.has(job.id));
+    expect((await jobs.run((service) => service.get(job.id))).category).toBe("video");
+  });
+
+  test("a finished file moves with its category, with a counter where its name is taken", async () => {
+    const { jobs, id, downloadDir, repository } = await finished("film.mkv");
+    mkdirSync(join(downloadDir, "Documents"));
+    writeFileSync(join(downloadDir, "Documents", "film.mkv"), "another");
+    const moved = await jobs.run((service) => service.setCategory(id, "documents"));
+    expect(moved).toMatchObject({
+      category: "documents",
+      folder: "Documents",
+      fileName: "film (1).mkv",
+    });
+    expect(existsSync(join(downloadDir, "Video", "film.mkv"))).toBe(false);
+    expect(existsSync(join(downloadDir, "Documents", "film (1).mkv"))).toBe(true);
+    // Removing it deletes that file, not the one that had the name first.
+    await jobs.run((service) => service.remove(id, { deleteFile: true }));
+    expect(existsSync(join(downloadDir, "Documents", "film (1).mkv"))).toBe(false);
+    expect(existsSync(join(downloadDir, "Documents", "film.mkv"))).toBe(true);
+    expect(repository.records.has(id)).toBe(false);
+  });
+
+  test("a file that is gone, or sorting that is off, changes the category alone", async () => {
+    const { jobs, id, downloadDir, settings } = await finished("film.mkv");
+    settings.control.current = { ...settings.control.current, sortIntoFolders: false };
+    expect(await jobs.run((service) => service.setCategory(id, "music"))).toMatchObject({
+      category: "music",
+      folder: "Video",
+    });
+    expect(existsSync(join(downloadDir, "Video", "film.mkv"))).toBe(true);
+    settings.control.current = { ...settings.control.current, sortIntoFolders: true };
+    rmSync(join(downloadDir, "Video", "film.mkv"));
+    expect(await jobs.run((service) => service.setCategory(id, "documents"))).toMatchObject({
+      category: "documents",
+      folder: "Video",
+    });
+    expect(existsSync(join(downloadDir, "Documents"))).toBe(false);
+  });
+
+  test("a file that can't be moved, or a category that is not there, leaves the job as it was", async () => {
+    const { jobs, id, downloadDir } = await finished("film.mkv");
+    const refuse = (category: string) =>
+      jobs.run((service) => service.setCategory(id, category).pipe(Effect.flip));
+    expect((await refuse("gone"))._tag).toBe("CategoryNotFound");
+    writeFileSync(join(downloadDir, "Music"), "a file in the way");
+    const error = await refuse("music");
+    expect(error).toMatchObject({
+      _tag: "FileRefused",
+      reason: "Could not move the file to the folder Music",
+    });
+    expect(await jobs.run((service) => service.get(id))).toMatchObject({
+      category: "video",
+      folder: "Video",
+    });
+    expect(existsSync(join(downloadDir, "Video", "film.mkv"))).toBe(true);
+  });
+
+  test("a move that storage refuses to record is undone", async () => {
+    const { jobs, id, downloadDir, repository } = await finished("film.mkv");
+    mkdirSync(join(downloadDir, "Music"));
+    writeFileSync(join(downloadDir, "Music", "film.mkv"), "another");
+    repository.faults.updates = 1;
+    await expect(jobs.run((service) => service.setCategory(id, "music"))).rejects.toThrow();
+    // Under the name it had, though it got a counter where it went.
+    expect(readdirSync(join(downloadDir, "Video"))).toEqual(["film.mkv"]);
+    expect(readdirSync(join(downloadDir, "Music"))).toEqual(["film.mkv"]);
+    expect(await jobs.run((service) => service.setCategory(id, "music"))).toMatchObject({
+      folder: "Music",
+      fileName: "film (1).mkv",
+    });
+  });
+
+  test("a category storage refused with one snapshot is told again with the next", async () => {
+    const { engine, repository, start, create } = setup();
+    const jobs = start();
+    const { id } = await create(jobs, "get.zip");
+    await eventually(() => engine.running.has(id));
+    const film = { fileName: "film.mkv", sizeBytes: 9, speedBps: 1 };
+    repository.faults.updates = 1;
+    engine.progress(id, { ...film, doneBytes: 1 });
+    engine.progress(id, { ...film, doneBytes: 2 });
+    expect((await jobs.until(id, (next) => next.doneBytes === 2)).category).toBe("video");
+  });
+
+  test("an outcome recorded late goes to Other when its category was deleted meanwhile", async () => {
+    const { categories, engine, repository, start, create } = setup({ sort: true });
+    const comics = {
+      id: "comics",
+      name: "Comics",
+      icon: "book",
+      extensions: ["cbz"],
+      folder: "Comics",
+      builtIn: false,
+    } as const;
+    const builtIn = categories.control.current;
+    categories.control.current = [comics, ...builtIn];
+    const jobs = start();
+    const { id } = await create(jobs, "a.cbz");
+    await eventually(() => engine.running.has(id));
+    engine.progress(id, { fileName: "a.cbz", sizeBytes: 5, doneBytes: 5, speedBps: 0 });
+    await jobs.until(id, (next) => next.doneBytes === 5);
+    repository.faults.updates = 1_000_000;
+    engine.complete(id);
+    await eventually(() => repository.faults.updates < 1_000_000);
+    categories.control.current = builtIn;
+    repository.faults.updates = 0;
+    expect(await jobs.until(id, (next) => next.state === "done")).toMatchObject({
+      category: "other",
+      folder: "Comics",
+      fileName: "a.cbz",
+    });
+  });
+
+  test("a new job can't name a category that is not there", async () => {
+    const { repository, start } = setup();
+    const jobs = start();
+    const error = await jobs.run((service) =>
+      service
+        .create(request("http://files.example/a", { category: "gone" }), CREATOR)
+        .pipe(Effect.flip),
+    );
+    expect(error._tag).toBe("CategoryNotFound");
+    expect(repository.records.size).toBe(0);
   });
 });

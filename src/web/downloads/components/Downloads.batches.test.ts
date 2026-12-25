@@ -376,6 +376,7 @@ describe("Downloads: each target of a bulk action answers for itself", () => {
 /** A model as the page starts, with what a test changes. */
 const model = (fields: Partial<Model> = {}): Model => ({
   addOpen: false,
+  categorizing: null,
   selected: [],
   confirming: null,
   batch: null,

@@ -85,28 +85,17 @@ export const progressCell = (h: H, job: Job, name: string) => {
 
 /**
  * Where a job comes from, in one run of text cut once at its end:
- * host · who added it · tags, then a failed job's error in the danger colour.
+ * host · who added it, then a failed job's error in the danger colour.
  * The whole line is its tooltip.
  */
 export const metaLine = (h: H, job: Job, source: string | null, failed: boolean) => {
   const host = jobHost(job);
-  const tags = job.tags.length === 0 ? null : job.tags.map((tag) => `#${tag}`).join(", ");
-  const words = [host, source, tags, failed ? job.error : null].filter(
+  const words = [host, source, failed ? job.error : null].filter(
     (part): part is string => part !== null,
   );
   const segments = [
     h.span.key("host").children(host),
     source === null ? null : h.span.key("source").children(source),
-    job.tags.length === 0
-      ? null
-      : h.span
-          .key("tags")
-          .children(
-            job.tags.flatMap((tag, index) => [
-              index === 0 ? null : ", ",
-              h.span.key(tag).class("tag").children(tag),
-            ]),
-          ),
     failed ? h.span.key("error").class("text-red-700 dark:text-red-400").children(job.error) : null,
   ].filter((segment) => segment !== null);
   return h.p

@@ -279,6 +279,7 @@ describe("Tools: in the dashboard", () => {
         .map((item) => [item.label, item.icon, item.current]),
     ).toEqual([
       ["Speed & queue", "limit", false],
+      ["Categories", "categories", false],
       ["API keys", "key", false],
       ["Tools", "tools", true],
       ["About", "about", false],

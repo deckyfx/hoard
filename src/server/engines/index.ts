@@ -15,7 +15,7 @@ export const routedEngine = (
 ): DownloadEngine["Service"] => ({
   download: (request) => engines[request.engine].download(request),
   completed: (request) => engines[request.engine].completed(request),
-  publish: (request) => engines[request.engine].publish(request),
+  publish: (request, folderFor) => engines[request.engine].publish(request, folderFor),
   discard: (request) => engines[request.engine].discard(request),
 });
 

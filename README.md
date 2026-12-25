@@ -57,8 +57,8 @@ streams close, at once when the dashboard deletes it, within 5 s from the comman
   `hoard healthcheck` asks `127.0.0.1` on `SERVER_PORT` (default 3000), prints nothing and exits 0
   when it answers, else exits 1 with one line saying why. It needs no secret and makes no files;
   the Docker image runs it as its `HEALTHCHECK`.
-- Add a download with an API key; only `url` is required (`fileName`, `tags`, `referer`,
-  `userAgent` and `cookies` are optional):
+- Add a download with an API key; only `url` is required (`fileName`, `category`,
+  `referer`, `userAgent` and `cookies` are optional):
   `curl -X POST http://127.0.0.1:3000/api/jobs -H "Authorization: Bearer hk_..." -H "Content-Type: application/json" -d '{"url":"https://example.org/file.iso"}'`
 - A page of a streaming site (YouTube and others) goes to yt-dlp instead of aria2 with
   `"engine":"ytdlp"`, optionally with what to take: `"media":{"kind":"video","maxHeight":720}`
@@ -91,9 +91,10 @@ streams close, at once when the dashboard deletes it, within 5 s from the comman
   them: the download slots bound those. Each is stopped after 45 s, the file's request after 10 s.
   An `auto` job whose lookup runs out of time still downloads the address, but only when its
   Content-Type shows a file; a web page, or an address that does not say, fails the job.
-  `suggestedTags` offers up to 8 tags: those used for the same site, the page's category, the
-  site's name, then the most used ones. The dashboard's Add URL and everything the extension
-  sends ("Download with Hoard", "Send this page", "Send page to Hoard") show the same form from it.
+  The dashboard's Add URL and everything the extension sends ("Download with Hoard", "Send this
+  page", "Send page to Hoard") show the same form from it.
+- Categories: `GET /api/categories` lists them, with any key. `POST /api/jobs/<id>/category` with
+  `{"category":"music"}` puts a download in another one. See "Categories" below.
 - Remove a job, in any state: `DELETE /api/jobs/<id>`, with any key or as the admin. An
   unfinished job is stopped and its partial files are deleted. A finished job's file is kept
   unless you add `?deleteFile=true`. See "Removing jobs" below.
@@ -111,7 +112,7 @@ says what happened: `partial-deleted` (an unfinished job: stopped, partial files
 `kept` (a finished job, file left alone), `deleted`, or `missing` (deleting was asked but the
 file was already gone, which is not an error: the job is removed anyway). A job that finishes
 while it is being stopped counts as finished. Hoard deletes a finished file only when its name
-is one plain file name inside the download folder, looked up in that folder's real path, and
+is one plain file name inside the download folder or its category's folder there, looked up in the real path, and
 it is a regular file: a link (wherever it points), a folder, or a name with `..` or a path is
 refused with 409 and the job is left as it was. No such job is 404.
 
@@ -124,7 +125,7 @@ job the view shows. Each asks first, with "Also delete the file(s) from the serv
 and the report afterwards counts what happened to the files.
 
 File handling works as in other download managers. Two downloads never share a file name: when
-the name is taken in the download folder, by another download or by any other file, the new
+the name is taken in the folder it goes to, by another download or by any other file, the new
 one is saved as `name (1).ext`, then `name (2).ext`, and so on. `deleteFile` deletes the file
 under the job's stored name and does not check that it is unchanged; if you renamed or replaced
 it by hand, that is the file deleted, and if it is gone, nothing is. A crash at an unlucky
@@ -133,6 +134,38 @@ hand: the job is removed first, so it never points at a name a later download co
 it is removed may lose its file even without `deleteFile`. A download restarted by "apply"
 that cannot start again at once (say its host does not resolve for a moment) fails rather
 than waiting.
+
+### Categories
+
+Every download is in one category: Video, Music, Images, Documents, Compressed, Programs, Other,
+or one you add under **Settings → Categories**. The file's extension decides, also for
+a page saved with yt-dlp: with `mp4` in a category of yours, its MP4 videos go there. When no
+category has the extension, a page is Video or Music by what is taken from it, and anything else
+is Other. The
+form that adds a download shows the suggestion, which for a name without an extension it knows
+comes from the Content-Type its lookup found, and lets you pick another one; a category you pick is
+kept, whatever the file turns out to be. `category` in the API is a category's id; without it the
+name decides.
+
+A category has a name, a picture, its file extensions and a folder. An extension belongs to one
+category only. The seven built-in ones can be changed but not deleted, and Other has no
+extensions. Deleting one of yours moves its downloads to Other in the list; their files stay where
+they are.
+
+**Sort downloads into folders**, on that same page and on by default, puts a finished file in its
+category's folder inside the download folder, such as `Music/song.mp3`. An empty folder means the
+download folder itself. The folder is made when it is first needed, and is chosen as the download
+finishes. Turning the switch or changing a category's folder moves nothing that is already there.
+
+**Category…** in a download's menu changes it later. With sorting on, a finished file moves along
+(and gets a counter when its name is taken there); if the file is gone, only the category changes.
+A file that cannot be moved keeps its category, with 409 and the reason.
+
+Only the signed-in admin changes categories: `POST /api/categories`, `PUT /api/categories/<id>`
+and `DELETE /api/categories/<id>`.
+
+Categories replace the tags of earlier versions. When the database migrates, each download gets a
+category from its file name and its tags are dropped; files stay where they are.
 
 ### The queue
 

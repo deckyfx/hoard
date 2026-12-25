@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+  readdirSync,
   chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -12,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { deletePublishedFile } from "./publishedFile.ts";
+import { deletePublishedFile, movePublishedFile } from "./publishedFile.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -41,15 +43,26 @@ const refused = { kind: "refused" } as const;
 describe("deleting a finished job's file", () => {
   test("deletes a regular file inside the download folder", () => {
     const { downloads } = folders();
-    expect(deletePublishedFile(downloads, "inside.bin")).toEqual({ kind: "deleted" });
+    expect(deletePublishedFile(downloads, { folder: "", fileName: "inside.bin" })).toEqual({
+      kind: "deleted",
+    });
     expect(existsSync(join(downloads, "inside.bin"))).toBe(false);
   });
 
   test("a file that is gone, or never had a name, is missing, not an error", () => {
     const { downloads, root } = folders();
-    expect(deletePublishedFile(downloads, "gone.bin")).toEqual({ kind: "missing" });
-    expect(deletePublishedFile(downloads, null)).toEqual({ kind: "missing" });
-    expect(deletePublishedFile(join(root, "no-such-folder"), "inside.bin")).toEqual({
+    expect(deletePublishedFile(downloads, { folder: "", fileName: "gone.bin" })).toEqual({
+      kind: "missing",
+    });
+    expect(deletePublishedFile(downloads, { folder: "", fileName: null })).toEqual({
+      kind: "missing",
+    });
+    expect(
+      deletePublishedFile(join(root, "no-such-folder"), {
+        folder: "",
+        fileName: "inside.bin",
+      }),
+    ).toEqual({
       kind: "missing",
     });
   });
@@ -67,7 +80,7 @@ describe("deleting a finished job's file", () => {
   ])("refuses %s, touching nothing", (_, name) => {
     const { downloads, secret } = folders();
     const fileName = name === "PLACEHOLDER" ? secret : name;
-    expect(deletePublishedFile(downloads, fileName)).toMatchObject(refused);
+    expect(deletePublishedFile(downloads, { folder: "", fileName })).toMatchObject(refused);
     expect(existsSync(secret)).toBe(true);
     expect(existsSync(join(downloads, "inside.bin"))).toBe(true);
   });
@@ -75,7 +88,9 @@ describe("deleting a finished job's file", () => {
   test("refuses a link that escapes the folder, keeping the link and its target", () => {
     const { downloads, secret } = folders();
     symlinkSync(secret, join(downloads, "escape.txt"));
-    expect(deletePublishedFile(downloads, "escape.txt")).toMatchObject(refused);
+    expect(deletePublishedFile(downloads, { folder: "", fileName: "escape.txt" })).toMatchObject(
+      refused,
+    );
     expect(existsSync(secret)).toBe(true);
     expect(lstatSync(join(downloads, "escape.txt")).isSymbolicLink()).toBe(true);
   });
@@ -83,7 +98,9 @@ describe("deleting a finished job's file", () => {
   test("refuses a link even to a file inside the folder", () => {
     const { downloads } = folders();
     symlinkSync(join(downloads, "inside.bin"), join(downloads, "alias.bin"));
-    expect(deletePublishedFile(downloads, "alias.bin")).toMatchObject(refused);
+    expect(deletePublishedFile(downloads, { folder: "", fileName: "alias.bin" })).toMatchObject(
+      refused,
+    );
     expect(existsSync(join(downloads, "inside.bin"))).toBe(true);
   });
 
@@ -91,7 +108,9 @@ describe("deleting a finished job's file", () => {
     const { downloads } = folders();
     mkdirSync(join(downloads, "album"));
     writeFileSync(join(downloads, "album", "track.mp3"), "x");
-    expect(deletePublishedFile(downloads, "album")).toMatchObject(refused);
+    expect(deletePublishedFile(downloads, { folder: "", fileName: "album" })).toMatchObject(
+      refused,
+    );
     expect(existsSync(join(downloads, "album", "track.mp3"))).toBe(true);
   });
 
@@ -99,7 +118,9 @@ describe("deleting a finished job's file", () => {
     const { downloads, root } = folders();
     const linked = join(root, "linked-downloads");
     symlinkSync(downloads, linked);
-    expect(deletePublishedFile(linked, "inside.bin")).toEqual({ kind: "deleted" });
+    expect(deletePublishedFile(linked, { folder: "", fileName: "inside.bin" })).toEqual({
+      kind: "deleted",
+    });
     expect(existsSync(join(downloads, "inside.bin"))).toBe(false);
   });
 
@@ -110,11 +131,90 @@ describe("deleting a finished job's file", () => {
       const { downloads } = folders();
       chmodSync(downloads, 0o500);
       try {
-        expect(() => deletePublishedFile(downloads, "inside.bin")).toThrow();
+        expect(() =>
+          deletePublishedFile(downloads, { folder: "", fileName: "inside.bin" }),
+        ).toThrow();
       } finally {
         chmodSync(downloads, 0o700);
       }
       expect(existsSync(join(downloads, "inside.bin"))).toBe(true);
     },
   );
+});
+
+describe("a file in a category's folder", () => {
+  const stored = { folder: "Video", fileName: "a.bin" };
+
+  test("is deleted there, and the one of the same name elsewhere is not", () => {
+    const { downloads } = folders();
+    mkdirSync(join(downloads, "Video"));
+    writeFileSync(join(downloads, "Video", "inside.bin"), "video");
+    expect(deletePublishedFile(downloads, { folder: "Video", fileName: "inside.bin" })).toEqual({
+      kind: "deleted",
+    });
+    expect(existsSync(join(downloads, "inside.bin"))).toBe(true);
+    expect(deletePublishedFile(downloads, { folder: "Gone", fileName: "a.bin" })).toEqual({
+      kind: "missing",
+    });
+  });
+
+  test("is left alone behind a folder that is a link, or a folder elsewhere", () => {
+    const { downloads, outside, secret } = folders();
+    symlinkSync(outside, join(downloads, "Linked"));
+    for (const folder of ["Linked", "../outside", "..", ".hoard"]) {
+      const file = { folder, fileName: "secret.txt" };
+      expect(deletePublishedFile(downloads, file)).toMatchObject(refused);
+      expect(movePublishedFile(downloads, file, "")).toMatchObject(refused);
+    }
+    expect(existsSync(secret)).toBe(true);
+  });
+
+  test("moves to another folder, made when missing, with a counter for a taken name", () => {
+    const { downloads } = folders();
+    const inside = { folder: "", fileName: "inside.bin" };
+    mkdirSync(join(downloads, "Music"));
+    writeFileSync(join(downloads, "Music", "inside.bin"), "first");
+    expect(movePublishedFile(downloads, inside, "Music")).toEqual({
+      kind: "moved",
+      fileName: "inside (1).bin",
+    });
+    expect(readFileSync(join(downloads, "Music", "inside.bin"), "utf8")).toBe("first");
+    const there = { folder: "Music", fileName: "inside (1).bin" };
+    expect(movePublishedFile(downloads, there, "New")).toEqual({
+      kind: "moved",
+      fileName: "inside (1).bin",
+    });
+    expect(readFileSync(join(downloads, "New", "inside (1).bin"), "utf8")).toBe("inside");
+  });
+
+  test("that is gone is missing, and no folder is made for it", () => {
+    const { downloads } = folders();
+    expect(movePublishedFile(downloads, stored, "Music")).toEqual({ kind: "missing" });
+    expect(existsSync(join(downloads, "Music"))).toBe(false);
+  });
+
+  test("never moves through a link that stands for the folder", () => {
+    const { downloads, outside } = folders();
+    symlinkSync(outside, join(downloads, "Video"));
+    const inside = { folder: "", fileName: "inside.bin" };
+    expect(() => movePublishedFile(downloads, inside, "Video")).toThrow();
+    expect(existsSync(join(downloads, "inside.bin"))).toBe(true);
+    expect(existsSync(join(outside, "inside.bin"))).toBe(false);
+  });
+
+  // Root may remove files from a read-only folder.
+  test.skipIf(process.getuid?.() === 0)("that can't leave its folder leaves no copy", () => {
+    const { downloads } = folders();
+    const video = join(downloads, "Video");
+    mkdirSync(video);
+    writeFileSync(join(video, "a.bin"), "video");
+    chmodSync(video, 0o555);
+    try {
+      expect(() => movePublishedFile(downloads, stored, "Music")).toThrow();
+      expect(readdirSync(join(downloads, "Music"))).toEqual([]);
+      expect(existsSync(join(video, "a.bin"))).toBe(true);
+    } finally {
+      chmodSync(video, 0o755);
+    }
+  });
 });

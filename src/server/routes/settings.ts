@@ -14,6 +14,7 @@ const settingsBody = t.Object({
   simultaneousDownloads: t.Optional(
     t.Integer({ minimum: SIMULTANEOUS.min, maximum: SIMULTANEOUS.max }),
   ),
+  sortIntoFolders: t.Optional(t.Boolean()),
 });
 
 /**

@@ -1,13 +1,13 @@
 import type { Cookie, CreateJob, Engine, Media } from "../../../domain/Job.ts";
 import type { ResolveRequest } from "../../../domain/Resolve.ts";
 import type { PendingDownload } from "../../shared/Settings.ts";
-import { cleanText, isDownloadable, MAX_LINE, parseTags, referrerFor } from "../../shared/url.ts";
+import { cleanText, isDownloadable, MAX_LINE, referrerFor } from "../../shared/url.ts";
 
 /** What the user confirmed. */
 export interface Confirmed {
   readonly fileName: string;
-  /** Comma separated. */
-  readonly tags: string;
+  /** A category's id, or `null` to leave it to the server. */
+  readonly category: string | null;
 }
 
 /** What the user chose to take. */
@@ -48,7 +48,7 @@ export const siteRequest = (
 /** The job to send: its engine and, for a streaming site, what to take. */
 export const buildJob = (
   pending: PendingDownload,
-  { fileName, tags }: Confirmed,
+  { fileName, category }: Confirmed,
   { engine, media }: PageChoice,
   cookies: ReadonlyArray<Cookie>,
   userAgent: string,
@@ -56,9 +56,9 @@ export const buildJob = (
   const name = cleanText(fileName).trim();
   return {
     ...siteRequest(pending, cookies, userAgent),
-    tags: parseTags(tags),
     engine,
     ...(engine === "ytdlp" && media !== null ? { media } : {}),
+    ...(category === null ? {} : { category }),
     ...(name === "" ? {} : { fileName: name }),
   };
 };

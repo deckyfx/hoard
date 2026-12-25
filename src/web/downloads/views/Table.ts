@@ -10,7 +10,7 @@ import { button } from "../../../ui/IconButton.ts";
 import { icon, type IconName } from "../../../ui/icons.ts";
 import type { DownloadsRoute } from "../../routes.ts";
 import { DownloadsMessage, type H, type Model } from "../components/model.ts";
-import { sourceLabel, viewInfo } from "../list.ts";
+import { sourceLabel } from "../list.ts";
 import { type SortKey, sortOf } from "../sort.ts";
 import { queueOf } from "../../../domain/queue.ts";
 import type { ListFacts } from "./ListBody.ts";
@@ -89,7 +89,7 @@ const selectAll = (h: H, shown: ReadonlyArray<Job>, selected: ReadonlySet<string
 /** The table and its rows. */
 export const jobTable = (
   h: H,
-  { shown, all }: Pick<ListFacts, "shown" | "all">,
+  { shown, all, info, categories }: Pick<ListFacts, "shown" | "all" | "info" | "categories">,
   model: Model,
   route: DownloadsRoute,
   /** The API keys; none until they have loaded. */
@@ -115,7 +115,7 @@ export const jobTable = (
     .class("data-table jobs", model.compact && !model.selecting && "is-checkless")
     .attr("aria-labelledby", captionId)
     .children(
-      h.caption.class("sr-only").attr("id", captionId).children(viewInfo(route.search.view).title),
+      h.caption.class("sr-only").attr("id", captionId).children(info.title),
       h.thead.children(
         h.tr.children(
           h.th
@@ -140,6 +140,7 @@ export const jobTable = (
         shown.map((job) =>
           jobRow(h, job, {
             source: sourceLabel(job, keys),
+            category: categories?.find(({ id }) => id === job.category) ?? null,
             now: model.now,
             selected: selected.has(job.id),
             busy: busy(job.id),

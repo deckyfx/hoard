@@ -237,8 +237,8 @@ const storeWith = (dir: string, cookies: ReadonlyArray<boolean>): string => {
     cookies.forEach((held, index) => {
       sqlite
         .query(
-          `INSERT INTO jobs (id, url, state, tags, done_bytes, speed_bps, created_at, cookies)
-           VALUES (?, 'https://example.com/f', 'queued', '[]', 0, 0, '2026-01-01T00:00:00.000Z', ?)`,
+          `INSERT INTO jobs (id, url, state, done_bytes, speed_bps, created_at, cookies)
+           VALUES (?, 'https://example.com/f', 'queued', 0, 0, '2026-01-01T00:00:00.000Z', ?)`,
         )
         .run(`job-${index}`, held ? new Uint8Array([1, 2, 3]) : null);
     });
@@ -273,8 +273,8 @@ const sealedStoreWith = async (dir: string, secret: string, count: number): Prom
       );
       sqlite
         .query(
-          `INSERT INTO jobs (id, url, state, tags, done_bytes, speed_bps, created_at, cookies)
-           VALUES (?, 'https://example.com/f', 'queued', '[]', 0, 0, '2026-01-01T00:00:00.000Z', ?)`,
+          `INSERT INTO jobs (id, url, state, done_bytes, speed_bps, created_at, cookies)
+           VALUES (?, 'https://example.com/f', 'queued', 0, 0, '2026-01-01T00:00:00.000Z', ?)`,
         )
         .run(`sealed-${index}`, sealed);
     }
@@ -384,8 +384,8 @@ describe("the secret must decrypt the stored cookies", () => {
       for (const id of ["plain-id", "x'); DROP TABLE jobs; --"]) {
         sqlite
           .query(
-            `INSERT INTO jobs (id, url, state, tags, done_bytes, speed_bps, created_at, cookies)
-             VALUES (?, 'https://example.com/f', 'queued', '[]', 0, 0, '2026-01-01T00:00:00.000Z', ?)`,
+            `INSERT INTO jobs (id, url, state, done_bytes, speed_bps, created_at, cookies)
+             VALUES (?, 'https://example.com/f', 'queued', 0, 0, '2026-01-01T00:00:00.000Z', ?)`,
           )
           .run(id, new Uint8Array([1, 2, 3]));
       }

@@ -2,22 +2,24 @@
  * What a lookup found and what to take from it, for the dashboard's Add URL
  * and the extension's window alike. A page: its picture, title, channel and
  * length beside the choices: Video or Audio only, a quality of those the page
- * offers with their estimated sizes, subtitles, the file name, and tags
- * with the suggested ones to click. A file: its name, size, type, host and whether it resumes,
- * with the file name and tags. Wide, the summary and the choices sit side by
+ * offers with their estimated sizes, subtitles, the file name and the category.
+ * A file: its name, size, type, host and whether it resumes, with the file
+ * name and the category. Wide, the summary and the choices sit side by
  * side; narrow, one above the other: the caller makes a `@container` of what
  * holds it.
  */
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
+import type { Category } from "../domain/Category.ts";
 import { type Media, MEDIA_LIMITS, type SubtitleChoice } from "../domain/Job.ts";
 import type { Resolved, ResolvedSubtitle } from "../domain/Resolve.ts";
+import { CATEGORY_LOOK } from "./categoryLook.ts";
 import { field } from "./form.ts";
 import { icon } from "./icons.ts";
 import { clockDuration, estimatedSize, shortSize } from "./media.ts";
 import { Notice } from "./Notice.ts";
-import { containerOf, hasTag, MP4_UP_TO, savedExtension, toggleTag } from "./takeModel.ts";
+import { containerOf, MP4_UP_TO, savedExtension } from "./takeModel.ts";
 import { HINT, INPUT, LABEL } from "./tokens.ts";
 
 /** A text field of the form, as its component keeps it. */
@@ -29,6 +31,14 @@ export interface TakeField<M> {
   readonly onBlur: M;
 }
 
+/** The category as its component keeps it. */
+export interface TakeCategory<M> {
+  readonly categories: ReadonlyArray<Category>;
+  /** The id shown; see `categoryOf`. */
+  readonly chosen: string;
+  readonly onChoose: (category: string) => M;
+}
+
 /** What {@link takeForm} draws, and what it says when something is chosen. */
 export interface TakeFormOptions<M> {
   readonly resolved: Resolved;
@@ -37,7 +47,8 @@ export interface TakeFormOptions<M> {
   /** What would be taken now; see `mediaOf`. Only read for a page. */
   readonly media: Media;
   readonly fileName: TakeField<M>;
-  readonly tags: TakeField<M>;
+  /** `null` leaves the category out: the list of them could not be read. */
+  readonly category: TakeCategory<M> | null;
   /** While the download is being sent. */
   readonly disabled: boolean;
   readonly onKind: (kind: Media["kind"]) => M;
@@ -346,65 +357,43 @@ const nameField = <M>(
   });
 };
 
-/** The tags, with the suggested ones under them: each a button that adds it, or takes it away. */
-const tagsField = <M>(
-  h: Html.H<M>,
-  { tags, resolved, disabled }: Pick<TakeFormOptions<M>, "tags" | "resolved" | "disabled">,
-) =>
-  h.div.class("min-w-0 space-y-2").children(
-    field(h, {
-      name: "tags",
-      label: "Tags (optional)",
-      hint: "Separate tags with commas, such as linux, iso.",
-      hintClass: `text-xs ${HINT}`,
-      ...(tags.error === undefined ? {} : { error: tags.error }),
-      className: "min-w-0 space-y-1.5",
-      control: (wiring) =>
-        h.input
-          .class(INPUT)
-          .attrs({
-            ...wiring,
-            name: "tags",
-            type: "text",
-            autocomplete: "off",
-            spellcheck: "false",
-            autocapitalize: "none",
-            placeholder: "linux, iso",
-          })
-          .value(tags.value)
-          .on("input", ({ value }) => tags.onInput(value))
-          .on("blur", tags.onBlur),
-    }),
-    resolved.suggestedTags.length === 0
-      ? null
-      : h.div
-          .class("flex flex-wrap gap-1.5")
-          .attrs({ role: "group", "aria-label": "Suggested tags" })
+/**
+ * The category, a list as there may be many. The suggestion follows the name
+ * and the choices above until one is picked.
+ */
+const categoryField = <M>(h: Html.H<M>, category: TakeCategory<M> | null) => {
+  if (category === null) return null;
+  const chosen = category.categories.find(({ id }) => id === category.chosen);
+  return field(h, {
+    name: "category",
+    label: "Category",
+    hint: "Suggested from the kind of file. You can pick another one.",
+    hintClass: `text-xs ${HINT}`,
+    className: "min-w-0 space-y-1.5",
+    control: (wiring) =>
+      h.div.class("flex min-w-0 items-center gap-2.5").children(
+        chosen === undefined ? null : lookTile(h, chosen, "size-10 rounded-lg"),
+        h.select
+          .class(`${INPUT} min-w-0 flex-1 pr-8`)
+          .attrs({ ...wiring, name: "category" })
+          .value(category.chosen)
+          .on("change", ({ value }) => category.onChoose(value))
           .children(
-            resolved.suggestedTags.map((tag) => {
-              const chosen = hasTag(tags.value, tag);
-              return h.button
-                .key(tag)
-                .class(
-                  `inline-flex max-w-full items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium ${
-                    chosen
-                      ? "border-emerald-600 bg-emerald-50 text-emerald-900 dark:border-emerald-400 dark:bg-emerald-950/50 dark:text-emerald-200"
-                      : "border-slate-300 hover:bg-slate-900/5 dark:border-slate-700 dark:hover:bg-white/5"
-                  }`,
-                )
-                .attrs({
-                  type: "button",
-                  "aria-pressed": chosen ? "true" : "false",
-                  disabled: disabled ? "" : undefined,
-                })
-                .on("click", tags.onInput(toggleTag(tags.value, tag)))
-                .children(
-                  icon(h, chosen ? "check" : "add", { size: "size-3" }),
-                  h.span.class("truncate").children(tag),
-                );
-            }),
+            category.categories.map(({ id, name }) =>
+              h.option.key(id).attr("value", id).children(name),
+            ),
           ),
-  );
+      ),
+  });
+};
+
+/** A category's picture on its tint. Decorative: its name is beside it. */
+const lookTile = <M>(h: Html.H<M>, { icon: picture }: Pick<Category, "icon">, size: string) =>
+  h.span
+    .class(
+      `grid shrink-0 place-items-center ring-1 ring-inset ${size} ${CATEGORY_LOOK[picture].tint}`,
+    )
+    .children(icon(h, CATEGORY_LOOK[picture].icon));
 
 /** The form for a page with media. */
 const videoDetails = <M>(h: Html.H<M>, options: TakeFormOptions<M>) => {
@@ -424,7 +413,7 @@ const videoDetails = <M>(h: Html.H<M>, options: TakeFormOptions<M>) => {
           suffix: savedExtension(media, resolved),
           hint: "Left empty, the name comes from the title.",
         }),
-        tagsField(h, options),
+        categoryField(h, options.category),
       ),
   );
 };
@@ -491,7 +480,7 @@ const fileDetails = <M>(h: Html.H<M>, options: TakeFormOptions<M>) =>
       .attr("disabled", options.disabled ? "" : undefined)
       .children(
         nameField(h, options.fileName, { suffix: null, hint: "Left empty, the server names it." }),
-        tagsField(h, options),
+        categoryField(h, options.category),
       ),
   );
 

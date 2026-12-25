@@ -621,13 +621,11 @@ export const makeYtdlpEngine = (
       { bufferSize: 1, strategy: "sliding" },
     );
 
-  const publish = (request: EngineRequest) =>
+  const publish: DownloadEngine["Service"]["publish"] = (request, folderFor) =>
     Effect.try({
-      try: (): EngineProgress => {
+      try: () => {
         const staging = stagingDirectory(request.directory, request.jobId);
-        const { out } = workFolders(staging);
-        const { fileName, sizeBytes } = publishStaged(staging, request.directory, out);
-        return { fileName, sizeBytes, doneBytes: sizeBytes, speedBps: 0 };
+        return publishStaged(staging, request.directory, folderFor, workFolders(staging).out);
       },
       catch: () => new EngineError({ reason: "Could not save the file to the download folder" }),
     });

@@ -7,6 +7,8 @@ import sql3 from "./migrations/0003_no_cancelled_jobs.sql" with { type: "text" }
 import sql4 from "./migrations/0004_job_engine_media.sql" with { type: "text" };
 import sql5 from "./migrations/0005_ejs_engine.sql" with { type: "text" };
 import sql6 from "./migrations/0006_queue.sql" with { type: "text" };
+import sql7 from "./migrations/0007_categories.sql" with { type: "text" };
+import sql8 from "./migrations/0008_drop_tags.sql" with { type: "text" };
 
 /** Drizzle's journal, in the order migrations apply. */
 export const embeddedJournal = journal;
@@ -20,4 +22,6 @@ export const embeddedSql: Readonly<Record<string, string>> = {
   "0004_job_engine_media": sql4,
   "0005_ejs_engine": sql5,
   "0006_queue": sql6,
+  "0007_categories": sql7,
+  "0008_drop_tags": sql8,
 };

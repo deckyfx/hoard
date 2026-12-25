@@ -5,6 +5,8 @@
  */
 import type { Html } from "effect/ui/html";
 
+import type { Category } from "../../domain/Category.ts";
+import { CATEGORY_LOOK } from "../../ui/categoryLook.ts";
 import { nativeHints } from "../../ui/IconButton.ts";
 import { icon, type IconName } from "../../ui/icons.ts";
 import { FOCUS } from "../../ui/tokens.ts";
@@ -44,6 +46,8 @@ export interface SettingsSection extends NavSection {
 export interface NavCounts {
   readonly views: Readonly<Record<DownloadsView, number>> | null;
   readonly keys: number | null;
+  /** The categories in their order, each with how many downloads it has; `null` while not known. */
+  readonly categories: ReadonlyArray<Category & { readonly count: number }> | null;
 }
 
 /** The pages of the settings area. `/keys` keeps the address the extension links to. */
@@ -51,6 +55,7 @@ const SETTINGS_ROUTES: ReadonlySet<AppRoute["_tag"]> = new Set([
   "Settings",
   "Speed",
   "SpeedLimit",
+  "Categories",
   "Keys",
   "Tools",
   "About",
@@ -59,7 +64,7 @@ const SETTINGS_ROUTES: ReadonlySet<AppRoute["_tag"]> = new Set([
 /** Whether `route` is a settings page, where the sidebar shows the settings' own menu. */
 export const inSettings = (route: AppRoute): boolean => SETTINGS_ROUTES.has(route._tag);
 
-/** The downloads' navigation: its views. A new group, such as categories, is one more entry here. */
+/** The downloads' navigation: its views, and the categories that have downloads. */
 export const downloadSections = (route: AppRoute, counts: NavCounts): ReadonlyArray<NavSection> => {
   // A view keeps the sort chosen, so moving between views keeps the order. Unfinished always
   // opens as the queue, and the queue's order goes no further than Unfinished.
@@ -71,6 +76,9 @@ export const downloadSections = (route: AppRoute, counts: NavCounts): ReadonlyAr
       ? { view, dir: view === "unfinished" ? ("desc" as const) : dir }
       : { view, sort: key, dir };
   };
+  const category = route._tag === "Downloads" ? route.search.category : undefined;
+  // An empty category stays only while it is the one shown.
+  const filled = (counts.categories ?? []).filter(({ id, count }) => count > 0 || id === category);
   return [
     {
       key: "downloads",
@@ -81,9 +89,25 @@ export const downloadSections = (route: AppRoute, counts: NavCounts): ReadonlyAr
         icon,
         href: AppRoute.Downloads.href({ search: searchOf(view) }),
         count: counts.views?.[view] ?? null,
-        current: route._tag === "Downloads" && route.search.view === view,
+        current: route._tag === "Downloads" && route.search.view === view && category === undefined,
       })),
     },
+    ...(filled.length === 0
+      ? []
+      : [
+          {
+            key: "categories",
+            heading: "Categories",
+            items: filled.map(({ id, name, icon, count }) => ({
+              key: `category:${id}`,
+              label: name,
+              icon: CATEGORY_LOOK[icon].icon,
+              href: AppRoute.Downloads.href({ search: { ...searchOf("all"), category: id } }),
+              count,
+              current: id === category,
+            })),
+          },
+        ]),
   ];
 };
 
@@ -105,6 +129,15 @@ export const settingsSections = (
         href: AppRoute.Speed.href(),
         count: null,
         current: route._tag === "Speed" || route._tag === "SpeedLimit",
+      },
+      {
+        key: "categories",
+        label: "Categories",
+        hint: "What kinds of files there are, and the folder each goes to",
+        icon: "categories",
+        href: AppRoute.Categories.href(),
+        count: null,
+        current: route._tag === "Categories",
       },
     ],
   },

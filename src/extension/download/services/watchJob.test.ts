@@ -14,7 +14,8 @@ const job = (state: JobState, doneBytes = 0): Job => ({
   media: null,
   fileName: "f.zip",
   state,
-  tags: [],
+  category: "compressed",
+  folder: "",
   sizeBytes: 100,
   doneBytes,
   speedBps: 10,
@@ -34,6 +35,7 @@ const api = (
 ): JobsApi["Service"] => {
   let next = 0;
   return {
+    categories: Effect.die("unused"),
     create: () => unused,
     resolve: () => unused,
     control: () => unused,

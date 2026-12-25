@@ -16,6 +16,7 @@ import {
   Stream,
 } from "effect";
 
+import { CategoryNotFound, detectCategory, OTHER } from "../../domain/Category.ts";
 import {
   type Cookie,
   type CreateJob,
@@ -38,7 +39,9 @@ import {
   EngineError,
   type EngineProgress,
   type EngineRequest,
+  type PublishedFile,
 } from "../ports/DownloadEngine.ts";
+import { Categories } from "../ports/Categories.ts";
 import {
   type JobPatch,
   type JobRecord,
@@ -51,7 +54,7 @@ import { Settings } from "../ports/Settings.ts";
 import { type CookiesUnreadable, makeCookieCipher } from "./cookieCipher.ts";
 import { sanitizeFileName } from "./fileName.ts";
 import { HostGuard } from "./hostGuard.ts";
-import { checkPublishedFile, deletePublishedFile } from "./publishedFile.ts";
+import { checkPublishedFile, deletePublishedFile, movePublishedFile } from "./publishedFile.ts";
 import { lastPlace, placesAfterMove, queueOf } from "../../domain/queue.ts";
 import { checkAddress, originOnly } from "./requestChecks.ts";
 
@@ -82,6 +85,10 @@ class PublishFailed extends Schema.TaggedError<PublishFailed>()("PublishFailed",
 /** A job whose engine is known: every job but an `auto` one that has not been looked up yet. */
 type Settled<R extends JobRecord | ListedJob> = R & { readonly engine: Engine };
 
+/** What is known of a job's file name: its own, else the last part of its address. */
+const nameHint = ({ fileName, url }: Pick<Job, "fileName" | "url">): string | null =>
+  fileName ?? new URL(url).pathname.split("/").at(-1) ?? null;
+
 const isSettled = <R extends JobRecord | ListedJob>(record: R): record is Settled<R> =>
   record.engine !== "auto";
 
@@ -107,7 +114,8 @@ const toJob = (record: JobRecord | ListedJob): Job => ({
   media: record.media,
   fileName: record.fileName,
   state: record.state,
-  tags: record.tags,
+  category: record.category,
+  folder: record.folder,
   sizeBytes: record.sizeBytes,
   doneBytes: record.doneBytes,
   speedBps: record.speedBps,
@@ -152,7 +160,11 @@ const validate = (input: CreateJob): Effect.Effect<URL, UrlRefused> =>
  */
 export const jobCoreLayer = (
   options: JobCoreOptions,
-): Layer.Layer<Jobs, never, JobRepository | DownloadEngine | HostGuard | Settings | PageLookup> =>
+): Layer.Layer<
+  Jobs,
+  never,
+  JobRepository | DownloadEngine | HostGuard | Settings | PageLookup | Categories
+> =>
   Layer.effect(
     Jobs,
     Effect.gen(function* () {
@@ -160,6 +172,7 @@ export const jobCoreLayer = (
       const engine = yield* DownloadEngine;
       const guard = yield* HostGuard;
       const settings = yield* Settings;
+      const categories = yield* Categories;
       const lookup = yield* PageLookup;
       const scope = yield* Effect.scope;
       const cipher = yield* makeCookieCipher(options.secret);
@@ -245,6 +258,17 @@ export const jobCoreLayer = (
         ),
       );
 
+      /** The category for a job whose file is named so, unless a person chose one. */
+      const categoryFor = (
+        record: Pick<JobRecord, "category" | "categoryChosen" | "media">,
+        fileName: string | null,
+      ) =>
+        record.categoryChosen
+          ? Effect.succeed(record.category)
+          : Effect.map(categories.list, (all) =>
+              detectCategory(all, { fileName, media: record.media }),
+            );
+
       /** An `auto` job that was never looked up has no files yet. */
       const discard = (record: JobRecord | ListedJob) =>
         isSettled(record) ? engine.discard(engineRequest(record, [])) : Effect.void;
@@ -314,11 +338,18 @@ export const jobCoreLayer = (
               UrlRefused: ({ reason }) => Effect.fail(new EngineError({ reason })),
             }),
             Effect.flatMap((found) =>
-              save(record.id, {
-                engine: found,
-                media: found === "ytdlp" ? DEFAULT_MEDIA : null,
-                state: found === "ytdlp" ? "resolving" : "downloading",
-              }).pipe(Effect.map((saved): Settled<JobRecord> => ({ ...saved, engine: found }))),
+              Effect.gen(function* () {
+                const media = found === "ytdlp" ? DEFAULT_MEDIA : null;
+                // As it is now: a category may have been chosen during the lookup.
+                const now = yield* Effect.orDie(find(record.id));
+                const saved = yield* save(record.id, {
+                  engine: found,
+                  media,
+                  category: yield* categoryFor({ ...now, media }, nameHint(record)),
+                  state: found === "ytdlp" ? "resolving" : "downloading",
+                });
+                return { ...saved, engine: found } satisfies Settled<JobRecord>;
+              }),
             ),
           );
 
@@ -341,11 +372,26 @@ export const jobCoreLayer = (
             onSettled(settled);
           }
           const { downloadSpeedLimit: speedLimit } = yield* currentSettings;
+          // The name its category was last told from: the engine may find a better one.
+          let sortedBy: string | null = null;
+          /** The category, when a snapshot names the file anew. Asked afresh: one may be chosen meanwhile. */
+          const recategorized = ({ fileName }: EngineProgress) =>
+            Effect.gen(function* () {
+              if (fileName === null || fileName === sortedBy) return {};
+              return {
+                category: yield* categoryFor(yield* Effect.orDie(find(record.id)), fileName),
+              };
+            });
           yield* engine.download(engineRequest(settled, cookies, speedLimit)).pipe(
             Stream.runForEach((progress) =>
               // A snapshot is only for display. If storage refuses it, the bytes
               // are safe and the next snapshot replaces it, so the download goes on.
-              save(record.id, progressPatch(progress)).pipe(
+              recategorized(progress).pipe(
+                Effect.flatMap((sorted) =>
+                  save(record.id, { ...progressPatch(progress), ...sorted }),
+                ),
+                // Only once it is stored, so the next snapshot tries a refused one again.
+                Effect.tap(() => Effect.sync(() => (sortedBy = progress.fileName ?? sortedBy))),
                 Effect.catchDefect(() =>
                   Effect.logWarning(`Job ${record.id}: a progress update was not stored`),
                 ),
@@ -385,17 +431,44 @@ export const jobCoreLayer = (
 
       /** Writes an outcome that is still owed, before anything else changes the job. */
       const flush = (id: string) =>
-        Effect.suspend(() => {
+        Effect.gen(function* () {
           const patch = unrecorded.get(id);
-          return patch ? writeOutcome(id, patch) : Effect.void;
+          if (patch === undefined) return;
+          const { category } = patch;
+          // Its category may have been deleted since; its file is where it was put all the same.
+          const gone =
+            category !== undefined &&
+            !(yield* categories.list).some((known) => known.id === category);
+          yield* writeOutcome(id, gone ? { ...patch, category: OTHER } : patch);
         });
 
       /** Puts a finished transfer into the download folder. */
       const publish = (record: Settled<JobRecord | ListedJob>) =>
-        engine.publish(engineRequest(record, [])).pipe(Effect.catchCause(unpublishable));
+        Effect.gen(function* () {
+          // As it is now: its category may have been chosen while it ran.
+          const now = yield* find(record.id);
+          const all = yield* categories.list;
+          const { sortIntoFolders } = yield* currentSettings;
+          const categoryOf = (fileName: string) =>
+            now.categoryChosen
+              ? now.category
+              : detectCategory(all, { fileName, media: record.media });
+          const file = yield* engine.publish(engineRequest(record, []), (fileName) =>
+            sortIntoFolders
+              ? (all.find(({ id }) => id === categoryOf(fileName))?.folder ?? "")
+              : "",
+          );
+          return { ...file, category: categoryOf(file.fileName) };
+        }).pipe(Effect.catchCause(unpublishable));
 
-      const recordPublished = (id: string, published: EngineProgress) =>
-        recordOutcome(id, ending("done", { ...progressPatch(published), error: null }));
+      const recordPublished = (
+        id: string,
+        { sizeBytes, ...file }: PublishedFile & Pick<Job, "category">,
+      ) =>
+        recordOutcome(
+          id,
+          ending("done", { ...file, sizeBytes, doneBytes: sizeBytes, error: null }),
+        );
 
       /** The bytes are kept: resuming tries to publish them again. */
       const recordUnpublished = (id: string, { reason }: PublishFailed) =>
@@ -405,7 +478,7 @@ export const jobCoreLayer = (
       const settle = (
         record: JobRecord,
         exit: Exit.Exit<
-          EngineProgress,
+          PublishedFile & Pick<Job, "category">,
           EngineError | HostUnresolved | CookiesUnreadable | PublishFailed
         >,
       ): Effect.Effect<void> =>
@@ -560,7 +633,7 @@ export const jobCoreLayer = (
        * elsewhere) fails the removal and leaves the job as it was.
        */
       const checkFinishedFile = (record: JobRecord) =>
-        Effect.sync(() => checkPublishedFile(downloadDir, record.fileName)).pipe(
+        Effect.sync(() => checkPublishedFile(downloadDir, record)).pipe(
           Effect.flatMap((check) =>
             check.kind === "refused"
               ? Effect.fail(new FileRefused({ reason: check.reason }))
@@ -577,7 +650,7 @@ export const jobCoreLayer = (
        * take. A file that cannot be deleted now is kept, and the log says why.
        */
       const deleteFinishedFile = (record: JobRecord) =>
-        Effect.sync(() => deletePublishedFile(downloadDir, record.fileName)).pipe(
+        Effect.sync(() => deletePublishedFile(downloadDir, record)).pipe(
           Effect.flatMap((outcome): Effect.Effect<RemovedFile> =>
             outcome.kind === "refused"
               ? Effect.logWarning(`The file was kept: ${outcome.reason}`).pipe(Effect.as("kept"))
@@ -589,6 +662,13 @@ export const jobCoreLayer = (
             ).pipe(Effect.as<RemovedFile>("kept")),
           ),
         );
+
+      /** The category named so, if there is one. */
+      const findCategory = (id: string) =>
+        Effect.flatMap(categories.list, (all) => {
+          const found = all.find((category) => category.id === id);
+          return found ? Effect.succeed(found) : Effect.fail(new CategoryNotFound({ id }));
+        });
 
       /** The job, if its state allows the change. */
       const findIn = (id: string, allowed: (state: JobState) => boolean) =>
@@ -648,16 +728,28 @@ export const jobCoreLayer = (
             if (verdict.status !== "allowed") {
               return yield* new UrlRefused({ reason: verdict.reason });
             }
+            if (input.category !== undefined) yield* findCategory(input.category);
             const id = crypto.randomUUID();
+            const media =
+              input.engine === "ytdlp" ? withoutRepeats(input.media ?? DEFAULT_MEDIA) : null;
+            const fileName = input.fileName ? sanitizeFileName(input.fileName) : null;
             const record: JobRecord = {
               id,
               url: url.href,
               engine: input.engine ?? "aria2",
               // An `auto` job gets the default choice when it is settled.
-              media: input.engine === "ytdlp" ? withoutRepeats(input.media ?? DEFAULT_MEDIA) : null,
-              fileName: input.fileName ? sanitizeFileName(input.fileName) : null,
+              media,
+              fileName,
               state: "queued",
-              tags: [...new Set(input.tags.map((tag) => tag.trim()).filter(Boolean))],
+              // Until its file is named, the address says as much as there is to go by.
+              category:
+                input.category ??
+                detectCategory(yield* categories.list, {
+                  fileName: nameHint({ fileName, url: url.href }),
+                  media,
+                }),
+              categoryChosen: input.category !== undefined,
+              folder: "",
               sizeBytes: null,
               doneBytes: 0,
               speedBps: 0,
@@ -734,6 +826,44 @@ export const jobCoreLayer = (
                 yield* PubSub.publish(changes, saved(changed));
               }
               return job;
+            }),
+          ),
+
+        setCategory: (id, category) =>
+          change(
+            Effect.gen(function* () {
+              yield* flush(id);
+              const record = yield* find(id);
+              const { folder } = yield* findCategory(category);
+              const chosen = { category, categoryChosen: true };
+              const { sortIntoFolders } = yield* currentSettings;
+              if (record.state !== "done" || !sortIntoFolders || folder === record.folder) {
+                return toJob(yield* save(id, chosen));
+              }
+              const move = yield* Effect.try({
+                try: () => movePublishedFile(downloadDir, record, folder),
+                catch: () =>
+                  new FileRefused({
+                    reason: `Could not move the file to ${folder === "" ? "the download folder" : `the folder ${folder}`}`,
+                  }),
+              });
+              if (move.kind === "refused") return yield* new FileRefused({ reason: move.reason });
+              if (move.kind === "missing") return toJob(yield* save(id, chosen));
+              const placed = { folder, fileName: move.fileName };
+              return toJob(
+                yield* save(id, { ...chosen, ...placed }).pipe(
+                  // The job still says where the file was, so back it goes, under the name it had.
+                  Effect.onError(() =>
+                    Effect.try(() =>
+                      movePublishedFile(downloadDir, placed, record.folder, record.fileName),
+                    ).pipe(
+                      Effect.catch(() =>
+                        Effect.logError(`Job ${id}: its file could not be moved back`),
+                      ),
+                    ),
+                  ),
+                ),
+              );
             }),
           ),
 

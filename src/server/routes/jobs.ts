@@ -16,7 +16,6 @@ import {
   UrlRefused,
 } from "../../domain/Job.ts";
 import type { ResolveRequest } from "../../domain/Resolve.ts";
-import { suggestTags } from "../jobs/suggestTags.ts";
 import { Jobs } from "../ports/Jobs.ts";
 import { PageLookup } from "../ports/PageLookup.ts";
 import { type Access, callerId, InvalidQuery, type Who } from "./access.ts";
@@ -57,11 +56,8 @@ const createBody = t.Object({
   fileName: t.Optional(
     t.String({ pattern: "^[^\\x00-\\x1f]*$", maxLength: LIMITS.fileNameLength }),
   ),
-  tags: t.Optional(
-    t.Array(t.String({ pattern: "^[^\\x00-\\x1f]*$", maxLength: LIMITS.tagLength }), {
-      maxItems: 32,
-    }),
-  ),
+  /** A category's id, from `GET /api/categories`; left out, the file's name says. */
+  category: t.Optional(t.String({ maxLength: 64 })),
   /**
    * `aria2` when left out; `ytdlp` for a page of a streaming site; `auto` to
    * have the address looked up when the job starts, which picks one of them.
@@ -88,10 +84,13 @@ const createBody = t.Object({
   ),
 });
 
-/** What a lookup takes: the address and what reaches its site, as for a job. */
 /** The waiting job to go before, or `null` for the end of the queue. */
 const moveBody = t.Object({ before: t.Union([t.Null(), t.String({ maxLength: 64 })]) });
 
+/** The category the job goes to, by its id. */
+const categoryBody = t.Object({ category: t.String({ maxLength: 64 }) });
+
+/** What a lookup takes: the address and what reaches its site, as for a job. */
 const resolveBody = t.Object(address);
 
 /** The cookies' size, checked before the job or lookup is touched. */
@@ -145,13 +144,17 @@ const jobEvents = (changes: Stream.Stream<Job, JobNotFound>) => {
  *
  * `POST /api/jobs/resolve` looks an address up without adding a job and
  * answers `Resolved` (a file probed for its size and type; an address yt-dlp
- * does not know is answered as a file), with tags to offer: 400 `UrlRefused` for an address Hoard
+ * does not know is answered as a file): 400 `UrlRefused` for an address Hoard
  * will not fetch, 422 `LookupFailed` when the lookup fails (a playlist among them), 429
  * `LookupBusy` when as many lookups as allowed (`LOOKUP_LIMITS`) are running already.
  *
  * `POST /api/jobs/:id/move` `{before}` moves a waiting job in the queue, to just
  * before the job `before` names or to the end for `null`: 404 when either is
  * gone, 409 `InvalidJobState` when the job is no longer waiting.
+ *
+ * `POST /api/jobs/:id/category` `{category}` puts a job in a category, and moves
+ * a finished one's file to its folder: 404 when either is gone, 409
+ * `FileRefused` when the file may not be moved, in which case nothing changed.
  *
  * `DELETE /api/jobs/:id[?deleteFile=true]` removes a job in any state and answers
  * `{ removed: true, file }`, `file` being what happened to its files (see
@@ -164,8 +167,8 @@ export const jobRoutes = (access: Access) =>
     .post(
       "/jobs",
       async ({ request, set, body, status }) => {
-        // Both lists may be left out of the request: a job needs only its url.
-        const input: CreateJob = { ...body, tags: body.tags ?? [], cookies: body.cookies ?? [] };
+        // The cookies may be left out of the request: a job needs only its url.
+        const input: CreateJob = { ...body, cookies: body.cookies ?? [] };
         const result = await access.authorize({ request, set }, "caller", (who) =>
           cookiesFit(input.cookies).pipe(
             Effect.andThen(Jobs.use((jobs) => jobs.create(input, creatorOf(who)))),
@@ -182,14 +185,6 @@ export const jobRoutes = (access: Access) =>
         const result = await access.authorize({ request, set }, "caller", () =>
           cookiesFit(input.cookies).pipe(
             Effect.andThen(PageLookup.use((lookup) => lookup.inspect(input))),
-            Effect.flatMap((found) =>
-              Jobs.use((jobs) => jobs.list).pipe(
-                Effect.map((all) => ({
-                  ...found,
-                  suggestedTags: suggestTags(input.url, found.suggestedTags, all),
-                })),
-              ),
-            ),
           ),
         );
         return result.ok ? result.value : status(result.code, result.body);
@@ -234,6 +229,16 @@ export const jobRoutes = (access: Access) =>
         return result.ok ? result.value : status(result.code, result.body);
       },
       { body: moveBody },
+    )
+    .post(
+      "/jobs/:id/category",
+      async ({ request, set, params, body, status }) => {
+        const result = await access.authorize({ request, set }, "caller", () =>
+          Jobs.use((jobs) => jobs.setCategory(params.id, body.category)),
+        );
+        return result.ok ? result.value : status(result.code, result.body);
+      },
+      { body: categoryBody },
     )
     .delete("/jobs/:id", async ({ request, set, params, query, status }) => {
       const result = await access.authorize({ request, set }, "caller", () =>

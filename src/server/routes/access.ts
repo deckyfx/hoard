@@ -19,6 +19,7 @@ import {
   type SetupDone,
   type SetupKeyWrong,
 } from "../../domain/Auth.ts";
+import type { CategoryNotFound, CategoryRefused } from "../../domain/Category.ts";
 import type { FileRefused, InvalidJobState, JobNotFound, UrlRefused } from "../../domain/Job.ts";
 import type { LookupBusy, LookupFailed } from "../../domain/Resolve.ts";
 import type {
@@ -31,6 +32,7 @@ import type {
 } from "../../domain/Tools.ts";
 import { Admins, type AdminSession } from "../ports/Admins.ts";
 import { ApiKeys } from "../ports/ApiKeys.ts";
+import type { Categories } from "../ports/Categories.ts";
 import type { Jobs } from "../ports/Jobs.ts";
 import type { PageLookup } from "../ports/PageLookup.ts";
 import type { Settings } from "../ports/Settings.ts";
@@ -42,7 +44,7 @@ export class InvalidQuery extends Schema.TaggedError<InvalidQuery>()("InvalidQue
 }) {}
 
 /** Services a route's effect may use. */
-type Services = Jobs | PageLookup | ApiKeys | Admins | Settings | Tools;
+type Services = Jobs | PageLookup | ApiKeys | Admins | Settings | Tools | Categories;
 
 /** Runtime the routes run their effects on. */
 export type ApiRuntime = ManagedRuntime.ManagedRuntime<Services, never>;
@@ -62,6 +64,8 @@ export type Failure =
   | JobNotFound
   | InvalidJobState
   | FileRefused
+  | CategoryNotFound
+  | CategoryRefused
   | InvalidQuery
   | UrlRefused
   | LookupFailed
@@ -90,8 +94,10 @@ const STATUS = {
   JobNotFound: 404,
   ApiKeyNotFound: 404,
   ToolNotFound: 404,
+  CategoryNotFound: 404,
   InvalidJobState: 409,
   FileRefused: 409,
+  CategoryRefused: 409,
   ApiKeyExists: 409,
   SetupDone: 409,
   ToolBusy: 409,
@@ -157,7 +163,10 @@ const describe = (failure: Failure): string => {
     case "InvalidJobState":
       return `Not possible while the job is ${failure.state}`;
     case "FileRefused":
+    case "CategoryRefused":
       return failure.reason;
+    case "CategoryNotFound":
+      return "No such category";
     case "ToolNotFound":
       return "No such tool";
     case "ToolNotUpdatable":
