@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Effect, Layer, Stream } from "effect";
 
 import { DEFAULT_MEDIA, type JobState } from "../../domain/Job.ts";
-import { LookupBusy, type Resolved } from "../../domain/Resolve.ts";
+import type { Resolved } from "../../domain/Resolve.ts";
 import { logText } from "../testing.ts";
 
 import { hostGuardLayer, type Lookup } from "./hostGuard.ts";
@@ -76,7 +76,6 @@ const setup = (
         concurrency: options.concurrency ?? 3,
         resolveRetryMillis: 5,
         storageRetryMillis: 5,
-        lookupRetryMillis: 5,
       }).pipe(
         Layer.provide(engine.layer),
         Layer.provide(pages.layer),
@@ -366,7 +365,7 @@ describe("yt-dlp jobs", () => {
       ),
     );
 
-    expect(await jobs.run((service) => service.restartRunning)).toBe(1);
+    expect(await jobs.run((service) => service.restartRunning("all"))).toBe(1);
     await watching;
     expect(seen.at(-1)).toBe("resolving");
     await eventually(() => engine.started.filter((one) => one.jobId === job.id).length === 2);
@@ -485,20 +484,6 @@ describe("auto jobs", () => {
       _tag: "UrlRefused",
       reason: "Video and sound choices are only for streaming sites",
     });
-  });
-
-  test("wait their turn while the lookups are busy", async () => {
-    let busy = 3;
-    const { engine, pages, start, create } = setup({
-      lookup: () =>
-        busy-- > 0
-          ? Effect.fail(new LookupBusy({ limit: 2 }))
-          : Effect.succeed({ ...TEST_PAGE, engine: "aria2" as const }),
-    });
-    const jobs = start();
-    const job = await create(jobs, "file.iso", { engine: "auto" });
-    await eventually(() => engine.running.has(job.id));
-    expect(pages.asked).toHaveLength(4);
   });
 
   test("can be paused while being looked up, and are looked up again on resume", async () => {
@@ -895,7 +880,7 @@ describe("speed limit", () => {
     expect(engine.started.map((job) => job.jobId)).toEqual([a.id, b.id, c.id]);
 
     settings.control.current = { downloadSpeedLimit: 2048 };
-    expect(await jobs.run((service) => service.restartRunning)).toBe(2);
+    expect(await jobs.run((service) => service.restartRunning("all"))).toBe(2);
     await eventually(() => engine.running.has(a.id) && engine.running.has(c.id));
     const again = engine.started.slice(3);
     expect(again.map((job) => job.jobId).sort()).toEqual([a.id, c.id].sort());
@@ -906,6 +891,28 @@ describe("speed limit", () => {
     expect(repository.records.get(b.id)?.state).toBe("queued");
     expect(repository.records.get(paused.id)?.state).toBe("paused");
     expect([...engine.running.keys()].sort()).toEqual([a.id, c.id].sort());
+  });
+
+  test("a restart for yt-dlp leaves a plain file's download alone", async () => {
+    const { engine, start, create } = setup({ concurrency: 2 });
+    const jobs = start();
+    const file = await create(jobs, "a");
+    const video = await create(jobs, "watch?v=abc", { engine: "ytdlp" });
+    await eventually(() => engine.running.has(file.id) && engine.running.has(video.id));
+    expect(await jobs.run((service) => service.restartRunning("ytdlp"))).toBe(1);
+    await eventually(() => engine.started.length === 3);
+    expect(engine.started.map((job) => job.jobId)).toEqual([file.id, video.id, video.id]);
+  });
+
+  test("a restart for yt-dlp leaves a job that is only being looked up alone", async () => {
+    const { pages, repository, start, create } = setup({ lookup: () => Effect.never });
+    const jobs = start();
+    const job = await create(jobs, "page", { engine: "auto" });
+    await eventually(() => pages.asked.length === 1);
+    expect(await jobs.run((service) => service.restartRunning("ytdlp"))).toBe(0);
+    await Bun.sleep(30);
+    expect(pages.asked).toHaveLength(1);
+    expect(repository.records.get(job.id)?.state).toBe("resolving");
   });
 
   test("a restart that fails after the stop queues the job again, and it runs", async () => {
@@ -921,7 +928,7 @@ describe("speed limit", () => {
     const logs = captureLogs();
     // Reading the job again, after the stop, dies.
     repository.faults.finds = 1;
-    expect(await jobs.run((service) => service.restartRunning)).toBe(0);
+    expect(await jobs.run((service) => service.restartRunning("all"))).toBe(0);
     expect((await events).map((event) => event.state)).toEqual([
       "downloading",
       "queued",
@@ -944,7 +951,7 @@ describe("speed limit", () => {
     engine.complete(job.id);
     await eventually(() => engine.control.publishing);
 
-    const restarted = jobs.run((service) => service.restartRunning);
+    const restarted = jobs.run((service) => service.restartRunning("all"));
     await Bun.sleep(20);
     release();
     expect(await restarted).toBe(0);

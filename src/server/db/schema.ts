@@ -3,6 +3,7 @@ import { check, customType, integer, sqliteTable, text } from "drizzle-orm/sqlit
 
 // Types only: drizzle-kit loads this file on its own.
 import type { JobEngine, JobState, Media } from "../../domain/Job.ts";
+import type { EjsEngine } from "../../domain/Tools.ts";
 
 /** A blob read back as a plain `Uint8Array`, not a Node `Buffer`. */
 const bytes = customType<{ data: Uint8Array; driverData: Uint8Array }>({
@@ -62,6 +63,11 @@ export const settings = sqliteTable(
     id: integer("id").primaryKey(),
     /** Bytes per second each download may use; `null` for no limit. */
     downloadSpeedLimit: integer("download_speed_limit"),
+    /**
+     * The runtime yt-dlp runs YouTube's challenge code in: `quickjs` or `deno`.
+     * Checked against `EjsEngine` as it is read.
+     */
+    ejsEngine: text("ejs_engine").$type<EjsEngine>().notNull().default("quickjs"),
   },
   (table) => [check("settings_single_row", sql`${table.id} = 1`)],
 );

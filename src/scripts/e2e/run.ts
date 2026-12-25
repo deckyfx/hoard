@@ -398,7 +398,7 @@ const scenario = async (workdir: string, tools: Tools) => {
     let popup = await clickDownload(context, worker, link, `${siteUrl}/library`);
     await popup.getByRole("textbox", { name: "File name" }).waitFor();
     await titled(popup, "Download with Hoard");
-    await popup.getByRole("button", { name: "Download" }).click();
+    await popup.getByRole("button", { name: "Start download" }).click();
     const status = (window: Page) => window.getByRole("status");
     await status(popup).filter({ hasText: "Downloading" }).waitFor();
     await titled(popup, "Hoard is Downloading…");
@@ -480,7 +480,7 @@ const scenario = async (workdir: string, tools: Tools) => {
     await popup.close();
 
     popup = await clickDownload(context, worker, link, `${siteUrl}/library`);
-    await popup.getByRole("button", { name: "Download" }).click();
+    await popup.getByRole("button", { name: "Start download" }).click();
     await status(popup).filter({ hasText: "Downloading" }).waitFor();
     await popup.waitForTimeout(2000);
     await popup.getByRole("button", { name: "Remove" }).click();
@@ -496,7 +496,7 @@ const scenario = async (workdir: string, tools: Tools) => {
 
     // Removed elsewhere, as from the dashboard: the window says so instead of failing.
     popup = await clickDownload(context, worker, link, `${siteUrl}/library`);
-    await popup.getByRole("button", { name: "Download" }).click();
+    await popup.getByRole("button", { name: "Start download" }).click();
     await status(popup).filter({ hasText: "Downloading" }).waitFor();
     const removedId = new URL(popup.url()).searchParams.get("job");
     if (removedId === null) fail("the window does not name its job");
@@ -790,10 +790,10 @@ const scenario = async (workdir: string, tools: Tools) => {
       await sentWindow.waitForLoadState();
       // The server looked the page up with yt-dlp: its choices are offered.
       await sentWindow
-        .getByRole("radio", { name: "Video with sound" })
+        .getByRole("radio", { name: "Video", exact: true })
         .waitFor({ timeout: 60_000 });
-      await sentWindow.getByRole("radio", { name: "Sound only" }).waitFor();
-      await sentWindow.getByRole("button", { name: "Download" }).click();
+      await sentWindow.getByRole("radio", { name: "Audio only" }).waitFor();
+      await sentWindow.getByRole("button", { name: /^Download / }).click();
       await sentWindow.getByRole("status").filter({ hasText: "Done" }).waitFor({ timeout: 60_000 });
       const pageJobs: Array<{ engine: string; fileName: string | null; state: string }> =
         await fetch(`${address}/api/jobs`, { headers: asKey }).then((r) => r.json());

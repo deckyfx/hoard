@@ -12,9 +12,12 @@ import { readPassword } from "./cli/password.ts";
 import { checkHealth, entryOf, handleStopSignals, USAGE } from "./cli/standalone.ts";
 import { storageLayer } from "./db/index.ts";
 import { jobsLayer } from "./jobs/index.ts";
+import { ytdlpFromToolPaths } from "./engines/ytdlp.ts";
 import { Admins } from "./ports/Admins.ts";
-import { toolLocations } from "./tools/paths.ts";
-import { toolsLayer } from "./tools/service.ts";
+import { ToolPaths } from "./ports/ToolPaths.ts";
+import { toolLocation } from "./tools/paths.ts";
+import { locator, toolsLayer } from "./tools/service.ts";
+import { ARIA2 } from "./tools/specs.ts";
 
 /**
  * `hoard` serves; `hoard key …` and `hoard admin …` manage access and exit; `hoard healthcheck`
@@ -56,26 +59,30 @@ const main = async (args: ReadonlyArray<string>): Promise<void> => {
     envConfig.DATABASE_PATH,
   );
   // The variable's path, else the image's, else (aria2 only) the PATH's; the Tools page says which.
-  const tools = toolLocations(envConfig.TOOL_PINS, envConfig.TOOLS_IMAGE_DIR);
-  const runtime = ManagedRuntime.make(
-    Layer.merge(
-      jobsLayer({
+  // aria2 is never updated from the Tools page, so its engine keeps the path found here.
+  const aria2 = toolLocation(ARIA2, envConfig.TOOL_PINS.aria2, envConfig.TOOLS_IMAGE_DIR);
+  // Versions are read here, for the Tools page, and again after each update from it.
+  const tools = toolsLayer({
+    toolsDir: envConfig.TOOLS_DIR,
+    locate: locator(envConfig.TOOL_PINS, envConfig.TOOLS_IMAGE_DIR, envConfig.TOOLS_DIR),
+  });
+  const jobs = Layer.unwrap(
+    Effect.gen(function* () {
+      const paths = yield* ToolPaths;
+      return jobsLayer({
         downloadDir: envConfig.DOWNLOAD_DIR,
         secret,
-        aria2cPath: tools.aria2.path,
-        ytdlp: {
-          ytdlpPath: tools.ytdlp.path,
-          ffmpegPath: tools.ffmpeg.path,
-          quickjsPath: tools.quickjs.path,
-          // Shared by all jobs, beside the database, so it outlives image updates.
-          cacheDir: join(dataDir, "cache", "yt-dlp"),
-        },
+        aria2cPath: aria2.path,
+        // Asked at every spawn, so an update or the EJS choice on the Tools page needs no
+        // restart. The cache is shared by all jobs, beside the database, so it outlives images.
+        ytdlp: ytdlpFromToolPaths(paths, join(dataDir, "cache", "yt-dlp")),
         allowedHosts: envConfig.ALLOWED_HOSTS,
         concurrency: envConfig.MAX_CONCURRENT,
-      }),
-      // Versions are read once, here, for the Tools page.
-      toolsLayer(tools),
-    ).pipe(Layer.provideMerge(storage)),
+      });
+    }),
+  );
+  const runtime = ManagedRuntime.make(
+    jobs.pipe(Layer.provideMerge(tools), Layer.provideMerge(storage)),
   );
   // Build the layers now, so a bad setting stops the start and queued jobs resume.
   await runtime.context();

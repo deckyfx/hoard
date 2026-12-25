@@ -52,8 +52,13 @@ export class Jobs extends Context.Service<
      * the settings cannot be read then, the last value read is used (logged). A
      * download whose server cannot resume starts over from the first byte, as
      * any resume does (the engine deletes the partial file and fetches it anew).
+     *
+     * @param which - `ytdlp` leaves out plain files: aria2 uses none of the
+     *   programs updated from the Tools page, and a file whose server cannot
+     *   resume would start over for nothing. It leaves out jobs of unknown kind
+     *   too: they are being looked up, and their download starts later.
      */
-    readonly restartRunning: Effect.Effect<number>;
+    restartRunning(which: "all" | "ytdlp"): Effect.Effect<number>;
     /** The job now, then every change. Ends once the job is finished or removed. */
     watch(id: string): Stream.Stream<Job, JobNotFound>;
   }

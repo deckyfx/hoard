@@ -52,7 +52,7 @@ const paused = () => {
         pause: () => Effect.die("unused"),
         resume: () => Effect.die("unused"),
         remove: () => Effect.die("unused"),
-        restartRunning: Effect.die("unused"),
+        restartRunning: () => Effect.die("unused"),
         watch: () =>
           Stream.succeed(job).pipe(
             Stream.concat(Stream.never),
@@ -153,7 +153,7 @@ describe("request limits", () => {
             pause: () => Effect.die("unused"),
             resume: () => Effect.die("unused"),
             remove: () => Effect.die("unused"),
-            restartRunning: Effect.die("unused"),
+            restartRunning: () => Effect.die("unused"),
             watch: () => Stream.succeed(job),
           }),
         ),
@@ -279,7 +279,8 @@ describe("looking an address up", () => {
     const app = createApp(testRuntime());
     const page = await resolve(app, { url: "https://www.youtube.com/watch?v=abc" });
     expect(page.status).toBe(200);
-    expect(await page.json()).toEqual(TEST_PAGE);
+    // The page's category, and its site's name.
+    expect(await page.json()).toEqual({ ...TEST_PAGE, suggestedTags: ["music", "youtube"] });
     const admin = await resolve(
       app,
       { url: "https://files.example/a.zip" },
@@ -302,7 +303,7 @@ describe("looking an address up", () => {
           pause: () => Effect.die("unused"),
           resume: () => Effect.die("unused"),
           remove: () => Effect.die("unused"),
-          restartRunning: Effect.die("unused"),
+          restartRunning: () => Effect.die("unused"),
           watch: () => Stream.die("unused"),
         }),
       ),
@@ -529,7 +530,7 @@ describe("removing a job", () => {
               file: deleteFile ? "deleted" : "kept",
             } as const);
           },
-          restartRunning: Effect.die("unused"),
+          restartRunning: () => Effect.die("unused"),
           watch: () => Stream.succeed(job),
         }),
       ),

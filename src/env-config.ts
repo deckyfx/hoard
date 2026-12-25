@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import type { ToolId } from "./domain/Tools.ts";
 
@@ -50,9 +50,11 @@ class EnvConfig {
   /**
    * The paths the operator set for each program, or `undefined` where unset:
    * `ARIA2C_PATH`, `YTDLP_PATH`, `FFMPEG_PATH` (the ffmpeg program, or the
-   * folder that holds ffmpeg and ffprobe, directly or in `bin/`) and
-   * `QJS_PATH`. Unset, a program is Hoard's own, under {@link TOOLS_IMAGE_DIR},
-   * else (aria2 only) the one on the `PATH`; the Tools page says which.
+   * folder that holds ffmpeg and ffprobe, directly or in `bin/`), `QJS_PATH`
+   * and `DENO_PATH`. Unset, a program is Hoard's own: an update in
+   * {@link TOOLS_DIR}, else the image's under {@link TOOLS_IMAGE_DIR}, else
+   * (aria2 only) the one on the `PATH`; the Tools page says which. A set one is
+   * never updated from the Tools page.
    */
   get TOOL_PINS(): Readonly<Record<ToolId, string | undefined>> {
     const pin = (name: string) => Bun.env[name] || undefined;
@@ -61,7 +63,18 @@ class EnvConfig {
       ytdlp: pin("YTDLP_PATH"),
       ffmpeg: pin("FFMPEG_PATH"),
       quickjs: pin("QJS_PATH"),
+      deno: pin("DENO_PATH"),
     };
+  }
+
+  /**
+   * Where updates from the Tools page go, and Deno when it is installed: on
+   * the data volume, so they outlive the image. `<data dir>/tools` unless set,
+   * where the data dir is the folder of {@link DATABASE_PATH}. It must allow
+   * running programs (not mounted `noexec`).
+   */
+  get TOOLS_DIR(): string {
+    return resolve(Bun.env["TOOLS_DIR"] || join(dirname(this.DATABASE_PATH), "tools"));
   }
 
   /**

@@ -34,6 +34,7 @@ import {
   startJobs,
 } from "../jobs/testKit.testing.ts";
 import type { EngineRequest } from "../ports/DownloadEngine.ts";
+import type { ToolPaths } from "../ports/ToolPaths.ts";
 import { findTool, MEDIA_TOOLS } from "./fixture.testing.ts";
 import {
   configFile,
@@ -44,6 +45,8 @@ import {
   subtitleArguments,
   ytdlpArguments,
   type YtdlpOptions,
+  currentOptions,
+  ytdlpFromToolPaths,
 } from "./ytdlp.ts";
 
 setDefaultTimeout(90_000);
@@ -53,7 +56,7 @@ const { YTDLP, FFMPEG, QJS, FFPROBE, REAL } = MEDIA_TOOLS;
 const OPTIONS: YtdlpOptions = {
   ytdlpPath: "/opt/hoard/tools/yt-dlp/yt-dlp",
   ffmpegPath: "/opt/hoard/tools/ffmpeg/bin/ffmpeg",
-  quickjsPath: "/opt/hoard/tools/quickjs/qjs",
+  jsRuntime: { engine: "quickjs", path: "/opt/hoard/tools/quickjs/qjs" },
   cacheDir: "/data/cache/yt-dlp",
 };
 
@@ -135,6 +138,9 @@ describe("yt-dlp's options", () => {
   test("the name is the user's, without its extension, or the page's title", () => {
     expect(outputTemplate(null)).toBe("./%(title).180B.%(ext)s");
     expect(outputTemplate("Concert 2026.mp4")).toBe("./Concert 2026.%(ext)s");
+    // Only a media extension is one: a version is part of the name.
+    expect(outputTemplate("release.v1")).toBe("./release.v1.%(ext)s");
+    expect(outputTemplate("release.v1.mp4")).toBe("./release.v1.%(ext)s");
     expect(outputTemplate("100% live")).toBe("./100%% live.%(ext)s");
     expect(outputTemplate(".hidden")).toBe("./.hidden.%(ext)s");
     // Not yt-dlp's `thumbnail:` prefix, which would name the thumbnail instead.
@@ -191,8 +197,37 @@ describe("yt-dlp's options", () => {
       "native",
     ]);
     expect(
-      ytdlpArguments({ ...OPTIONS, quickjsPath: null }, engineRequest(), "/s", false),
+      ytdlpArguments({ ...OPTIONS, jsRuntime: null }, engineRequest(), "/s", false),
     ).not.toContain("--js-runtimes");
+    // Deno, when chosen on the Tools page.
+    expect(
+      ytdlpArguments(
+        { ...OPTIONS, jsRuntime: { engine: "deno", path: "/data/tools/deno/v2.9.10/deno" } },
+        engineRequest(),
+        "/s",
+        false,
+      ),
+    ).toContain("deno:/data/tools/deno/v2.9.10/deno");
+  });
+
+  test("come from ToolPaths at every spawn, so an update needs no restart", async () => {
+    let quickjs = "/opt/hoard/tools/quickjs/qjs";
+    const paths: ToolPaths["Service"] = {
+      path: (id) =>
+        Effect.sync(() => (id === "ytdlp" ? "/data/tools/yt-dlp/1/yt-dlp" : `/x/${id}`)),
+      jsRuntime: Effect.sync(() => ({ engine: "quickjs" as const, path: quickjs })),
+    };
+    const source = ytdlpFromToolPaths(paths, "/data/cache/yt-dlp");
+    expect(await Effect.runPromise(source)).toEqual({
+      ytdlpPath: "/data/tools/yt-dlp/1/yt-dlp",
+      ffmpegPath: "/x/ffmpeg",
+      jsRuntime: { engine: "quickjs", path: "/opt/hoard/tools/quickjs/qjs" },
+      cacheDir: "/data/cache/yt-dlp",
+    });
+    quickjs = "/data/tools/quickjs/v0.20.0/qjs";
+    expect((await Effect.runPromise(currentOptions(source))).jsRuntime?.path).toBe(quickjs);
+    // Fixed options stay as given.
+    expect(await Effect.runPromise(currentOptions(OPTIONS))).toBe(OPTIONS);
   });
 });
 
@@ -460,7 +495,7 @@ const setup = (
         ytdlp: {
           ytdlpPath,
           ffmpegPath: shared.ffmpegPath ?? FFMPEG ?? "ffmpeg",
-          quickjsPath: QJS,
+          jsRuntime: QJS === null ? null : { engine: "quickjs", path: QJS },
           cacheDir: join(root, "cache"),
         },
         allowedHosts: ALLOWED,
@@ -839,12 +874,14 @@ test("a job with choices must be a yt-dlp job", async () => {
 test("what yt-dlp started does not outlive it, nor hold its job open", async () => {
   // A yt-dlp that leaves a helper behind, holding its output, and fails.
   const fake = join(root, "leaves-a-helper");
-  writeFileSync(fake, '#!/bin/sh\nsleep 301.5 &\necho "ERROR: broke" >&2\nexit 1\n');
+  // Its own length, so another run of the tests is not taken for it.
+  const helper = `sleep 301.${process.pid}`;
+  writeFileSync(fake, `#!/bin/sh\n${helper} &\necho "ERROR: broke" >&2\nexit 1\n`);
   chmodSync(fake, 0o755);
   const { jobs } = setup(null, fake);
   // Never fetched: the stand-in fails at once, with or without the media server.
   const { job } = await download(jobs, "http://a.test/clip.mp4");
   expect(job).toMatchObject({ state: "failed", error: "broke" });
   await Bun.sleep(100);
-  expect(Bun.spawnSync(["pgrep", "-f", "sleep 301.5"]).exitCode).toBe(1);
+  expect(Bun.spawnSync(["pgrep", "-f", helper]).exitCode).toBe(1);
 });

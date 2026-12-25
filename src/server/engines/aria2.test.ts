@@ -115,7 +115,7 @@ const setup = (options: { lookup?: Lookup; aria2cPath?: string; concurrency?: nu
           ytdlp: {
             ytdlpPath: "/nonexistent/yt-dlp",
             ffmpegPath: "/nonexistent/ffmpeg",
-            quickjsPath: null,
+            jsRuntime: null,
             cacheDir: join(downloadDir, ".cache"),
           },
           allowedHosts: ALLOWED,
@@ -408,7 +408,8 @@ describe("private addresses", () => {
 
     expect(job.state).toBe("failed");
     expect(job.error).toContain("private or local address");
-    expect(calls).toBe(3);
+    // Asked again after the two public answers; a retry of aria2's asks once more.
+    expect(calls).toBeGreaterThanOrEqual(3);
     expect(trap.connections()).toBe(0);
   });
 });
@@ -571,7 +572,7 @@ describe("pause, restart and remove", () => {
     expect(limits()).toEqual(["200000"]);
 
     test.settings.control.current = { downloadSpeedLimit: null };
-    expect(await jobs.run((service) => service.restartRunning)).toBe(1);
+    expect(await jobs.run((service) => service.restartRunning("all"))).toBe(1);
     // The restart returns once the new aria2 is forked, not once it runs. The old one
     // has stopped by now, so it stores no more progress: bytes past this count can
     // only come from the new process, which is then running with its arguments.

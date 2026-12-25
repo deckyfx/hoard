@@ -11,7 +11,7 @@ import {
 } from "../../shared/Browser.ts";
 import type { PendingDownload } from "../../shared/Settings.ts";
 import { ALL_SITES } from "../../shared/url.ts";
-import { pageRequest } from "../services/buildJob.ts";
+import { siteRequest } from "../services/buildJob.ts";
 import { JobsApi } from "../services/JobsApi.ts";
 
 /** The page could not be looked up. `reason` is the server's, or the browser's, and safe to show. */
@@ -55,10 +55,10 @@ export class LookupPage extends Query.Service<LookupPage>()("extension/LookupPag
         Effect.gen(function* () {
           const pending = yield* downloads.get(id);
           if (Option.isNone(pending)) {
-            return yield* new PageLookupFailed({ reason: "This page was already sent" });
+            return yield* new PageLookupFailed({ reason: "This download was already sent" });
           }
           const cookies = yield* pageCookies(pending.value).pipe(Effect.provideContext(context));
-          return yield* api.resolve(pageRequest(pending.value, cookies, page.userAgent));
+          return yield* api.resolve(siteRequest(pending.value, cookies, page.userAgent));
         }).pipe(
           Effect.mapError((error) =>
             error._tag === "PageLookupFailed"

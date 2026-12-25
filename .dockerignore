@@ -14,3 +14,4 @@ deploy
 src/spikes
 **/*.test.ts
 **/*.testing.ts
+**/testing.ts

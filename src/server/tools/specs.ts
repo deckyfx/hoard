@@ -1,4 +1,7 @@
-/** What Hoard knows about each program it runs: its names, where the image keeps it and how to ask its version. */
+/**
+ * What Hoard knows about each program it runs: its names, where the image
+ * keeps it, how to ask its version and where its updates come from.
+ */
 import type { ToolId } from "../../domain/Tools.ts";
 
 /** A program that must sit beside another, and how to ask its version, to know it starts. */
@@ -9,6 +12,54 @@ export interface Companion {
   readonly versionArgs: ReadonlyArray<string>;
   /** Reads the version from what it printed; `null` when the output is not recognised. */
   readonly parseVersion: (output: string) => string | null;
+}
+
+/** The machine types GitHub releases are built for, by `process.arch`. */
+export type Arch = "x64" | "arm64";
+
+/** This machine's type, or `null` when no release is built for it. */
+export const hostArch = (): Arch | null =>
+  process.arch === "x64" || process.arch === "arm64" ? process.arch : null;
+
+/**
+ * How a release's download is checked: against a line of a checksum file of
+ * the same release (`SHA2-256SUMS`), or against the SHA-256 `digest` GitHub's
+ * releases API gives each asset.
+ */
+export type ChecksumSource =
+  { readonly kind: "file"; readonly name: (asset: string) => string } | { readonly kind: "digest" };
+
+/**
+ * How a download becomes the program's folder: `file`, the asset is the
+ * program; `ffmpeg`, a `.tar.xz` of BtbN's shared build, of which only
+ * `bin/ffmpeg`, `bin/ffprobe` and the libraries are kept; `zip`, a zip of
+ * which only the program is kept.
+ */
+export type Unpack = "file" | "ffmpeg" | "zip";
+
+/** Where a program's updates come from on GitHub, and how one is checked and installed. */
+export interface Updater {
+  /** The fixed repository, such as `quickjs-ng/quickjs`. */
+  readonly repo: string;
+  /**
+   * `latest`: the repository's latest release. `newest`: the newest of its
+   * recent releases whose tag matches {@link tag}, for a repository whose
+   * latest release is a moving tag (BtbN's `latest`).
+   */
+  readonly pick: "latest" | "newest";
+  /** What a release's tag must look like. Tags name folders, so the pattern allows no `/`. */
+  readonly tag: RegExp;
+  /**
+   * The asset for a machine type: a pattern matched against the whole name,
+   * whose first group, when it has one, is the build it holds.
+   */
+  readonly asset: (arch: Arch) => RegExp;
+  readonly checksum: ChecksumSource;
+  readonly unpack: Unpack;
+  /** The version the Tools page names, from the tag and the asset's build. */
+  readonly versionOf: (tag: string, build: string | undefined) => string;
+  /** Whether what the new copy printed is that version, so the right program was installed. */
+  readonly printed: (printed: string, version: string) => boolean;
 }
 
 /** One program Hoard runs. */
@@ -44,8 +95,10 @@ export interface ToolSpec {
   readonly versionArgs: ReadonlyArray<string>;
   /** Reads the version from what it printed; `null` when the output is not recognised. */
   readonly parseVersion: (output: string) => string | null;
-  /** Whether the Tools page can update it. */
-  readonly updatable: false;
+  /** How the Tools page updates it from GitHub; `null` for aria2, which follows the image. */
+  readonly updater: Updater | null;
+  /** Whether the image has no copy, so the Tools page installs it: Deno. */
+  readonly onDemand: boolean;
 }
 
 /** The first line of some output, without its line ending or surrounding blanks. */
@@ -73,7 +126,8 @@ export const ARIA2: ToolSpec = {
   versionArgs: ["--version"],
   // `aria2 version 1.37.0`
   parseVersion: fromFirstLine(/^aria2 version (\d+(?:\.\d+)+)$/),
-  updatable: false,
+  updater: null,
+  onDemand: false,
 };
 
 /**
@@ -92,7 +146,18 @@ export const YTDLP: ToolSpec = {
   companions: [],
   versionArgs: ["--version"],
   parseVersion: fromFirstLine(/^(\d{4}\.\d{2}\.\d{2}(?:\.\d+)?)$/),
-  updatable: false,
+  // The nightly channel; its tags carry the build time.
+  updater: {
+    repo: "yt-dlp/yt-dlp-nightly-builds",
+    pick: "latest",
+    tag: /^\d{4}\.\d{2}\.\d{2}\.\d+$/,
+    asset: (arch) => (arch === "x64" ? /^yt-dlp_linux$/ : /^yt-dlp_linux_aarch64$/),
+    checksum: { kind: "file", name: () => "SHA2-256SUMS" },
+    unpack: "file",
+    versionOf: (tag) => tag,
+    printed: (printed, version) => printed === version,
+  },
+  onDemand: false,
 };
 
 /**
@@ -120,7 +185,22 @@ export const FFMPEG: ToolSpec = {
   ],
   versionArgs: ["-version"],
   parseVersion: fromFirstLine(/^ffmpeg version (\S+)(?: |$)/),
-  updatable: false,
+  // Dated autobuilds only, never the moving `latest`; master's shared build, whose name holds
+  // the build that `ffmpeg -version` prints before the build date.
+  updater: {
+    repo: "BtbN/FFmpeg-Builds",
+    pick: "newest",
+    tag: /^autobuild-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}$/,
+    asset: (arch) =>
+      arch === "x64"
+        ? /^ffmpeg-(N-\d+-g[0-9a-f]+)-linux64-gpl-shared\.tar\.xz$/
+        : /^ffmpeg-(N-\d+-g[0-9a-f]+)-linuxarm64-gpl-shared\.tar\.xz$/,
+    checksum: { kind: "file", name: () => "checksums.sha256" },
+    unpack: "ffmpeg",
+    versionOf: (tag, build) => build ?? tag,
+    printed: (printed, version) => printed === version || printed.startsWith(`${version}-`),
+  },
+  onDemand: false,
 };
 
 /**
@@ -139,8 +219,50 @@ export const QUICKJS: ToolSpec = {
   companions: [],
   versionArgs: ["--version"],
   parseVersion: fromFirstLine(/^(\d+\.\d+\.\d+)$/),
-  updatable: false,
+  updater: {
+    repo: "quickjs-ng/quickjs",
+    pick: "latest",
+    tag: /^v\d+\.\d+\.\d+$/,
+    asset: (arch) => (arch === "x64" ? /^qjs-linux-x86_64$/ : /^qjs-linux-aarch64$/),
+    checksum: { kind: "digest" },
+    unpack: "file",
+    versionOf: (tag) => tag.slice(1),
+    printed: (printed, version) => printed === version,
+  },
+  onDemand: false,
+};
+
+/**
+ * Deno, which runs YouTube's challenge code instead of QuickJS-NG when chosen.
+ * Never in the image: installed from the Tools page onto the data volume. The
+ * first line of `deno --version` is `deno 2.9.10 (stable, release, …)`.
+ */
+export const DENO: ToolSpec = {
+  id: "deno",
+  name: "Deno",
+  role: "EJS engine, fallback",
+  program: "deno",
+  imageFolder: "deno",
+  inFolder: "deno",
+  pathFallback: false,
+  companions: [],
+  versionArgs: ["--version"],
+  parseVersion: fromFirstLine(/^deno (\d+\.\d+\.\d+)(?: |$)/),
+  updater: {
+    repo: "denoland/deno",
+    pick: "latest",
+    tag: /^v\d+\.\d+\.\d+$/,
+    asset: (arch) =>
+      arch === "x64"
+        ? /^deno-x86_64-unknown-linux-gnu\.zip$/
+        : /^deno-aarch64-unknown-linux-gnu\.zip$/,
+    checksum: { kind: "file", name: (asset) => `${asset}.sha256sum` },
+    unpack: "zip",
+    versionOf: (tag) => tag.slice(1),
+    printed: (printed, version) => printed === version,
+  },
+  onDemand: true,
 };
 
 /** Every program, in the order the Tools page lists them. */
-export const TOOL_SPECS: ReadonlyArray<ToolSpec> = [ARIA2, YTDLP, FFMPEG, QUICKJS];
+export const TOOL_SPECS: ReadonlyArray<ToolSpec> = [ARIA2, YTDLP, FFMPEG, QUICKJS, DENO];

@@ -1,7 +1,7 @@
 import { Layer } from "effect";
 
 import { enginesLayer } from "../engines/index.ts";
-import type { YtdlpOptions } from "../engines/ytdlp.ts";
+import type { YtdlpSource } from "../engines/ytdlp.ts";
 import type { JobRepository } from "../ports/JobRepository.ts";
 import type { Jobs } from "../ports/Jobs.ts";
 import type { PageLookup } from "../ports/PageLookup.ts";
@@ -16,8 +16,8 @@ export interface JobsConfig {
   /** Secret that encrypts cookies at rest. */
   readonly secret: string;
   readonly aria2cPath: string;
-  /** yt-dlp and the programs it runs, for streaming sites. */
-  readonly ytdlp: YtdlpOptions;
+  /** yt-dlp and the programs it runs, for streaming sites; asked at every spawn when an Effect. */
+  readonly ytdlp: YtdlpSource;
   /** Hosts allowed although they resolve to private addresses. */
   readonly allowedHosts: ReadonlyArray<string>;
   readonly concurrency: number;

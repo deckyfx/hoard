@@ -402,6 +402,30 @@ describe("Settings", () => {
       )._tag,
     ).toBe("Failure");
   });
+
+  test("keep the EJS engine apart from the speed limit, QuickJS-NG until one is chosen", async () => {
+    expect(await run(Settings.use((settings) => settings.ejsEngine))).toBe("quickjs");
+    await run(Settings.use((settings) => settings.set({ downloadSpeedLimit: 65_536 })));
+    expect(await run(Settings.use((settings) => settings.setEjsEngine("deno")))).toBe("deno");
+    expect(await run(Settings.use((settings) => settings.ejsEngine))).toBe("deno");
+    // Saving the speed limit leaves the engine as it is, and the other way round.
+    await run(Settings.use((settings) => settings.set({ downloadSpeedLimit: null })));
+    expect(await run(Settings.use((settings) => settings.ejsEngine))).toBe("deno");
+    await run(Settings.use((settings) => settings.setEjsEngine("quickjs")));
+    expect(await run(Settings.use((settings) => settings.get))).toEqual({
+      downloadSpeedLimit: null,
+    });
+    // A value edited by hand is a defect, not a runtime yt-dlp is given.
+    const sqlite = new Database(databasePath);
+    sqlite.run("UPDATE settings SET ejs_engine = 'bun'");
+    sqlite.close();
+    const exit = await Effect.runPromiseExit(
+      Settings.use((settings) => settings.ejsEngine).pipe(
+        Effect.provide(storageLayer(databasePath), { local: true }),
+      ),
+    );
+    expect(Exit.isFailure(exit) && Cause.hasDies(exit.cause)).toBe(true);
+  });
 });
 
 describe("Admins", () => {

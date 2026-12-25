@@ -4,9 +4,9 @@ import { resolve } from "node:path";
 
 import { Effect } from "effect";
 
-import type { ToolInfo, ToolRelease, ToolSource } from "../../domain/Tools.ts";
+import type { ToolInfo, ToolLatest, ToolRelease, ToolSource } from "../../domain/Tools.ts";
 import { childEnvironment } from "../engines/aria2.ts";
-import type { ToolSpec } from "./specs.ts";
+import { hostArch, type ToolSpec } from "./specs.ts";
 
 /** How long a version command may take before it counts as broken. */
 export const VERSION_TIMEOUT_MS = 15_000;
@@ -24,7 +24,19 @@ export interface ToolLocation {
   readonly source: ToolSource;
   /** The release Hoard's own copy came from, from its `tool.json`; `null` when unknown. */
   readonly release: ToolRelease | null;
+  /** `false` only for a program the image does not have (Deno) before the Tools page installs it. */
+  readonly installed: boolean;
+  /** When the update in use (source `data`) was installed; `null` otherwise or when unknown. */
+  readonly installedAt: string | null;
+  /** An update on the data volume passed over for the image's newer copy; else `null`. */
+  readonly unusedUpdate: ToolRelease | null;
 }
+
+/** What the version check of a program the image does not have says before it is installed. */
+export const NOT_INSTALLED: Probe = {
+  status: "missing",
+  reason: "Not installed. Install it from this page to use it.",
+};
 
 /** What a version command found: a version, or why there is none. */
 export type Probe =
@@ -166,8 +178,23 @@ export const probeVersion = async (
   }
 };
 
-/** A program's entry for `GET /api/tools`, from its spec, its place and what its version command found. */
-export const toolInfo = (spec: ToolSpec, location: ToolLocation, probe: Probe): ToolInfo => ({
+/**
+ * Whether the Tools page may update the program: it has an updater, its path
+ * is not the operator's, and GitHub has builds for this machine.
+ */
+export const updatableAt = (spec: ToolSpec, location: ToolLocation): boolean =>
+  spec.updater !== null && location.source !== "env" && hostArch() !== null;
+
+/**
+ * A program's entry for `GET /api/tools`, from its spec, its place, what its
+ * version command found and what the last check for updates found.
+ */
+export const toolInfo = (
+  spec: ToolSpec,
+  location: ToolLocation,
+  probe: Probe,
+  latest: ToolLatest | null = null,
+): ToolInfo => ({
   id: spec.id,
   name: spec.name,
   role: spec.role,
@@ -176,7 +203,12 @@ export const toolInfo = (spec: ToolSpec, location: ToolLocation, probe: Probe): 
   reason: probe.status === "ok" ? null : probe.reason,
   source: location.source,
   release: location.release,
-  updatable: spec.updatable,
+  updatable: updatableAt(spec, location),
+  onDemand: spec.onDemand,
+  installed: location.installed,
+  updatedAt: location.source === "data" ? location.installedAt : null,
+  unusedUpdate: location.unusedUpdate,
+  latest,
 });
 
 /** {@link probeVersion} as an Effect that never fails, turned into the program's entry. */

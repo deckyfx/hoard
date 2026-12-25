@@ -5,7 +5,9 @@ import { basename, join, resolve } from "node:path";
 import { Effect, Queue, Stream } from "effect";
 
 import { DEFAULT_MEDIA, type Media } from "../../domain/Job.ts";
+import { withoutMediaExtension } from "../../domain/mediaName.ts";
 import { sanitizeFileName } from "../jobs/fileName.ts";
+import type { JsRuntime, ToolPaths } from "../ports/ToolPaths.ts";
 import {
   type DownloadEngine,
   EngineError,
@@ -30,11 +32,42 @@ export interface YtdlpOptions {
   readonly ytdlpPath: string;
   /** The ffmpeg program, with ffprobe beside it, for merging and extracting. */
   readonly ffmpegPath: string;
-  /** QuickJS-NG's `qjs`, which runs YouTube's challenge code; `null` runs none. */
-  readonly quickjsPath: string | null;
+  /**
+   * The runtime that runs YouTube's challenge code: QuickJS-NG's `qjs`, or
+   * Deno when chosen on the Tools page; `null` runs none.
+   */
+  readonly jsRuntime: JsRuntime | null;
   /** yt-dlp's cache (site player code, solved challenges), shared by all jobs. */
   readonly cacheDir: string;
 }
+
+/**
+ * The options as each spawn finds them: fixed, or asked of {@link ToolPaths}
+ * every time, so an update from the Tools page or a new EJS choice applies to
+ * the next download or lookup without a restart.
+ */
+export type YtdlpSource = YtdlpOptions | Effect.Effect<YtdlpOptions>;
+
+/** The options for one spawn, from either kind of {@link YtdlpSource}. */
+export const currentOptions = (source: YtdlpSource): Effect.Effect<YtdlpOptions> =>
+  Effect.isEffect(source) ? source : Effect.succeed(source);
+
+/**
+ * The options asked of {@link ToolPaths} at each spawn: the active copies'
+ * versioned paths and the chosen EJS runtime.
+ *
+ * @param paths - Where each program is now.
+ * @param cacheDir - yt-dlp's cache folder.
+ */
+export const ytdlpFromToolPaths = (
+  paths: ToolPaths["Service"],
+  cacheDir: string,
+): Effect.Effect<YtdlpOptions> =>
+  Effect.all({
+    ytdlpPath: paths.path("ytdlp"),
+    ffmpegPath: paths.path("ffmpeg"),
+    jsRuntime: paths.jsRuntime,
+  }).pipe(Effect.map((programs) => ({ ...programs, cacheDir })));
 
 /** How long yt-dlp gets to stop, keeping its partial files, before it is killed. */
 const STOP_TIMEOUT_MS = 10_000;
@@ -128,15 +161,14 @@ export const formatArguments = (media: Media): ReadonlyArray<string> =>
       ];
 
 /**
- * The output template: the user's name without its extension, or the page's
- * title, then the extension yt-dlp ends with. `%` is yt-dlp's field marker,
+ * The output template: the user's name without its media extension, or the
+ * page's title, then the extension yt-dlp ends with. `%` is yt-dlp's field marker,
  * and a leading `./` keeps a name such as `thumbnail:x` from reading as
  * yt-dlp's `TYPE:` prefix, which would set another file's template instead.
  */
 export const outputTemplate = (fileName: string | null): string => {
   if (fileName === null) return "./%(title).180B.%(ext)s";
-  const stem = fileName.replace(/\.[^.]{1,8}$/, "") || fileName;
-  return `./${stem.replaceAll("%", "%%")}.%(ext)s`;
+  return `./${withoutMediaExtension(fileName).replaceAll("%", "%%")}.%(ext)s`;
 };
 
 /** A value for yt-dlp's config file, quoted as its shell-like parser reads it. */
@@ -169,7 +201,10 @@ export const absoluteOptions = (options: YtdlpOptions): YtdlpOptions => {
   return {
     ytdlpPath: absolute(options.ytdlpPath),
     ffmpegPath: absolute(options.ffmpegPath),
-    quickjsPath: options.quickjsPath === null ? null : absolute(options.quickjsPath),
+    jsRuntime:
+      options.jsRuntime === null
+        ? null
+        : { engine: options.jsRuntime.engine, path: absolute(options.jsRuntime.path) },
     cacheDir: resolve(options.cacheDir),
   };
 };
@@ -194,7 +229,9 @@ export const baseArguments = (
   "--color",
   "never",
   "--no-js-runtimes",
-  ...(options.quickjsPath === null ? [] : ["--js-runtimes", `quickjs:${options.quickjsPath}`]),
+  ...(options.jsRuntime === null
+    ? []
+    : ["--js-runtimes", `${options.jsRuntime.engine}:${options.jsRuntime.path}`]),
   "--ffmpeg-location",
   options.ffmpegPath,
   "--cache-dir",
@@ -522,10 +559,10 @@ const launch = (
  * the server: its jobs fail with the reason, and the Tools page shows it.
  */
 export const makeYtdlpEngine = (
-  options: YtdlpOptions,
+  options: YtdlpSource,
   proxy: GuardProxy,
 ): DownloadEngine["Service"] => {
-  const settings = absoluteOptions(options);
+  const settings = currentOptions(options).pipe(Effect.map(absoluteOptions));
   /** Finished transfers whose note could not be written; forgotten on restart. */
   const unnoted = new Set<string>();
 
@@ -548,11 +585,16 @@ export const makeYtdlpEngine = (
       noteComplete(request);
     };
     return Effect.acquireRelease(
-      Effect.try({
-        try: () => launch(settings, proxy, request, onProgress),
-        catch: () =>
-          new EngineError({ reason: "yt-dlp could not be started; the Tools page says why" }),
-      }),
+      // The programs as they are now: an update meanwhile applies to this attempt.
+      settings.pipe(
+        Effect.flatMap((current) =>
+          Effect.try({
+            try: () => launch(current, proxy, request, onProgress),
+            catch: () =>
+              new EngineError({ reason: "yt-dlp could not be started; the Tools page says why" }),
+          }),
+        ),
+      ),
       (started) => Effect.promise(async () => note(await started.stop())),
     ).pipe(
       Effect.flatMap((running) => Effect.promise(() => running.done)),

@@ -355,7 +355,9 @@ reviews:
         `translateX` (not scaleX, which squashes the rounded end), gliding only while a job
         keeps moving and redrawn per job, so a restart never animates backwards. The row menu opens with `popovertarget` because the
         test host drives only that. Dates in tests are local calendar days, never UTC
-        instants, so the suite passes in any timezone.
+        instants, so the suite passes in any timezone. Accepted by the owner: the Add URL
+        dialog's picture is the lookup's thumbnail, loaded by the browser straight from its site
+        with no referrer, outside the server's host guard, as a video site's own page does.
     - path: "src/server/tools/**"
       instructions: >-
         The Tools page's version checks are diagnostics, read once at start. Accepted by
@@ -367,8 +369,26 @@ reviews:
         runnable file but fails its version check is not passed over for the PATH (the start
         stops and names it; ARIA2C_PATH chooses another), and a version check still running
         when the start fails elsewhere is left to the process supervisor, as Hoard runs in
-        Docker. Startup makes one lookup and gives it to both the engine and the Tools page.
-        Do not report these.
+        Docker. aria2 is never updated from the Tools page, so its engine keeps the path found
+        at start. Do not report these.
+    - path: "src/server/tools/{github,install,archive,service}.ts"
+      instructions: >-
+        Accepted: "Restarted N running downloads" after an update counts the downloads started
+        again, as the speed limit's apply does; one that then fails says so in the list, as any
+        restarted download does, and the admin opts in to the restart.
+        A restarted download continues from its partial file; one that fails for good loses it,
+        as any failed download does. Also accepted: a change that is in use although syncing its
+        folder then failed is answered as an error; the page reads the state again.
+        Updates from the Tools page (admin only) use the same trust model as `yt-dlp -U`,
+        accepted by the owner: the release is found through GitHub's API for a fixed
+        repository, its tag checked by pattern and its asset picked by exact name, downloaded
+        over HTTPS from github.com with redirects only to *.githubusercontent.com, and checked
+        against the SHA-256 from the same release (its checksum file, or the API's asset
+        digest). This guards against broken or truncated downloads, not a compromised release
+        or GitHub account; signatures are deliberately not checked. Unauthenticated API calls
+        (60 an hour) are accepted, with answers kept 10 minutes. Old update folders are kept
+        while Hoard runs (a running download may use them) and pruned only at start. Do not
+        report these.
     - path: "src/server/engines/{ytdlp,index,guardProxy}.ts"
       instructions: >-
         The yt-dlp engine runs one yt-dlp per job in its own process group, stopped with SIGINT and
@@ -397,8 +417,12 @@ reviews:
       instructions: >-
         The format lookup (`POST /api/jobs/resolve`) runs `yt-dlp -J --no-playlist --flat-playlist`
         with the same safety options, fds and guard proxy as a download. By design: at most 2
-        lookups run at once for all callers together, and one more is refused at once with 429
-        LookupBusy (no queue, the caller tries again); each is killed (SIGKILL, its process group)
+        preview lookups (`inspect`) run at once for all callers together, and one more is
+        refused at once with 429 LookupBusy (no queue, the caller tries again). A job's lookup
+        (`resolve`) is not counted: the job holds a download slot, which bounds it. When a job's
+        lookup runs out of time, a probe decides: a file goes to aria2, while a web page or an
+        address that says nothing fails the job, so a slow video page is never saved as HTML.
+        Each lookup is killed (SIGKILL, its process group)
         after 45 s, or when its answer passes 16 MB, as a lookup keeps nothing; every lookup gets
         a private folder in `<cache>/hoard-lookups`, removed afterwards (and that folder is
         emptied when the server starts, as only it uses it). Only picked fields leave the server,
@@ -412,20 +436,32 @@ reviews:
         clips with a download's own `--break-match-filters` and words. The answer is parsed
         field by field like the engine's Readout, as yt-dlp's JSON is not a fixed schema. Do not
         report these.
+    - path: "src/server/engines/probe.ts"
+      instructions: >-
+        The probe behind `POST /api/jobs/resolve` for a direct file: one GET with `Range: bytes=0-0`
+        through the guard proxy (so every hop's host is checked; a refused one ends the probe with
+        nothing learned), redirects followed by hand (at most 5), the cookies a browser would send
+        to each hop, the referer as an origin only, 10 s in all. Only the head is read: size, type
+        (bounded), the Content-Disposition name and whether the range was honoured; the body is
+        cancelled. Anything it cannot learn is `null`, shown as unknown. Sizes per height in the
+        lookup are yt-dlp's own `filesize`/`filesize_approx` of the formats the download would
+        likely take, never computed from a bitrate. Do not report these.
     - path: "src/server/jobs/service.ts"
       instructions: >-
         An `auto` job is settled when it starts: its address is looked up, then it is stored as
         `ytdlp` with the default choice (DEFAULT_MEDIA) or as `aria2`, and runs on that engine.
         By design: "Unsupported URL" and a yt-dlp that cannot start mean aria2, as before there
-        was a choice; any other lookup failure fails the job with its reason; a busy lookup is
-        waited for, not failed; the engine is stored, so pause, resume and restart never look the
+        was a choice; any other lookup failure fails the job with its reason; the engine is stored, so pause, resume and restart never look the
         job up again. An auto job not yet settled has no files, so `discard` and `completed` skip
         the engine for it. An engine's `ResumableFailure` is handled like a refused publish: the
         job is paused with the reason as its error, its staged files and cookies kept, and Resume
         continues from them. yt-dlp raises it when it fails in post-processing (after the media
         arrived: merge, tags, subtitles), and when a page is refused (live, clip) on a resume or
         recovery while an earlier attempt's files are staged; a first attempt refused with nothing
-        staged, and any transfer failure, still fail the job. Do not report these.
+        staged, and any transfer failure, still fail the job. Accepted by the owner: a job's host
+        is checked again on every resume, and one that no longer resolves fails the job and
+        deletes what was staged, also for a job paused by `ResumableFailure`: an address that
+        is gone ends the task. Do not report these.
     - path: "src/server/engines/ytdlp.ts"
       instructions: >-
         Subtitles (`media.subtitles`, video only, at most 20 language codes matching
@@ -435,7 +471,11 @@ reviews:
         subtitle format when it picks a container and picks MKV for the WebVTT sites serve;
         with a height cap of 1080 or below, `--remux-video mkv>mp4` keeps the owner's MP4-first
         rule (H.264/AAC there), and the subtitles become mov_text, checked with the real ffmpeg
-        in the tests. With Best or a taller cap the MKV stays. Do not report these.
+        in the tests. With Best or a taller cap the MKV stays. yt-dlp's `--write-subs` and
+        `--write-auto-subs` apply to every language in `--sub-langs`, and the site's own track
+        wins where a language has both, so an API caller naming `auto` for such a language gets
+        the site's own: accepted, as the dashboard and the extension never offer that choice.
+        Do not report these.
     - path: "src/extension/**"
       instructions: >-
         Owner decision, binding: the popup's pause switch stops only automatic capture (sniffing
@@ -445,9 +485,13 @@ reviews:
         tab through `activeTab`, which warns about nothing; no other permission is added.
         Cookies go with a page's lookup and job only under the existing opt-in "Send cookies"
         switch plus Chrome's grant for all sites, read at the last moment and never stored; there
-        is no YouTube-only cookie switch. Accepted: sending a page runs the server's lookup with
-        the page's cookies when "Send cookies" is on, before the user confirms the download; the
-        switch is opt-in, and the user asked to send that page. The confirm window loads the lookup's thumbnail from
+        is no YouTube-only cookie switch. Accepted: sending a page
+        or a link ("Download with Hoard") runs the server's lookup with its cookies when "Send
+        cookies" is on, before the user confirms the download; the switch is opt-in, and the user
+        asked to send it. The lookup may request a link's file before the download does, as the
+        dashboard's Add URL does. A link whose lookup fails may still
+        be sent as a file; one yt-dlp recognizes is offered as its media only, as saving the page
+        itself is not a use the owner wants. The confirm window loads the lookup's thumbnail from
         its site with no referrer. Do not report these.
     - path: "src/scripts/e2e/**"
       instructions: >-

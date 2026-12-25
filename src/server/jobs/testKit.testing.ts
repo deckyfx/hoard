@@ -22,6 +22,7 @@ import {
   type ResolveRequest,
 } from "../../domain/Resolve.ts";
 import { DEFAULT_SETTINGS, type ServerSettings } from "../../domain/Settings.ts";
+import type { EjsEngine } from "../../domain/Tools.ts";
 import { type JobRecord, JobRepository } from "../ports/JobRepository.ts";
 import { Jobs } from "../ports/Jobs.ts";
 import { PageLookup } from "../ports/PageLookup.ts";
@@ -114,15 +115,48 @@ export const fakeEngine = () => {
 export const TEST_PAGE: Resolved = {
   engine: "ytdlp",
   title: "A concert",
+  uploader: "The Band",
   durationSeconds: 245,
   thumbnail: "https://i.example/concert.jpg",
   heights: [2160, 1440, 1080, 720, 480],
+  qualities: [
+    { height: 2160, bytes: 1_800_000_000, container: "mkv" },
+    { height: 1440, bytes: 900_000_000, container: "mkv" },
+    { height: 1080, bytes: 420_000_000, container: "mp4" },
+    { height: 720, bytes: 210_000_000, container: "mp4" },
+    { height: 480, bytes: null, container: "mp4" },
+  ],
   hasAudio: true,
+  audio: { bytes: 4_000_000, ext: "m4a" },
   subtitles: [
     { lang: "en", name: "English", auto: false },
     { lang: "de", name: "German", auto: true },
   ],
   suggestedName: "A concert.webm",
+  suggestedTags: ["music"],
+  file: null,
+};
+
+/** What {@link fakeLookup} answers for a direct file, when asked to inspect it. */
+export const TEST_FILE: Resolved = {
+  engine: "aria2",
+  title: "",
+  uploader: null,
+  durationSeconds: null,
+  thumbnail: null,
+  heights: [],
+  qualities: [],
+  hasAudio: false,
+  audio: null,
+  subtitles: [],
+  suggestedName: "file.bin",
+  suggestedTags: [],
+  file: {
+    host: "files.example",
+    sizeBytes: 5_000_000,
+    contentType: "application/octet-stream",
+    resumable: true,
+  },
 };
 
 /**
@@ -144,23 +178,30 @@ export const fakeLookup = (
     if (request.url.includes("/broken")) {
       return Effect.fail(new LookupFailed({ kind: "failed", reason: "HTTP Error 403: Forbidden" }));
     }
-    return Effect.succeed({
-      ...TEST_PAGE,
-      engine: "aria2",
-      title: "file",
-      durationSeconds: null,
-      thumbnail: null,
-      heights: [],
-      subtitles: [],
-      suggestedName: "file.bin",
-    });
+    return Effect.succeed({ ...TEST_FILE, title: "file", file: null });
   };
+  const ask = (request: ResolveRequest) =>
+    Effect.suspend(() => {
+      asked.push(request);
+      return (answer ?? byAddress)(request);
+    });
   const layer = Layer.succeed(PageLookup, {
-    resolve: (request) =>
-      Effect.suspend(() => {
-        asked.push(request);
-        return (answer ?? byAddress)(request);
-      }),
+    // A job's lookup is never refused as busy; an `answer` that is one is a test's mistake.
+    resolve: (request) => ask(request).pipe(Effect.catchTag("LookupBusy", Effect.die)),
+    // A file is probed, and an address yt-dlp does not know is a file too.
+    inspect: (request) =>
+      ask(request).pipe(
+        Effect.map((found) =>
+          found.engine === "aria2" && found.file === null
+            ? { ...TEST_FILE, suggestedName: found.suggestedName }
+            : found,
+        ),
+        Effect.catchTag("LookupFailed", (failure) =>
+          failure.kind === "unsupported" || failure.kind === "unavailable"
+            ? Effect.succeed({ ...TEST_FILE, suggestedName: "" })
+            : Effect.fail(failure),
+        ),
+      ),
   });
   return { layer, asked };
 };
@@ -227,13 +268,22 @@ export const memoryRepository = () => {
  * `Effect.sync`, a defect, as the SQLite store does on a read or decode error.
  */
 export const memorySettings = (initial: ServerSettings = DEFAULT_SETTINGS) => {
-  const control = { current: initial, fails: false };
+  const control: { current: ServerSettings; fails: boolean; ejsEngine: EjsEngine } = {
+    current: initial,
+    fails: false,
+    ejsEngine: "quickjs",
+  };
   const layer = Layer.succeed(Settings, {
     get: Effect.sync(() => {
       if (control.fails) throw new Error("Storage is unavailable");
       return control.current;
     }),
     set: (next) => Effect.sync(() => (control.current = next)),
+    ejsEngine: Effect.sync(() => {
+      if (control.fails) throw new Error("Storage is unavailable");
+      return control.ejsEngine;
+    }),
+    setEjsEngine: (engine) => Effect.sync(() => (control.ejsEngine = engine)),
   });
   return { control, layer };
 };

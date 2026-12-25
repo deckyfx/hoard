@@ -7,11 +7,21 @@ import { Effect, Layer, ManagedRuntime, Stream } from "effect";
 import {
   DEFAULT_MEDIA,
   InvalidJobState,
+  isRunning,
   type Job,
   JobNotFound,
   type JobState,
 } from "../domain/Job.ts";
-import type { ToolList } from "../domain/Tools.ts";
+import {
+  EjsEngineUnavailable,
+  type EjsEngine,
+  type ToolId,
+  type ToolInfo,
+  type ToolLatest,
+  type ToolList,
+  ToolNotUpdatable,
+  TOOL_ENV_VARS,
+} from "../domain/Tools.ts";
 import { hashSecret } from "./auth/secret.ts";
 import { type Storage, storageContext } from "./db/index.ts";
 import { migrateDatabase } from "./db/migrate.ts";
@@ -86,6 +96,11 @@ export const TEST_TOOLS: ToolList = [
     source: "image",
     release: null,
     updatable: false,
+    onDemand: false,
+    installed: true,
+    updatedAt: null,
+    unusedUpdate: null,
+    latest: null,
   },
   {
     id: "ytdlp",
@@ -96,7 +111,12 @@ export const TEST_TOOLS: ToolList = [
     reason: null,
     source: "image",
     release: { tag: "2026.12.22.232701", publishedAt: "2026-12-22T23:34:13Z" },
-    updatable: false,
+    updatable: true,
+    onDemand: false,
+    installed: true,
+    updatedAt: null,
+    unusedUpdate: null,
+    latest: null,
   },
   {
     id: "ffmpeg",
@@ -107,7 +127,12 @@ export const TEST_TOOLS: ToolList = [
     reason: null,
     source: "image",
     release: { tag: "autobuild-2026-12-23-12-40", publishedAt: "2026-12-23T12:41:08Z" },
-    updatable: false,
+    updatable: true,
+    onDemand: false,
+    installed: true,
+    updatedAt: null,
+    unusedUpdate: null,
+    latest: null,
   },
   {
     id: "quickjs",
@@ -118,17 +143,138 @@ export const TEST_TOOLS: ToolList = [
     reason: null,
     source: "image",
     release: { tag: "v0.19.0", publishedAt: "2026-12-23T22:59:14Z" },
-    updatable: false,
+    updatable: true,
+    onDemand: false,
+    installed: true,
+    updatedAt: null,
+    unusedUpdate: null,
+    latest: null,
+  },
+  {
+    id: "deno",
+    name: "Deno",
+    role: "EJS engine, fallback",
+    version: null,
+    status: "missing",
+    reason: "Not installed. Install it from this page to use it.",
+    source: "data",
+    release: null,
+    updatable: true,
+    onDemand: true,
+    installed: false,
+    updatedAt: null,
+    unusedUpdate: null,
+    latest: null,
   },
 ];
 
+/** What {@link fakeTools} finds on "GitHub" for each program it updates. */
+export const TEST_LATEST: Readonly<Record<ToolId, ToolLatest>> = {
+  aria2: {
+    version: "1.37.0",
+    publishedAt: "2026-01-01T00:00:00Z",
+    checkedAt: "2026-12-24T10:00:00Z",
+  },
+  ytdlp: {
+    version: "2026.12.24.000101",
+    publishedAt: "2026-12-24T00:05:00Z",
+    checkedAt: "2026-12-24T10:00:00Z",
+  },
+  ffmpeg: {
+    version: "N-130600-gabcdef0123",
+    publishedAt: "2026-12-24T12:41:00Z",
+    checkedAt: "2026-12-24T10:00:00Z",
+  },
+  quickjs: {
+    version: "0.20.0",
+    publishedAt: "2026-12-24T09:00:00Z",
+    checkedAt: "2026-12-24T10:00:00Z",
+  },
+  deno: {
+    version: "2.9.10",
+    publishedAt: "2026-12-22T15:00:04Z",
+    checkedAt: "2026-12-24T10:00:00Z",
+  },
+};
+
+/** The release tag {@link fakeTools} installs for each program's {@link TEST_LATEST}. */
+const testTag = (id: ToolId, version: string): string =>
+  id === "ffmpeg" ? "autobuild-2026-12-24-12-40" : id === "ytdlp" ? version : `v${version}`;
+
 /**
- * {@link Tools} that lists `tools` and runs nothing.
+ * {@link Tools} over `tools` in memory that runs nothing and asks no one: a
+ * check finds {@link TEST_LATEST}, an update makes it the copy in use (source
+ * `data`), and removing it brings back the image's copy as first listed (Deno
+ * not installed). Each change shows in later lists.
  *
- * @param tools - What `GET /api/tools` answers; {@link TEST_TOOLS} unless given.
+ * @param tools - What `GET /api/tools` answers first; {@link TEST_TOOLS} unless given.
  */
 export const fakeTools = (tools: ToolList = TEST_TOOLS): Layer.Layer<Tools> =>
-  Layer.succeed(Tools, { list: Effect.succeed(tools) });
+  Layer.sync(Tools, () => {
+    const now = new Map<ToolId, ToolInfo>(tools.map((tool) => [tool.id, tool]));
+    let engine: EjsEngine = "quickjs";
+    const updatable = (id: ToolId) =>
+      Effect.suspend(() => {
+        const tool = now.get(id);
+        if (tool === undefined || !tool.updatable) {
+          return Effect.fail(
+            new ToolNotUpdatable({
+              id,
+              reason:
+                tool?.source === "env"
+                  ? `${tool.name} is set by ${TOOL_ENV_VARS[id]}; Hoard does not update it.`
+                  : `${tool?.name ?? id} is updated with the Hoard image.`,
+            }),
+          );
+        }
+        return Effect.succeed(tool);
+      });
+    const store = (tool: ToolInfo) =>
+      Effect.sync(() => {
+        now.set(tool.id, tool);
+        return tool;
+      });
+    return {
+      list: Effect.sync(() => tools.map((tool) => now.get(tool.id) ?? tool)),
+      check: (id) =>
+        updatable(id).pipe(Effect.flatMap((tool) => store({ ...tool, latest: TEST_LATEST[id] }))),
+      update: (id) =>
+        updatable(id).pipe(
+          Effect.flatMap((tool) => {
+            const latest = TEST_LATEST[id];
+            return store({
+              ...tool,
+              version: latest.version,
+              status: "ok",
+              reason: null,
+              source: "data",
+              installed: true,
+              release: { tag: testTag(id, latest.version), publishedAt: latest.publishedAt },
+              updatedAt: "2026-12-24T10:01:00Z",
+              unusedUpdate: null,
+              latest,
+            });
+          }),
+        ),
+      removeUpdate: (id) =>
+        updatable(id).pipe(
+          Effect.flatMap((tool) => {
+            const first = tools.find((listed) => listed.id === id) ?? tool;
+            if (id === "deno") engine = "quickjs";
+            return store({ ...first, latest: tool.latest });
+          }),
+        ),
+      ejs: Effect.sync(() => ({ engine })),
+      setEjs: (next) =>
+        Effect.suspend(() => {
+          if (next === "deno" && now.get("deno")?.status !== "ok") {
+            return Effect.fail(new EjsEngineUnavailable({ engine: next }));
+          }
+          engine = next;
+          return Effect.succeed({ engine });
+        }),
+    };
+  });
 
 /** In-memory jobs that never download anything. */
 const fakeJobs = Layer.sync(Jobs, () => {
@@ -186,9 +332,13 @@ const fakeJobs = Layer.sync(Jobs, () => {
         }),
       ),
     // Restarting leaves a running job running, so only the count changes.
-    restartRunning: Effect.sync(
-      () => [...jobs.values()].filter((job) => job.state === "downloading").length,
-    ),
+    restartRunning: (which) =>
+      Effect.sync(
+        () =>
+          [...jobs.values()].filter(
+            (job) => isRunning(job.state) && (which === "all" || job.engine === "ytdlp"),
+          ).length,
+      ),
     // Emits the current job and ends.
     watch: (id) => Stream.fromEffect(get(id)),
   };

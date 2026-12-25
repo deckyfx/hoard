@@ -25,13 +25,15 @@ export const button = (name: string) => role("button", { name });
 /** The add dialog's address field. */
 export const address = role("textbox", { name: "Address" });
 /** The add dialog's file name field. */
-export const fileName = role("textbox", { name: "File name (optional)" });
+export const fileName = role("textbox", { name: "File name" });
 /** The add dialog's tags field. */
 export const tags = role("textbox", { name: "Tags (optional)" });
 /** The search field. */
 export const search = role("searchbox", { name: "Search downloads" });
 /** The add dialog. */
-export const addDialog = role("dialog", { name: "Add a download" });
+export const addDialog = role("dialog", {
+  name: /^(Add a download|Download video|Download file)$/,
+});
 /** The With selected menu button, which shows the count. */
 export const withSelected = role("button", { name: /^With selected/ });
 /** Opens With selected and picks `item` (Resume selected, Pause selected, Remove selected…). */
