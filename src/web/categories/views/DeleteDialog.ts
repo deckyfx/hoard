@@ -7,10 +7,10 @@ import { CategoriesMessage, type H } from "../components/model.ts";
 /** What is left of a category's downloads once it is gone. */
 export const afterDelete = (downloads: number): string =>
   downloads === 0
-    ? "New files of its kinds go to Other."
+    ? "No download is in it."
     : `Its ${plural(downloads, "download")} ${
         downloads === 1 ? "moves" : "move"
-      } to Other in the list. Files stay in the folder they are in. New files of its kinds go to Other.`;
+      } to Other in the list. Files stay in the folder they are in.`;
 
 /** The dialog; it stays in the page, closed, while no category waits for a yes. */
 export const deleteDialog = (h: H, category: Category | null, downloads: number) =>

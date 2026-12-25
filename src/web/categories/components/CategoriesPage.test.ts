@@ -176,8 +176,24 @@ describe("Categories page", () => {
     expect(s.model.notice).toEqual({ _tag: "Refused", reason: "Down." });
   });
 
+  test("what fails outside the dialog is not said in it", () => {
+    const s = Story.start(CategoriesPageNoDeps, {})
+      .keepPending("categories")
+      .keepPending("settings")
+      .keepPending("jobs")
+      .send(CategoriesMessage.ClickedNew())
+      .send(CategoriesMessage.FailedDeleteCategory({ status: 500, reason: "Down." }));
+    expect(s.model.refusal).toBeNull();
+    expect(s.model.notice).toEqual({ _tag: "Refused", reason: "Down." });
+    s.send(CategoriesMessage.FailedSaveCategory({ status: 409, reason: "Taken." }));
+    expect(s.model.refusal).toBe("Taken.");
+    s.send(CategoriesMessage.ClosedDialog());
+    expect(s.model.refusal).toBeNull();
+    expect(s.model.notice).toEqual({ _tag: "Refused", reason: "Down." });
+  });
+
   test("in words: what a delete leaves, and a folder that was emptied stays empty", () => {
-    expect(afterDelete(0)).toBe("New files of its kinds go to Other.");
+    expect(afterDelete(0)).toBe("No download is in it.");
     expect(afterDelete(1)).toStartWith("Its 1 download moves to Other in the list.");
     expect(afterDelete(3)).toStartWith("Its 3 downloads move to Other in the list.");
     expect(fieldsOf({ ...NEW_DRAFT, name: "A", folder: "" }).folder).toBe("");

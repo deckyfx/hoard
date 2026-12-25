@@ -138,8 +138,10 @@ than waiting.
 ### Categories
 
 Every download is in one category: Video, Music, Images, Documents, Compressed, Programs, Other,
-or one you add under **Settings → Categories**. The file's extension decides; a page saved
-with yt-dlp is Video or Music by what is taken from it, and what nothing matches is Other. The
+or one you add under **Settings → Categories**. The file's extension decides, also for
+a page saved with yt-dlp: with `mp4` in a category of yours, its MP4 videos go there. When no
+category has the extension, a page is Video or Music by what is taken from it, and anything else
+is Other. The
 form that adds a download shows the suggestion, which for a name without an extension it knows
 comes from the Content-Type its lookup found, and lets you pick another one; a category you pick is
 kept, whatever the file turns out to be. `category` in the API is a category's id; without it the

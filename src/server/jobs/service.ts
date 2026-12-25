@@ -852,9 +852,11 @@ export const jobCoreLayer = (
               const placed = { folder, fileName: move.fileName };
               return toJob(
                 yield* save(id, { ...chosen, ...placed }).pipe(
-                  // The job still says where the file was, so back it goes.
+                  // The job still says where the file was, so back it goes, under the name it had.
                   Effect.onError(() =>
-                    Effect.try(() => movePublishedFile(downloadDir, placed, record.folder)).pipe(
+                    Effect.try(() =>
+                      movePublishedFile(downloadDir, placed, record.folder, record.fileName),
+                    ).pipe(
                       Effect.catch(() =>
                         Effect.logError(`Job ${id}: its file could not be moved back`),
                       ),

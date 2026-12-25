@@ -315,6 +315,8 @@ export const DownloadsNoDeps = Html.component({
       const category = categoriesOf($.queries.categories)?.find(
         ({ id }) => id === categorizing?.category,
       );
+      // The dialog says why it can't be saved: no list yet, or the category is gone.
+      if (job !== undefined && category === undefined) return $.model;
       const next = $.evolve({ categorizing: null, actionError: null, announcement: "" });
       return job === undefined || category === undefined
         ? next
@@ -459,7 +461,16 @@ export const DownloadsNoDeps = Html.component({
         },
       }),
       removeDialog(h, model.confirming),
-      categoryDialog(h, model.categorizing, facts.all, categories ?? [], sortsIntoFolders),
+      categoryDialog(
+        h,
+        model.categorizing,
+        facts.all,
+        categories,
+        Option.getOrNull(
+          Option.map(AsyncResult.error(h.queries.categories), ({ reason }) => reason),
+        ),
+        sortsIntoFolders,
+      ),
     );
   },
 });

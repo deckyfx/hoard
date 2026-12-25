@@ -7,6 +7,7 @@ import {
   rmSync,
   symlinkSync,
   writeFileSync,
+  readdirSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1511,13 +1512,16 @@ describe("sorting into categories", () => {
 
   test("a move that storage refuses to record is undone", async () => {
     const { jobs, id, downloadDir, repository } = await finished("film.mkv");
+    mkdirSync(join(downloadDir, "Music"));
+    writeFileSync(join(downloadDir, "Music", "film.mkv"), "another");
     repository.faults.updates = 1;
     await expect(jobs.run((service) => service.setCategory(id, "music"))).rejects.toThrow();
-    expect(existsSync(join(downloadDir, "Video", "film.mkv"))).toBe(true);
-    expect(existsSync(join(downloadDir, "Music", "film.mkv"))).toBe(false);
+    // Under the name it had, though it got a counter where it went.
+    expect(readdirSync(join(downloadDir, "Video"))).toEqual(["film.mkv"]);
+    expect(readdirSync(join(downloadDir, "Music"))).toEqual(["film.mkv"]);
     expect(await jobs.run((service) => service.setCategory(id, "music"))).toMatchObject({
       folder: "Music",
-      fileName: "film.mkv",
+      fileName: "film (1).mkv",
     });
   });
 

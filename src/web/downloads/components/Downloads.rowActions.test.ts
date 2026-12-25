@@ -208,6 +208,22 @@ describe("Downloads: the category of a download", () => {
       }),
     ));
 
+  test("without the list of categories it says so, and nothing can be saved", () =>
+    play(
+      {
+        jobs: EVERY_STATE,
+        prepare: async (server) => void server.state.fail.set("/api/categories", 500),
+      },
+      (_, page) =>
+        Effect.gen(function* () {
+          yield* eventually(page.expect(row("done.pdf")).toExist());
+          yield* page.click(more("done.pdf"));
+          yield* page.click(menuItem("done.pdf", "Category…"));
+          yield* eventually(page.expect(Locator.inside(dialog, role("status"))).toHaveText(/\S/));
+          yield* page.expect(Locator.inside(dialog, button("Save"))).toBeDisabled();
+        }),
+    ));
+
   test("Cancel changes nothing, and a file that can't go along keeps its category, with the reason", () =>
     play({ jobs: EVERY_STATE }, (server, page) =>
       Effect.gen(function* () {

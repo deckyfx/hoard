@@ -158,9 +158,7 @@ export const categoryDialog = (
         draft === null ? null : h.div.class("space-y-4").children(fields(h, model, draft)),
         // Always in the dialog, so screen readers hear a refusal as it appears.
         liveRegion(h, "status").children(
-          model.notice._tag === "Refused"
-            ? Notice(h, "danger").children(model.notice.reason)
-            : null,
+          model.refusal === null ? null : Notice(h, "danger").children(model.refusal),
         ),
         dialogActions(h, "pt-2").children(
           button(h, { kind: "text", label: "Cancel", onClick: CategoriesMessage.ClosedDialog() }),

@@ -70,10 +70,13 @@ export const CategoriesModel = Schema.Struct({
   draft: Schema.NullOr(CategoryDraft),
   /** What is wrong with the draft, once a field was left or it was submitted. */
   problem: Schema.NullOr(Schema.Struct({ field: CategoryField, reason: Schema.String })),
+  /** Why the server refused the draft, shown in the dialog. */
+  refusal: Schema.NullOr(Schema.String),
   /** The draft is being sent. */
   saving: Schema.Boolean,
   /** The category whose deletion waits for a yes. */
   deleting: Schema.NullOr(Schema.String),
+  /** What the page says about sorting, a delete or a saved category. */
   notice: CategoriesNotice,
   /** The sorting just chosen, until the server has saved it. */
   sort: Schema.NullOr(Schema.Boolean),

@@ -105,11 +105,17 @@ export type FileMove =
  * gets a counter.
  *
  * @param to - The folder it goes to; empty for the download folder itself.
+ * @param name - The name it takes there; the one it has when left out.
  */
-export const movePublishedFile = (directory: string, file: StoredFile, to: string): FileMove => {
+export const movePublishedFile = (
+  directory: string,
+  file: StoredFile,
+  to: string,
+  name: string | null = file.fileName,
+): FileMove => {
   const check = checkPublishedFile(directory, file);
-  if (check.kind !== "file" || file.fileName === null) {
+  if (check.kind !== "file" || name === null) {
     return check.kind === "file" ? { kind: "missing" } : check;
   }
-  return { kind: "moved", fileName: moveInto(check.path, directory, to, file.fileName) };
+  return { kind: "moved", fileName: moveInto(check.path, directory, to, name) };
 };

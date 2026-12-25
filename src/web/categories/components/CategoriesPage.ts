@@ -34,6 +34,7 @@ const INITIAL: CategoriesModel = {
   problem: null,
   saving: false,
   deleting: null,
+  refusal: null,
   notice: CategoriesNotice.Idle(),
   sort: null,
   sortChoice: 0,
@@ -66,6 +67,7 @@ export const CategoriesPageNoDeps = Html.component({
       $.evolve({
         draft: () => NEW_DRAFT,
         problem: () => null,
+        refusal: () => null,
         notice: () => CategoriesNotice.Idle(),
       }),
     ClickedEdit: ($, { id }) => {
@@ -75,6 +77,7 @@ export const CategoriesPageNoDeps = Html.component({
         : $.evolve({
             draft: () => draftOf(category),
             problem: () => null,
+            refusal: () => null,
             notice: () => CategoriesNotice.Idle(),
           });
     },
@@ -85,7 +88,7 @@ export const CategoriesPageNoDeps = Html.component({
         : $.evolve({
             draft: (draft) => (draft === null ? null : { ...draft, [name]: value }),
             problem: (problem) => (problem?.field === name ? null : problem),
-            notice: () => CategoriesNotice.Idle(),
+            refusal: () => null,
           }),
     LeftField: ($, { name }) => {
       const { draft, problem } = $.model;
@@ -107,7 +110,7 @@ export const CategoriesPageNoDeps = Html.component({
         : $.evolve({
             draft: () => null,
             problem: () => null,
-            notice: () => CategoriesNotice.Idle(),
+            refusal: () => null,
           }),
     SubmittedCategory: ($) => {
       const { draft } = $.model;
@@ -121,6 +124,7 @@ export const CategoriesPageNoDeps = Html.component({
       return $.evolve({
         problem: () => null,
         saving: true,
+        refusal: () => null,
         notice: () => CategoriesNotice.Idle(),
       }).run(SaveCategory.make({ id: draft.id, ...tidyCategory(fieldsOf(draft)) }));
     },
@@ -134,7 +138,7 @@ export const CategoriesPageNoDeps = Html.component({
     FailedSaveCategory: ($, { status, reason }) =>
       status === 401
         ? $.evolve({ saving: false }).emit(CategoriesEvents.LostSession())
-        : $.evolve({ saving: false, notice: () => CategoriesNotice.Refused({ reason }) }),
+        : $.evolve({ saving: false, refusal: () => reason }),
     ClickedDelete: ($, { id }) => $.evolve({ deleting: id, notice: () => CategoriesNotice.Idle() }),
     ClosedDeleteDialog: ($) => ($.model.deleting === null ? $.model : $.evolve({ deleting: null })),
     ConfirmedDelete: ($) => {
@@ -235,9 +239,7 @@ export const CategoriesPageNoDeps = Html.component({
               CategoriesNotice.match(model.notice, {
                 Idle: () => null,
                 Done: ({ text }) => Notice(h, "success").children(text),
-                // A refusal of what the dialog holds shows in it.
-                Refused: ({ reason }) =>
-                  model.draft === null ? Notice(h, "danger").children(reason) : null,
+                Refused: ({ reason }) => Notice(h, "danger").children(reason),
               }),
             ),
           categories !== null

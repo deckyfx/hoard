@@ -5,16 +5,19 @@ import { CATEGORY_LOOK } from "../../../ui/categoryLook.ts";
 import { dialogActions, modalDialog } from "../../../ui/Dialog.ts";
 import { button } from "../../../ui/IconButton.ts";
 import { icon } from "../../../ui/icons.ts";
+import { liveRegion, Notice } from "../../../ui/Notice.ts";
 import { HINT } from "../../../ui/tokens.ts";
-import { jobName } from "../../shared/parts.ts";
+import { jobName, waiting } from "../../shared/parts.ts";
 import { DownloadsMessage, type H, type Model } from "../components/model.ts";
 
 /** What happens to the download's file. */
 const fileNote = (job: Job, sorted: boolean): string => {
-  if (!sorted) return "Its file stays in the download folder.";
-  return job.state === "done"
-    ? "Its file moves to that category's folder."
-    : "Its file goes to that category's folder once it is finished.";
+  if (job.state === "done") {
+    return sorted ? "Its file moves to that category's folder." : "Its file stays where it is.";
+  }
+  return sorted
+    ? "Its file goes to that category's folder once it is finished."
+    : "Its file goes to the download folder once it is finished.";
 };
 
 /** One category as a radio button, with its picture and its folder. */
@@ -47,12 +50,15 @@ export const categoryDialog = (
   h: H,
   open: Model["categorizing"],
   jobs: ReadonlyArray<Job>,
-  categories: ReadonlyArray<Category>,
+  categories: ReadonlyArray<Category> | null,
+  /** Why the categories could not be listed; `null` while they may still come. */
+  unlisted: string | null,
   /** Finished downloads go to their category's folder. */
   sorted: boolean,
 ) => {
   const titleId = h.id("category-title");
   const noteId = h.id("category-note");
+  const known = categories?.some(({ id }) => id === open?.category) === true;
   const job = jobs.find(({ id }) => id === open?.id);
   return modalDialog(h, {
     titleId,
@@ -75,10 +81,20 @@ export const categoryDialog = (
           .children(
             open === null
               ? null
-              : categories.map((category) =>
+              : categories?.map((category) =>
                   choice(h, category, category.id === open.category, sorted),
                 ),
           ),
+        // Always there, so screen readers hear what appears in it.
+        liveRegion(h, "status").children(
+          open === null || known
+            ? null
+            : categories !== null
+              ? Notice(h, "danger").children("Its category is gone. Pick another one.")
+              : unlisted !== null
+                ? Notice(h, "danger").children(unlisted)
+                : waiting(h, "Loading categories…"),
+        ),
         dialogActions(h).children(
           button(h, {
             kind: "text",
@@ -91,6 +107,7 @@ export const categoryDialog = (
             type: "submit",
             label: "Save",
             icon: "save",
+            disabled: !known,
           }),
         ),
       ),

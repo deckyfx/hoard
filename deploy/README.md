@@ -188,7 +188,8 @@ Removing a job (`DELETE /api/jobs/<id>`, any key or the admin) stops an unfinish
 one and deletes its partial files under `<download folder>/.hoard`. A finished
 job's file stays unless `?deleteFile=true` is added. Hoard deletes only a regular
 file directly inside the download folder or a category's folder in it (looked up
-through the real path, so a mounted or linked folder works); a link, a folder or a name that leads
+through the real path, so the download folder itself may be a mount or a link; a
+category's folder in it may not be a link); a link, a folder or a name that leads
 elsewhere is refused and the job is kept. A file that is already gone is reported
 as `missing` and the job is removed anyway. There is no cancel any more; jobs
 cancelled with an earlier release are deleted when the database migrates.
