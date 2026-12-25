@@ -253,6 +253,7 @@ export const testBrowser = ({
     }),
     Layer.succeed(ActiveTab, {
       found: Effect.sync(() => state.found),
+      clearFound: Effect.sync(() => void (state.found = [])),
       sendStream: (url) =>
         Effect.sync(() => {
           const stream = state.found.find((one) => one.url === url);

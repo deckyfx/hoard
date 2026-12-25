@@ -344,6 +344,20 @@ const findStream = async (context: BrowserContext, base: string, url: string): P
 
   await visit();
   await popup.getByText("Other addresses (1)").waitFor();
+  await popup.getByRole("button", { name: "Clear", exact: true }).click();
+  await popup.getByText("None found yet").waitFor();
+
+  await visit();
+  await popup.getByText("Other addresses (1)").waitFor();
+  // The next video without a new page: what was asked for just before would be its own.
+  await site.waitForTimeout(5500);
+  await site.evaluate(() => history.pushState(null, "", "?next"));
+  await site.waitForTimeout(500);
+  await popup.reload();
+  await popup.getByText("None found yet").waitFor();
+
+  await visit();
+  await popup.getByText("Other addresses (1)").waitFor();
   // Pausing forgets what was found; the page finds it again.
   const capture = popup.getByRole("switch", { name: "Catch downloads automatically" });
   await capture.click();

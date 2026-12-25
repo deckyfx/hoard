@@ -239,6 +239,8 @@ in memory and sends nothing to the server until you download one.
 - Downloading one opens the usual window, named after the page. Subtitles inside the stream can be
   embedded; subtitle files the page loaded separately are saved beside the video, such as
   `Film.en.vtt`, where players find them.
+- The list starts afresh when the page's address changes, also on sites that show the next video
+  without loading a new page. **Clear** empties it by hand; reload the page to find its video again.
 - **Catch downloads automatically** in the popup pauses it and forgets what was found.
 - Protected streams (DRM) can't be downloaded.
 

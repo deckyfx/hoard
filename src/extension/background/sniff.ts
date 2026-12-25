@@ -3,13 +3,16 @@
  * notes the addresses worth offering in session storage, which Chrome keeps in
  * memory. Runs only while "Find streams" is on and the pause switch is not.
  */
-import { streamsOf } from "../shared/handoffWindow.ts";
+import { forgetStreams, streamsOf } from "../shared/handoffWindow.ts";
 import { FEATURES_KEY, PAUSED_KEY, streamsKey, tabOf } from "../shared/keys.ts";
 import {
   addFound,
   badgeText,
   classify,
   type FoundStream,
+  movedTo,
+  type NotedStream,
+  pageOf,
   subtitleFormat,
 } from "../shared/streams.ts";
 
@@ -37,31 +40,39 @@ const show = async (tabId: number, found: ReadonlyArray<FoundStream>): Promise<v
   await chrome.action.setBadgeText({ tabId, text: badgeText(found) });
 };
 
-const note = async (tabId: number, next: FoundStream): Promise<void> => {
+const keep = async (tabId: number, found: ReadonlyArray<NotedStream>): Promise<void> => {
+  await chrome.storage.session.set({ [streamsKey(tabId)]: found });
+  await show(tabId, found);
+};
+
+const note = async (tabId: number, next: FoundStream, at: number): Promise<void> => {
   if (!(await isOn())) return;
   const found = await streamsOf(tabId);
-  const more = addFound(found, next);
-  if (more === found) return;
-  await chrome.storage.session.set({ [streamsKey(tabId)]: more });
-  await show(tabId, more);
+  const { url = "" } = await chrome.tabs.get(tabId);
+  const more = addFound(found, { ...next, page: pageOf(url), at });
+  if (more !== found) await keep(tabId, more);
 };
 
 const forget = async (tabId: number): Promise<void> => {
   await chrome.storage.session.remove(streamsKey(tabId));
 };
 
-const forgetTab = async (tabId: number): Promise<void> => {
-  await forget(tabId);
-  await chrome.action.setBadgeText({ tabId, text: "" });
-};
-
 /** Forgets what a frame loaded, such as an embedded player that moved on to another video. */
 const forgetFrame = async (tabId: number, frameId: number): Promise<void> => {
   const found = await streamsOf(tabId);
   const left = found.filter((one) => one.frameId !== frameId);
-  if (left.length === found.length) return;
-  await chrome.storage.session.set({ [streamsKey(tabId)]: left });
-  await show(tabId, left);
+  if (left.length < found.length) await keep(tabId, left);
+};
+
+/** The tab's address changed, with a new page or, as many players do for the next video, without. */
+const onUpdated = (tabId: number, { url }: chrome.tabs.OnUpdatedInfo): void => {
+  if (url === undefined) return;
+  const now = Date.now();
+  enqueue(async () => {
+    const found = await streamsOf(tabId);
+    const left = movedTo(found, pageOf(url), now);
+    if (left !== found) await keep(tabId, left);
+  });
 };
 
 /** Forgets every tab's: once nothing is caught, new pages would not clear them. */
@@ -90,7 +101,7 @@ const onHeaders = (details: chrome.webRequest.OnHeadersReceivedDetails): undefin
       headerOf(details.responseHeaders, "content-disposition") ?? "",
     );
     if (statusCode !== 204 && !(statusCode >= 300 && statusCode < 400) && !file) {
-      enqueue(() => (type === "main_frame" ? forgetTab(tabId) : forgetFrame(tabId, frameId)));
+      enqueue(() => (type === "main_frame" ? forgetStreams(tabId) : forgetFrame(tabId, frameId)));
     }
     return;
   }
@@ -100,7 +111,8 @@ const onHeaders = (details: chrome.webRequest.OnHeadersReceivedDetails): undefin
   if (kind === null) return;
   const origin = initiator === undefined || initiator === "null" ? null : initiator;
   const format = kind === "subtitle" ? { format: subtitleFormat(url, contentType) } : {};
-  enqueue(() => note(tabId, { url, kind, frameId, origin, ...format }));
+  const now = Date.now();
+  enqueue(() => note(tabId, { url, kind, frameId, origin, ...format }, now));
 };
 
 const listen = (): void => {
@@ -113,12 +125,14 @@ const listen = (): void => {
     },
     ["responseHeaders"],
   );
+  chrome.tabs.onUpdated.addListener(onUpdated);
 };
 
 /** Listens only while there is something to catch, so Chrome lets the worker sleep otherwise. */
 const follow = async (): Promise<void> => {
   if (await isOn()) return listen();
   chrome.webRequest.onHeadersReceived.removeListener(onHeaders);
+  chrome.tabs.onUpdated.removeListener(onUpdated);
   enqueue(forgetAll);
 };
 

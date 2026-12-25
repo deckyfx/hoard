@@ -9,6 +9,13 @@ import { withoutMediaExtension } from "../../domain/mediaName.ts";
 /** What an address leads to. */
 export type StreamKind = "hls" | "dash" | "subtitle";
 
+/** A found address as kept: with the page the tab showed, and when. */
+export interface NotedStream extends FoundStream {
+  /** As {@link pageOf} tells pages apart. */
+  readonly page: string;
+  readonly at: number;
+}
+
 /** Subtitle files as players name them. */
 export const SUBTITLE_FORMATS = ["vtt", "srt", "ass", "ssa"] as const;
 export type SubtitleFormat = (typeof SUBTITLE_FORMATS)[number];
@@ -86,11 +93,45 @@ export const subtitleFormat = (url: string, contentType: string | undefined): Su
 };
 
 /** Adds an address once; past {@link MAX_FOUND} the list stays as it is. */
-export const addFound = (
-  found: ReadonlyArray<FoundStream>,
-  next: FoundStream,
-): ReadonlyArray<FoundStream> =>
+export const addFound = <A extends FoundStream>(
+  found: ReadonlyArray<A>,
+  next: A,
+): ReadonlyArray<A> =>
   found.length >= MAX_FOUND || found.some(({ url }) => url === next.url) ? found : [...found, next];
+
+/** Query fields a player changes while the video stays the same. */
+const POSITION_FIELDS = ["t", "time", "start", "time_continue"];
+
+/**
+ * What tells a tab's pages apart. Many sites show the next video without
+ * loading a page: only the address changes. The position in a video does not
+ * count, nor a `#section`; a `#/route` does.
+ */
+export const pageOf = (address: string): string => {
+  const url = URL.parse(address);
+  if (url === null) return "";
+  for (const field of POSITION_FIELDS) url.searchParams.delete(field);
+  if (!/^#[/!]/.test(url.hash)) url.hash = "";
+  return url.href;
+};
+
+/** A player may ask for the next video this long before the address follows. */
+const AHEAD_MS = 5000;
+
+/**
+ * What is left once a tab shows another page: only what was asked for just
+ * before, which belongs to the new one. The same array when nothing changes.
+ */
+export const movedTo = (
+  found: ReadonlyArray<NotedStream>,
+  page: string,
+  now: number,
+): ReadonlyArray<NotedStream> =>
+  found.every((one) => one.page === page)
+    ? found
+    : found
+        .filter((one) => one.page === page || now - one.at <= AHEAD_MS)
+        .map((one) => ({ ...one, page }));
 
 /** What to offer from the addresses a tab loaded. */
 export interface Offered {

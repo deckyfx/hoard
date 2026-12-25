@@ -4,7 +4,13 @@ import { CaptureRules } from "../../domain/Capture.ts";
 import { DEFAULT_CAPTURE_RULES } from "../../domain/captureMatch.ts";
 import type { Cookie } from "../../domain/Job.ts";
 import { selectCookies } from "./cookies.ts";
-import { confirmInWindow, partitionOf, storeOf, streamsOf } from "./handoffWindow.ts";
+import {
+  confirmInWindow,
+  forgetStreams,
+  partitionOf,
+  storeOf,
+  streamsOf,
+} from "./handoffWindow.ts";
 import type { Features } from "./featureModel.ts";
 import { grantedFeatures, type OptionalApi } from "./grants.ts";
 import { FEATURES_KEY, PAUSED_KEY, pendingKey, RULES_KEY, SETTINGS_KEY } from "./keys.ts";
@@ -161,6 +167,8 @@ export class ActiveTab extends Context.Service<
     readonly sendPage: Effect.Effect<boolean, BrowserError>;
     /** The streams and subtitles found on the tab's page. */
     readonly found: Effect.Effect<ReadonlyArray<FoundStream>, BrowserError>;
+    /** Forgets them, until the page loads more. */
+    readonly clearFound: Effect.Effect<void, BrowserError>;
     /** Hands one of them to the download window. `false` when the page is gone meanwhile. */
     sendStream(url: string): Effect.Effect<boolean, BrowserError>;
   }
@@ -190,6 +198,10 @@ export class ActiveTab extends Context.Service<
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       // A tab that went to a page of the browser's own keeps the old list, which is not its.
       return tab?.id === undefined || !isDownloadable(tab.url ?? "") ? [] : streamsOf(tab.id);
+    }),
+    clearFound: call(async () => {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (tab?.id !== undefined) await forgetStreams(tab.id);
     }),
     sendStream: (url) =>
       call(async () => {

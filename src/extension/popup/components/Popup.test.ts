@@ -239,6 +239,19 @@ describe("Popup", () => {
         }),
     ));
 
+  test("Clear empties the list", () =>
+    play(
+      { features: { streams: true }, found: [stream("https://cdn.example/a.m3u8", "hls")] },
+      ({ state }) =>
+        Effect.gen(function* () {
+          const popup = yield* HtmlPlay.make(Popup, { extensionVersion: VERSION });
+          yield* popup.click(role("button", { name: "Clear" }));
+          yield* popup.expect(Locator.text("None found yet", { exact: false })).toExist();
+          yield* popup.expect(role("button", { name: "Clear" })).toBeAbsent();
+          expect(state.found).toEqual([]);
+        }),
+    ));
+
   test("says how to find a stream when there is none, and nothing while the feature is off", () =>
     Promise.all([
       play({ features: { streams: true } }, () =>

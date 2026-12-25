@@ -6,7 +6,9 @@ import {
   classify,
   type FoundStream,
   MAX_FOUND,
+  movedTo,
   offer,
+  pageOf,
   subtitleFileName,
   subtitleFormat,
 } from "./streams.ts";
@@ -48,6 +50,24 @@ describe("addFound", () => {
     expect(addFound([one], one)).toEqual([one]);
     const full = Array.from({ length: MAX_FOUND }, (_, i) => found(`https://a.test/${i}.m3u8`));
     expect(addFound(full, one)).toBe(full);
+  });
+});
+
+describe("another video in the same tab", () => {
+  test("a page is its address, without the position in the video", () => {
+    const page = pageOf("https://a.test/watch?v=1&t=20#comments");
+    expect(page).toBe("https://a.test/watch?v=1");
+    expect(pageOf("https://a.test/watch?v=2")).not.toBe(page);
+    expect(pageOf("https://a.test/#/film/2")).not.toBe(pageOf("https://a.test/#/film/1"));
+    expect(pageOf("")).toBe("");
+  });
+
+  test("drops what the last one loaded, but not what the new one just asked for", () => {
+    const old = { ...found("https://a.test/1.m3u8"), page: "one", at: 1000 };
+    const early = { ...found("https://a.test/2.m3u8"), page: "one", at: 9000 };
+    expect(movedTo([old, early], "two", 10_000)).toEqual([{ ...early, page: "two" }]);
+    const same = [old, early];
+    expect(movedTo(same, "one", 60_000)).toBe(same);
   });
 });
 

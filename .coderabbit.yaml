@@ -560,7 +560,8 @@ reviews:
         download came from either, so the last trusted click counts, for ten seconds. A stream
         a player loads later in the same document, from the same host, is listed under "Other
         addresses": nothing tells a new video's main playlist from a quality of the first one,
-        and guessing wrong would offer a single quality; a new document or frame starts afresh.
+        and guessing wrong would offer a single quality; a new document, frame
+        or tab address starts afresh, except for what was asked for in the five seconds before.
         A key may read the capture rules, for "Sync from Hoard": keys have no scopes.
     - path: "src/scripts/e2e/**"
       instructions: >-

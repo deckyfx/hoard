@@ -5,7 +5,7 @@
  */
 import { pendingKey, streamsKey } from "./keys.ts";
 import type { PartitionKey, PendingDownload } from "./Settings.ts";
-import type { FoundStream } from "./streams.ts";
+import type { NotedStream } from "./streams.ts";
 
 /** Opens the download window, always outside the page. */
 export const openWindow = (query: string) =>
@@ -41,9 +41,9 @@ export const partitionOf = async (
 };
 
 /** The streams and subtitles a tab loaded, as the worker noted them. */
-export const streamsOf = async (tabId: number): Promise<ReadonlyArray<FoundStream>> => {
+export const streamsOf = async (tabId: number): Promise<ReadonlyArray<NotedStream>> => {
   const key = streamsKey(tabId);
-  const items = await chrome.storage.session.get<Record<string, ReadonlyArray<FoundStream>>>(key);
+  const items = await chrome.storage.session.get<Record<string, ReadonlyArray<NotedStream>>>(key);
   return items[key] ?? [];
 };
 
@@ -52,4 +52,10 @@ export const confirmInWindow = async (pending: PendingDownload): Promise<void> =
   const id = crypto.randomUUID();
   await chrome.storage.session.set({ [pendingKey(id)]: pending });
   await openWindow(`?pending=${id}`);
+};
+
+/** Forgets a tab's streams, and the number on its icon. */
+export const forgetStreams = async (tabId: number): Promise<void> => {
+  await chrome.storage.session.remove(streamsKey(tabId));
+  await chrome.action.setBadgeText({ tabId, text: "" });
 };

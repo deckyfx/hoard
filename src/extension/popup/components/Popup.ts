@@ -28,6 +28,8 @@ export const PopupMessage = UiSchema.TaggedEnum({
   ClickedSendPage: {},
   SentPage: {},
   ClickedStream: { url: Schema.String },
+  ClickedClear: {},
+  CompletedClear: {},
   FailedSendPage: { reason: Schema.String },
   ToggledPaused: {},
 });
@@ -77,6 +79,26 @@ export class SendStream extends Command.Service<SendStream>()("extension/SendStr
                 : PopupMessage.FailedSendPage({
                     reason: "That page is gone. Play the video again, then reopen this.",
                   }),
+            onFailure: ({ reason }) => PopupMessage.FailedSendPage({ reason }),
+          }),
+        );
+    }),
+  );
+}
+
+/** Empties the list of streams found on the tab's page. */
+export class ClearStreams extends Command.Service<ClearStreams>()("extension/ClearStreams", {
+  success: PopupMessage,
+  invalidates: () => [GetStreams],
+}) {
+  /** Runs over {@link ActiveTab}. */
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const tab = yield* ActiveTab;
+      return () =>
+        tab.clearFound.pipe(
+          Effect.match({
+            onSuccess: () => PopupMessage.CompletedClear(),
             onFailure: ({ reason }) => PopupMessage.FailedSendPage({ reason }),
           }),
         );
@@ -164,12 +186,22 @@ const streamsCard = (
     .class(`${CARD} p-4`)
     .attr("aria-labelledby", titleId)
     .children(
-      h.h2.class("text-sm font-medium").attr("id", titleId).children("Streams on this page"),
+      h.div.class("flex min-h-9 items-center justify-between gap-2").children(
+        h.h2.class("text-sm font-medium").attr("id", titleId).children("Streams on this page"),
+        found.length === 0
+          ? null
+          : button(h, {
+              kind: "text",
+              label: "Clear",
+              attrs: { "aria-describedby": titleId },
+              onClick: PopupMessage.ClickedClear(),
+            }),
+      ),
       streams.length === 0
         ? h.p
             .class(`mt-0.5 ${HINT}`)
             .children(
-              "None found yet. On YouTube and similar sites, use Send this page. Elsewhere, play the video, then open this again.",
+              "None found yet. On YouTube and similar sites, use Send this page. Elsewhere, play the video, or reload its page, then open this again.",
             )
         : h.div
             .class("mt-1 max-h-64 overflow-y-auto")
@@ -216,6 +248,8 @@ export const PopupNoDeps = Html.component({
   init: () => ({ sendError: null }),
   update: {
     ClickedSendPage: ($) => $.evolve({ sendError: () => null }).run(SendThisPage.make()),
+    ClickedClear: ($) => $.evolve({ sendError: null }).run(ClearStreams.make()),
+    CompletedClear: ($) => $.model,
     ClickedStream: ($, { url }) =>
       $.evolve({ sendError: () => null }).run(SendStream.make({ url })),
     // The window opens, and Chrome closes the popup.
@@ -368,6 +402,7 @@ export const Popup = PopupNoDeps.pipe(
       GetFeatures.layer,
       GetStreams.layer,
       SendStream.layer,
+      ClearStreams.layer,
       SetPaused.layer,
       OpenDashboard.layer,
       OpenSettings.layer,
