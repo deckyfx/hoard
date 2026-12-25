@@ -565,6 +565,11 @@ reviews:
         and guessing wrong would offer a single quality; a new document, frame
         or tab address starts afresh, except for what was asked for in the five seconds before.
         A key may read the capture rules, for "Sync from Hoard": keys have no scopes.
+        Once a pressed or recorded document is gone, only the cookies of its partition are left
+        out. The site's unpartitioned cookies do not depend on the document, and "Send cookies"
+        sends them for every download of that host. "Let Chrome download it" starts the
+        address again without the first page's referrer: Chrome refuses a Referer in
+        `chrome.downloads.download` ("Unsafe request header name"). The page's own link still works.
     - path: "src/scripts/e2e/**"
       instructions: >-
         This is an end-to-end test harness, not production code. It intentionally spawns the

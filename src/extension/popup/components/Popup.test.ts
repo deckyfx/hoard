@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, Layer, Redacted, type Scope } from "effect";
-import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
 import { SAVED, testBrowser, type Setup } from "../../testing.ts";
+import { NO_FEATURES } from "../../shared/featureModel.ts";
 import type { FoundStream } from "../../shared/streams.ts";
-import { Popup } from "./Popup.ts";
+import { Popup, PopupNoDeps } from "./Popup.ts";
 
 const role = HtmlLocator.role;
 const status = role("status");
@@ -250,6 +251,21 @@ describe("Popup", () => {
           yield* popup.expect(role("button", { name: "Clear" })).toBeAbsent();
           expect(state.found).toEqual([]);
         }),
+    ));
+
+  test("does not say that nothing was found before the list is read", () =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const none = Locator.text("None found yet", { exact: false });
+          const s = yield* HtmlScene.make(PopupNoDeps, { extensionVersion: VERSION });
+          for (const other of ["connection", "dashboard", "paused"] as const) s.keepPending(other);
+          s.loaded("features", { ...NO_FEATURES, streams: true });
+          s.expect(none).toBeAbsent();
+          s.loaded("streams", []);
+          s.expect(none).toExist();
+        }),
+      ),
     ));
 
   test("says how to find a stream when there is none, and nothing while the feature is off", () =>

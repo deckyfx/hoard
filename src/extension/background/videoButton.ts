@@ -39,7 +39,7 @@ const press = async (src: string, sender: chrome.runtime.MessageSender): Promise
   if (!isDownloadable(target.url)) return;
   const [storeId, partitionKey] = await Promise.all([
     storeOf(tab.id),
-    // None once the frame shows another document than the one pressed in.
+    // Once the frame shows another document, the site's ordinary cookies alone are sent.
     partitionOf(tab.id, frameId, documentId),
   ]);
   await confirmInWindow({

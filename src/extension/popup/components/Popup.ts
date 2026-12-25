@@ -312,7 +312,8 @@ export const PopupNoDeps = Html.component({
             ),
         ),
         connection === null ? null : trouble(h, connection, hintId),
-        features?.streams === true
+        // Not before the list is read: an empty one says that nothing was found.
+        features?.streams === true && !AsyncResult.isInitial(h.queries.streams)
           ? streamsCard(h, h.id("streams"), found, h.isRunning(SendStream))
           : null,
         h.section
