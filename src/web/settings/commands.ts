@@ -11,9 +11,13 @@ import { AppliedSettings, ServerSettings, SettingsChange } from "../../domain/Se
 import { GetSettings } from "./queries/GetSettings.ts";
 import { SettingsApi } from "./services/SettingsApi.ts";
 
-/** Saves the settings given; the others stay. Every view of them refetches after it. */
+/**
+ * Saves the settings given; the others stay. Every view of them refetches after
+ * it. Saves run one after the other, so the last choice made is the one that stays.
+ */
 export class SaveSettings extends Command.Service<SaveSettings>()("settings/SaveSettings", {
   args: { settings: SettingsChange },
+  mode: "queue",
   success: ServerSettings,
   error: ApiError,
   invalidates: () => [GetSettings],

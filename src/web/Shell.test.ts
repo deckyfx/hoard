@@ -5,11 +5,11 @@ import { HtmlLocator, HtmlPlay, TestMediaQueries } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing";
 
 import { version } from "../../package.json" with { type: "json" };
-import { App } from "./App.ts";
+import { App, AppNoDeps } from "./App.ts";
 import { AppRoute } from "./routes.ts";
 import { PHONE } from "./shell/Panel.ts";
 import { follow } from "./downloads/testing.ts";
-import { NARROW, Shell, ShellEvents } from "./Shell.ts";
+import { NARROW, Shell, ShellEvents, ShellNoDeps } from "./Shell.ts";
 import { DEFAULT_PREFS, type Prefs } from "./shell/Preferences.ts";
 import { EVERY_STATE, eventually, type ServerSetup, testServer } from "./testing.ts";
 
@@ -415,6 +415,12 @@ describe("Shell: the speed card", () => {
         expect(server.state.prefs.at(-1)).toEqual({ ...DEFAULT_PREFS, speedOpen: true });
       }),
     ));
+
+  test("the stored choices win over the ones a history entry was left with, after a reload", () => {
+    // The app and the shell keep nothing in history; the pages in them do.
+    expect(AppNoDeps.definition.restore).toBe(false);
+    expect(ShellNoDeps.definition.restore).toBe(false);
+  });
 
   test("starts closed on a phone, unless it was opened there before", () =>
     run({ jobs: EVERY_STATE }, () =>

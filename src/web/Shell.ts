@@ -179,8 +179,9 @@ export const ShellNoDeps = Html.component({
     keys: { query: ListKeys, args: () => ({}), onChange: lostSession },
     settings: { query: GetSettings, args: () => ({}), onChange: lostSession },
   },
-  // A drawer or menu left open doesn't come back with Back and forward.
-  restore: (model) => ({ ...model, drawer: false, openMenu: null }),
+  // History brings nothing back: the theme, the sidebar and the speed card follow the choices
+  // stored in this browser, which may have changed since the entry was left.
+  restore: false,
 }).make({
   init: ($) => {
     const prefs = $.props.initialPrefs ?? DEFAULT_PREFS;

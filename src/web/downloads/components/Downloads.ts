@@ -5,7 +5,7 @@ import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 
 import type { ApiError } from "../../../domain/ApiError.ts";
 import type { Job } from "../../../domain/Job.ts";
-import { beforeForDrop, beforeForStep, placesAfterMove, queueOf } from "../../../domain/queue.ts";
+import { beforeForDrop, beforeForStep } from "../../../domain/queue.ts";
 import { ListKeys } from "../../keys/queries/ListKeys.ts";
 import { KeysApi } from "../../keys/services/KeysApi.ts";
 import { AppRoute, DownloadsRoute } from "../../routes.ts";
@@ -75,15 +75,7 @@ const patch = (
 const moveJob = (jobs: ReadonlyArray<Job>, id: string, before: string | null | undefined) => {
   const job = jobs.find((each) => each.id === id);
   if (job === undefined || before === undefined) return null;
-  const waiting = queueOf(jobs);
-  const target = jobs.find((each) => each.id === before) ?? null;
-  const place = placesAfterMove(jobs, id, target).find((each) => each.id === id);
-  const to = waiting.findIndex((each) => each.queuePosition === place?.queuePosition) + 1;
-  return MoveJob.make({
-    id,
-    before,
-    announcement: `Moved ${jobName(job)} to number ${to} of ${waiting.length} in the queue.`,
-  });
+  return MoveJob.make({ id, before, name: jobName(job) });
 };
 
 /** Says the sign-in is gone when a query finds it so. */

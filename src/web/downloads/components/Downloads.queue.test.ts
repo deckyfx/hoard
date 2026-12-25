@@ -89,6 +89,19 @@ describe("Downloads: the queue", () => {
       }),
     ));
 
+  test("says the place it has by then, when another one left the queue before the move", () =>
+    playApp(setup, (server, page) =>
+      Effect.gen(function* () {
+        yield* page.click(more(name("b")));
+        // Elsewhere, unseen here until the list is read again.
+        yield* Effect.promise(() => server.controlJob("c", "pause"));
+        yield* page.click(menuItem(name("b"), "Move up"));
+        yield* eventually(
+          page.expect(Locator.text("Moved b.bin to number 1 of 2 in the queue.")).toExist(),
+        );
+      }),
+    ));
+
   test("only waiting downloads move", () =>
     playApp(setup, (_, page) =>
       Effect.gen(function* () {

@@ -720,7 +720,16 @@ export const jobCoreLayer = (
               yield* findIn(id, (state) => state === "queued");
               const target = before === null ? null : yield* find(before);
               const moved = placesAfterMove(yield* repository.list, id, target);
-              if (moved.length > 0) yield* repository.reorder(moved);
+              if (moved.length > 0) {
+                yield* repository.reorder(moved);
+                // Every job whose place changed, not only the one that was moved.
+                const changed = new Set(moved.map((place) => place.id));
+                for (const record of yield* repository.list) {
+                  if (changed.has(record.id)) {
+                    yield* PubSub.publish(changes, saved(toJob(record)));
+                  }
+                }
+              }
               return toJob(yield* find(id));
             }),
           ),

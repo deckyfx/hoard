@@ -91,6 +91,9 @@ export const AppNoDeps = Html.component({
     prefs: Prefs,
   }),
   message: AppMessage,
+  // The address and the choices stored in this browser say it all; an older copy of them, kept
+  // in history, must not come back with a reload.
+  restore: false,
   queries: {
     session: {
       query: GetSession,

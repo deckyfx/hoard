@@ -145,7 +145,7 @@ A new download, and one that is resumed, goes to the end of the queue. The dashb
 **Unfinished** view lists the queue in order: what runs, what waits (numbered), then what is
 paused or failed. Drag a waiting download, or use Move to top, Move up and Move down in its menu.
 Only waiting downloads move (409 for the others). The order is one for everybody and survives a
-restart; downloads that were running then come first.
+restart; downloads that were running then wait at the place they had.
 
 ### Speed limit
 

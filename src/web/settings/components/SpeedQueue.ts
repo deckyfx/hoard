@@ -47,6 +47,8 @@ const focusAmount = HtmlCommand.focus(AmountRef, () => SettingsMessage.FocusedAm
 export const restoreSettings = (model: SettingsModel): SettingsModel => ({
   ...model,
   notice: SettingsNotice.Idle(),
+  // Its save's reply does not come back with it, so the saved number shows.
+  atOnce: null,
   queueNotice: SettingsNotice.Idle(),
 });
 
@@ -83,6 +85,7 @@ export const SpeedQueueNoDeps = Html.component({
     submitted: null,
     notice: SettingsNotice.Idle(),
     atOnce: null,
+    choice: 0,
     queueNotice: SettingsNotice.Idle(),
   }),
   update: {
@@ -166,28 +169,34 @@ export const SpeedQueueNoDeps = Html.component({
             notice: () => SettingsNotice.Refused({ reason }),
           }),
     // Saved as it is chosen, apart from the limit's form, whose draft stays as it is.
-    ChoseAtOnce: ($, { count }) =>
-      $.evolve({ atOnce: count, queueNotice: () => SettingsNotice.Idle() }).run(
+    ChoseAtOnce: ($, { count }) => {
+      const choice = $.model.choice + 1;
+      return $.evolve({ atOnce: count, choice, queueNotice: () => SettingsNotice.Idle() }).run(
         SaveSettings.make({ settings: { simultaneousDownloads: count } }).pipe(
           Command.match({
             onSuccess: (saved) =>
-              SettingsMessage.SucceededSaveAtOnce({ count: saved.simultaneousDownloads }),
-            onFailure: ({ status, reason }) => SettingsMessage.FailedSaveAtOnce({ status, reason }),
+              SettingsMessage.SucceededSaveAtOnce({ choice, count: saved.simultaneousDownloads }),
+            onFailure: ({ status, reason }) =>
+              SettingsMessage.FailedSaveAtOnce({ choice, status, reason }),
           }),
         ),
-      ),
-    SucceededSaveAtOnce: ($, { count }) =>
-      $.model.atOnce === count
+      );
+    },
+    // The reply to an earlier choice says nothing: a later one is on its way.
+    SucceededSaveAtOnce: ($, { choice, count }) =>
+      choice === $.model.choice
         ? $.evolve({
             atOnce: null,
             queueNotice: () =>
               SettingsNotice.Done({ text: `Saved: up to ${plural(count, "download")} at once.` }),
           })
         : $.model,
-    FailedSaveAtOnce: ($, { status, reason }) =>
-      status === 401
-        ? $.emit(SettingsEvents.LostSession())
-        : $.evolve({ atOnce: null, queueNotice: () => SettingsNotice.Refused({ reason }) }),
+    FailedSaveAtOnce: ($, { choice, status, reason }) => {
+      if (status === 401) return $.emit(SettingsEvents.LostSession());
+      return choice === $.model.choice
+        ? $.evolve({ atOnce: null, queueNotice: () => SettingsNotice.Refused({ reason }) })
+        : $.model;
+    },
     ToggledShowSpeed: ($, { shown }) => $.emit(SettingsEvents.ChangedShowSpeed({ shown })),
     ClickedApply: ($) =>
       $.evolve({ notice: () => SettingsNotice.Idle() }).run(

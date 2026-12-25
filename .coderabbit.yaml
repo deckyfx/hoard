@@ -300,8 +300,12 @@ reviews:
         server runs; `GET`, `PATCH` and `POST /api/settings/apply` are admin only, and the PATCH
         changes only the settings sent (none is allowed, and changes nothing). How many
         downloads run at once is 1 to 9, 3 by default, with no "unlimited"; it replaced the
-        MAX_CONCURRENT variable without a fallback. It is read on each scheduling pass, the last
-        value read standing in when storage fails. Lowering it stops no running download.
+        MAX_CONCURRENT variable without a fallback, so the first start after the upgrade runs up
+        to 3 whatever that variable said (accepted: pre-1.0 breaking change, in the notes). It is
+        read on each scheduling pass, the last value read standing in, logged, when storage fails;
+        the next pass (any job change, or saving again) reads it afresh, and no retry is added for
+        that. Lowering it stops no running download. Jobs that ran when Hoard stopped wait at the
+        place they had; nothing promises them the front.
         The queue is one list for everybody: each job keeps a `queuePosition`, new and resumed
         jobs go to the end, only `queued` jobs move, and a move hands the waiting jobs' own
         positions out again in one transaction under the scheduler's lock. The numbers only

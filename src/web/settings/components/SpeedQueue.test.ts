@@ -369,6 +369,19 @@ describe("Speed & queue: downloads at once", () => {
       }),
     ));
 
+  test("the late failure of an earlier choice neither clears the later one nor speaks for it", () => {
+    const chose = (count: number) => SettingsMessage.ChoseAtOnce({ count });
+    const s = Story.start(SpeedQueueNoDeps, { showSpeed: true })
+      .loaded("settings", { downloadSpeedLimit: null, simultaneousDownloads: 3 })
+      .send(chose(5))
+      .keepPending(SaveSettings)
+      .send(chose(7))
+      .send(SettingsMessage.FailedSaveAtOnce({ choice: 1, status: 500, reason: "No" }));
+    expect([s.model.atOnce, s.model.queueNotice._tag]).toEqual([7, "Idle"]);
+    s.send(SettingsMessage.SucceededSaveAtOnce({ choice: 2, count: 7 }));
+    expect([s.model.atOnce, s.model.queueNotice._tag]).toEqual([null, "Done"]);
+  });
+
   test("Show speed indicator asks the shell, which keeps the choice", () =>
     play({}, (_, page) =>
       Effect.gen(function* () {

@@ -43,6 +43,13 @@ describe("the queue's order", () => {
     expect(placesAfterMove(JOBS, "a", place("a", 3))).toEqual([]);
   });
 
+  test("a job that no longer waits moves nothing", () => {
+    for (const id of ["run", "paused", "gone"]) {
+      expect(placesAfterMove(JOBS, id, place("a", 3))).toEqual([]);
+      expect(placesAfterMove(JOBS, id, null)).toEqual([]);
+    }
+  });
+
   test("before a job that no longer waits is in front of those after it", () => {
     expect(ids(queueOf(after("c", "run")))).toBe("cab");
     expect(ids(queueOf(after("a", "paused")))).toBe("bac");

@@ -4,7 +4,8 @@ import { Command } from "effect/ui";
 
 import { Clipboard } from "../shared/CopyButton.ts";
 import { ListKeys } from "../keys/queries/ListKeys.ts";
-import { placesAfterMove } from "../../domain/queue.ts";
+import type { Job } from "../../domain/Job.ts";
+import { placesAfterMove, queueOf } from "../../domain/queue.ts";
 import { type Batch, DownloadsMessage, RunAction } from "./components/model.ts";
 import { ListJobs } from "./queries/ListJobs.ts";
 import { JobsApi } from "./services/JobsApi.ts";
@@ -32,6 +33,15 @@ export class ControlJob extends Command.Service<ControlJob>()("downloads/Control
   );
 }
 
+/** What to say once the job `id` moved, with its place among `jobs` while it waits. */
+const movedText = (jobs: ReadonlyArray<Job>, id: string, name: string): string => {
+  const waiting = queueOf(jobs);
+  const at = waiting.findIndex((job) => job.id === id);
+  return at === -1
+    ? `Moved ${name} in the queue.`
+    : `Moved ${name} to number ${at + 1} of ${waiting.length} in the queue.`;
+};
+
 /**
  * Moves a waiting job in the queue. The list shows it moved at once; moves run
  * one after the other, so the last one made is the one that stays.
@@ -41,8 +51,8 @@ export class MoveJob extends Command.Service<MoveJob>()("downloads/MoveJob", {
     id: Schema.String,
     /** The job to go before, or `null` for the end of the queue. */
     before: Schema.NullOr(Schema.String),
-    /** What to say once it moved. */
-    announcement: Schema.String,
+    /** What to call it once it moved. */
+    name: Schema.String,
   },
   mode: "queue",
   success: DownloadsMessage,
@@ -64,10 +74,14 @@ export class MoveJob extends Command.Service<MoveJob>()("downloads/MoveJob", {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* JobsApi;
-      return ({ id, before, announcement }) =>
+      return ({ id, before, name }) =>
         api.move(id, before).pipe(
+          // Where it stands now, not where it was sent: jobs may have started meanwhile. The
+          // move is done by then, so a list that can't be read only leaves the number out.
+          Effect.andThen(Effect.orElseSucceed(api.list, () => [])),
           Effect.match({
-            onSuccess: () => DownloadsMessage.SucceededMoveJob({ announcement }),
+            onSuccess: (jobs) =>
+              DownloadsMessage.SucceededMoveJob({ announcement: movedText(jobs, id, name) }),
             onFailure: ({ status, reason }) =>
               DownloadsMessage.FailedControlJob({ id, batch: null, status, reason }),
           }),

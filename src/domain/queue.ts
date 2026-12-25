@@ -17,6 +17,7 @@ export const lastPlace = (jobs: ReadonlyArray<Pick<Job, "queuePosition">>): numb
  * `target`, or to the end for `null`. The waiting jobs share out the places
  * they have now, so no other job's place is taken. A target that has started
  * meanwhile still has its place, so the job goes in front of those after it.
+ * Nothing changes when `id` itself no longer waits.
  */
 export const placesAfterMove = (
   jobs: ReadonlyArray<Placed>,
@@ -25,6 +26,7 @@ export const placesAfterMove = (
 ): ReadonlyArray<Pick<Job, "id" | "queuePosition">> => {
   if (target?.id === id) return [];
   const waiting = queueOf(jobs);
+  if (!waiting.some((job) => job.id === id)) return [];
   const others = waiting.map((job) => job.id).filter((each) => each !== id);
   const next =
     target === null

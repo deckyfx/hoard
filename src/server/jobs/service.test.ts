@@ -1108,6 +1108,24 @@ describe("the queue", () => {
     expect(engine.started.map((job) => nameOf(job.jobId))).toEqual(["run", "b", "d", "c", "a"]);
   });
 
+  test("everybody watching a job whose place changed is told", async () => {
+    const { jobs, ids, move } = await waiting("a", "b", "c");
+    const seen: number[] = [];
+    const watching = jobs.run((service) =>
+      service.watch(ids["a"]!).pipe(
+        Stream.tap((job) => Effect.sync(() => seen.push(job.queuePosition))),
+        Stream.take(2),
+        Stream.runDrain,
+      ),
+    );
+    await eventually(() => seen.length === 1);
+    await move("c", "a");
+    await watching;
+    const [before, after] = seen;
+    expect(after).toBeGreaterThan(before!);
+    expect(after).toBe((await jobs.run((service) => service.get(ids["a"]!))).queuePosition);
+  });
+
   test("moving before a job that has started meanwhile goes to the front", async () => {
     const { order, move } = await waiting("a", "b", "c");
     await move("c", "run");

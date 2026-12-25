@@ -333,6 +333,12 @@ export const testServer = ({
     if (response.status !== 200) throw new Error(`Sign-in refused: ${response.status}`);
   };
 
+  /** Pauses or resumes a job, as another tab would. */
+  const controlJob = async (id: string, action: "pause" | "resume"): Promise<void> => {
+    const response = await send(`${TEST_ORIGIN}/api/jobs/${id}/${action}`, { method: "POST" });
+    if (response.status !== 200) throw new Error(`The ${action} was refused: ${response.status}`);
+  };
+
   /** Deletes a key, as another tab would. */
   const deleteKey = async (name: string): Promise<void> => {
     const response = await send(`${TEST_ORIGIN}/api/keys/${name}`, { method: "DELETE" });
@@ -372,6 +378,7 @@ export const testServer = ({
     state,
     layer,
     signIn,
+    controlJob,
     deleteKey,
     setLimit,
     createKey,

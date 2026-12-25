@@ -32,8 +32,8 @@ export const SettingsMessage = UiSchema.TaggedEnum({
   FailedSaveSettings: { status: Schema.Finite, reason: Schema.String },
   /** How many downloads run at once, chosen from the list: saved at once. */
   ChoseAtOnce: { count: Schema.Finite },
-  SucceededSaveAtOnce: { count: Schema.Finite },
-  FailedSaveAtOnce: { status: Schema.Finite, reason: Schema.String },
+  SucceededSaveAtOnce: { choice: Schema.Finite, count: Schema.Finite },
+  FailedSaveAtOnce: { choice: Schema.Finite, status: Schema.Finite, reason: Schema.String },
   /** Show speed indicator was ticked or unticked, for this browser. */
   ToggledShowSpeed: { shown: Schema.Boolean },
   ClickedApply: {},
@@ -85,6 +85,8 @@ export const SettingsModel = Schema.Struct({
   notice: SettingsNotice,
   /** The number of downloads at once just chosen, until the server has saved it. */
   atOnce: Schema.NullOr(Schema.Finite),
+  /** Counts the choices of that number; only the reply to the last one says anything. */
+  choice: Schema.Finite,
   /** What the last change of that number came to. */
   queueNotice: SettingsNotice,
 });
