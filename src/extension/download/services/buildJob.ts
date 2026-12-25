@@ -1,7 +1,7 @@
 import type { Cookie, CreateJob, Engine, Media } from "../../../domain/Job.ts";
 import type { ResolveRequest } from "../../../domain/Resolve.ts";
 import type { PendingDownload } from "../../shared/Settings.ts";
-import { subtitleFileName } from "../../shared/streams.ts";
+import { type SubtitleFile, subtitleFileName } from "../../shared/streams.ts";
 import { cleanText, isDownloadable, MAX_LINE, referrerFor } from "../../shared/url.ts";
 
 /** What the user confirmed. */
@@ -69,19 +69,19 @@ export const buildJob = (
  * and in the same category, so a player finds it beside the video.
  *
  * @param pending - The stream the page loaded it with.
- * @param url - The subtitle's address.
+ * @param file - The subtitle.
  * @param video - What was confirmed for the video.
  */
 export const buildSubtitleJob = (
   pending: PendingDownload,
-  url: string,
+  file: SubtitleFile,
   video: Confirmed,
   cookies: ReadonlyArray<Cookie>,
   userAgent: string,
 ): CreateJob =>
   buildJob(
-    { ...pending, url },
-    { fileName: subtitleFileName(cleanText(video.fileName), url), category: video.category },
+    { ...pending, url: file.url },
+    { fileName: subtitleFileName(cleanText(video.fileName), file), category: video.category },
     { engine: "aria2", media: null },
     cookies,
     userAgent,

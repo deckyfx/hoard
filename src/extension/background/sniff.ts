@@ -5,7 +5,13 @@
  */
 import { streamsOf } from "../shared/handoffWindow.ts";
 import { FEATURES_KEY, PAUSED_KEY, streamsKey, tabOf } from "../shared/keys.ts";
-import { addFound, badgeText, classify, type FoundStream } from "../shared/streams.ts";
+import {
+  addFound,
+  badgeText,
+  classify,
+  type FoundStream,
+  subtitleFormat,
+} from "../shared/streams.ts";
 
 /** Tints the number on the toolbar icon as the brand. */
 const BADGE = { background: "#047857", text: "#ffffff" } as const;
@@ -44,6 +50,20 @@ const forget = async (tabId: number): Promise<void> => {
   await chrome.storage.session.remove(streamsKey(tabId));
 };
 
+const forgetTab = async (tabId: number): Promise<void> => {
+  await forget(tabId);
+  await chrome.action.setBadgeText({ tabId, text: "" });
+};
+
+/** Forgets what a frame loaded, such as an embedded player that moved on to another video. */
+const forgetFrame = async (tabId: number, frameId: number): Promise<void> => {
+  const found = await streamsOf(tabId);
+  const left = found.filter((one) => one.frameId !== frameId);
+  if (left.length === found.length) return;
+  await chrome.storage.session.set({ [streamsKey(tabId)]: left });
+  await show(tabId, left);
+};
+
 /** Forgets every tab's: once nothing is caught, new pages would not clear them. */
 const forgetAll = async (): Promise<void> => {
   const tabs = Object.keys(await chrome.storage.session.get())
@@ -64,24 +84,23 @@ const headerOf = (
 const onHeaders = (details: chrome.webRequest.OnHeadersReceivedDetails): undefined => {
   const { tabId, url, frameId, statusCode, type, initiator } = details;
   if (tabId < 0) return;
-  if (type === "main_frame") {
-    // A new page makes the old list stale; a redirect, no content or a file is no new page.
+  if (type === "main_frame" || type === "sub_frame") {
+    // A new document makes the old list stale; a redirect, no content or a file is none.
     const file = /^\s*attachment/i.test(
       headerOf(details.responseHeaders, "content-disposition") ?? "",
     );
     if (statusCode !== 204 && !(statusCode >= 300 && statusCode < 400) && !file) {
-      enqueue(async () => {
-        await forget(tabId);
-        await chrome.action.setBadgeText({ tabId, text: "" });
-      });
+      enqueue(() => (type === "main_frame" ? forgetTab(tabId) : forgetFrame(tabId, frameId)));
     }
     return;
   }
   if (statusCode < 200 || statusCode >= 300) return;
-  const kind = classify(url, headerOf(details.responseHeaders, "content-type"));
+  const contentType = headerOf(details.responseHeaders, "content-type");
+  const kind = classify(url, contentType);
   if (kind === null) return;
   const origin = initiator === undefined || initiator === "null" ? null : initiator;
-  enqueue(() => note(tabId, { url, kind, frameId, origin }));
+  const format = kind === "subtitle" ? { format: subtitleFormat(url, contentType) } : {};
+  enqueue(() => note(tabId, { url, kind, frameId, origin, ...format }));
 };
 
 const listen = (): void => {
@@ -90,7 +109,7 @@ const listen = (): void => {
     onHeaders,
     {
       urls: ["http://*/*", "https://*/*"],
-      types: ["main_frame", "xmlhttprequest", "media", "other"],
+      types: ["main_frame", "sub_frame", "xmlhttprequest", "media", "other"],
     },
     ["responseHeaders"],
   );

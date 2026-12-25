@@ -234,7 +234,7 @@ describe("Popup", () => {
           expect(state.pending.get("stream-1")).toMatchObject({
             kind: "stream",
             url: "https://cdn.example/v/master.m3u8?t=1",
-            subtitles: ["https://a.example/s/en.vtt"],
+            subtitles: [{ url: "https://a.example/s/en.vtt", format: "vtt" }],
           });
         }),
     ));

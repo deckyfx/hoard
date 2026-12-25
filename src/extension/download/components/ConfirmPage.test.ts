@@ -309,7 +309,10 @@ describe("ConfirmPage", () => {
             storeId: "0",
             partitionKey: null,
             title: "A film / part 1",
-            subtitles: ["https://cdn.example/s/en.vtt", "https://cdn.example/s/de.vtt"],
+            subtitles: [
+              { url: "https://cdn.example/s/en.vtt", format: "vtt" },
+              { url: "https://cdn.example/s/de.vtt", format: "vtt" },
+            ],
           },
         },
         lookup: fakeLookup(() => Effect.succeed({ ...TEST_PAGE, title: "master" })),

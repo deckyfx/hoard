@@ -56,13 +56,16 @@ const OptionsForm = OptionsFormNoDeps.pipe(
 );
 
 /** Facts the page reacts to. */
-export const PageMessage = UiSchema.TaggedEnum({ ClickedOpenDashboard: {} });
+export const PageMessage = UiSchema.TaggedEnum({
+  ClickedOpenDashboard: {},
+  ResetEverything: {},
+});
 
 /** The options page, without its query and Command Layers. */
 export const OptionsPageNoDeps = Html.component({
   name: "OptionsPage",
   props: Schema.Struct({ extensionVersion: Schema.String }),
-  model: Schema.Struct({}),
+  model: Schema.Struct({ resets: Schema.Finite }),
   message: PageMessage,
   queries: {
     saved: { query: GetSaved, args: () => ({}) },
@@ -70,12 +73,13 @@ export const OptionsPageNoDeps = Html.component({
     dashboard: { query: GetDashboard, args: () => ({}) },
   },
 }).make({
-  init: () => ({}),
+  init: () => ({ resets: 0 }),
   update: {
     ClickedOpenDashboard: ($) => $.run(OpenDashboard.make()),
+    ResetEverything: ($) => $.evolve({ resets: (resets) => resets + 1 }),
   },
   head: () => [Head.title(OPTIONS_TITLE)],
-  view: (h) => {
+  view: (h, { resets }) => {
     // Asked again after a save, the query keeps its old answer, marked waiting:
     // that answer is about the server saved before, so it counts as unknown.
     const connection =
@@ -127,10 +131,15 @@ export const OptionsPageNoDeps = Html.component({
           onInitial: () => waiting(h, "Loading…"),
           onFailure: () =>
             Notice(h, "danger", { announce: true }).children("Can't read the settings."),
-          onSuccess: ({ value }) => OptionsForm(h, { props: value }),
+          onSuccess: ({ value }) =>
+            OptionsForm(h, {
+              props: value,
+              onEmit: { Reset: () => PageMessage.ResetEverything() },
+            }),
         }),
         CaptureCard(h, { props: {} }),
-        RulesCard(h, { props: {} }),
+        // A new one after a reset: it drops what was typed, and a sync still under way.
+        RulesCard(h, { key: `rules-${resets}`, props: {} }),
         versionsCard(h, h.id("about"), h.props.extensionVersion, connection),
       ),
     );

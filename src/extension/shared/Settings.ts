@@ -1,3 +1,4 @@
+import { SUBTITLE_FORMATS } from "./streams.ts";
 import { Schema } from "effect";
 
 import { BYPASS_KEYS, type Features as FeaturesModel } from "./featureModel.ts";
@@ -33,6 +34,12 @@ export type PartitionKey = typeof PartitionKey.Type;
  */
 export const PendingKind = Schema.Literals(["link", "page", "stream"]);
 
+/** A separate subtitle file a page loaded. */
+export const SubtitleFile = Schema.Struct({
+  url: Schema.String,
+  format: Schema.Literals(SUBTITLE_FORMATS),
+});
+
 /** A download waiting to be confirmed. It never holds cookies. */
 export const PendingDownload = Schema.Struct({
   /** Absent in entries from before pages could be sent: a link. */
@@ -56,7 +63,7 @@ export const PendingDownload = Schema.Struct({
    */
   title: Schema.optionalKey(Schema.String),
   /** For a stream, the separate subtitle files the page loaded. */
-  subtitles: Schema.optionalKey(Schema.Array(Schema.String)),
+  subtitles: Schema.optionalKey(Schema.Array(SubtitleFile)),
   /** Taken over from Chrome, which can have it back. */
   caught: Schema.optionalKey(Schema.Boolean),
 });
@@ -73,4 +80,6 @@ export const Features = Schema.Struct({
   button: Schema.Boolean,
   smallButton: Schema.Boolean,
   buttonAlways: Schema.Boolean,
+  closeWhenDone: Schema.Boolean,
+  notify: Schema.Boolean,
 }) satisfies Schema.Schema<FeaturesModel>;

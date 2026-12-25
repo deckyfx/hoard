@@ -36,8 +36,8 @@ import {
 } from "../../shared/Browser.ts";
 import { OpenSettings } from "../../shared/commands.ts";
 import { waiting } from "../../shared/parts.ts";
-import { type PendingDownload, PendingKind } from "../../shared/Settings.ts";
-import { shortName } from "../../shared/streams.ts";
+import { type PendingDownload, PendingKind, SubtitleFile } from "../../shared/Settings.ts";
+import { subtitleLabel } from "../../shared/streams.ts";
 import { ListCategories } from "../queries/ListCategories.ts";
 import { LookupPage, pageCookies } from "../queries/LookupPage.ts";
 import { buildJob, buildSubtitleJob } from "../services/buildJob.ts";
@@ -60,26 +60,29 @@ export const ConfirmPageMessage = UiSchema.TaggedEnum({
     fileName: Schema.String,
     category: Schema.NullOr(Schema.String),
     media: Schema.NullOr(Media),
-    subtitleFiles: Schema.Array(Schema.String),
+    subtitleFiles: Schema.Array(SubtitleFile),
   },
   ClickedOpenSettings: {},
   ClickedGiveBack: {},
   /** Chrome has it, and the window is closing. */
   SucceededGiveBack: {},
   FailedGiveBack: { reason: Schema.String },
-  SucceededAddPage: { jobId: Schema.String },
-  FailedAddPage: {
-    reason: Schema.String,
-    /** Subtitle files the server took before the failure: not to be sent again. */
-    sentFiles: Schema.Array(Schema.String),
-  },
+  SucceededAddPage: { jobId: Schema.String, notice: Schema.NullOr(Schema.String) },
+  FailedAddPage: { reason: Schema.String },
 });
 
 /** Decoded form of {@link ConfirmPageMessage}. */
 type Message = typeof ConfirmPageMessage.Type;
 
 /** What the page step tells its parent. */
-export const ConfirmPageEvents = UiSchema.TaggedEnum({ Added: { jobId: Schema.String } });
+export const ConfirmPageEvents = UiSchema.TaggedEnum({
+  /** `notice` says which subtitle files could not be added beside it. */
+  Added: { jobId: Schema.String, notice: Schema.NullOr(Schema.String) },
+});
+
+/** A subtitle file as listed, such as `en.vtt`. */
+const fileLabel = ({ url, format }: typeof SubtitleFile.Type): string =>
+  `${subtitleLabel(url)}.${format}`;
 
 /** Looks the address up again: after a failure, such as a busy server or settings just saved. */
 export class RetryLookup extends Command.Service<RetryLookup>()("extension/RetryLookup", {
@@ -101,7 +104,7 @@ export class AddPage extends Command.Service<AddPage>()("extension/AddPage", {
     engine: Engine,
     media: Schema.NullOr(Media),
     /** Addresses of separate subtitle files to save beside the video. */
-    subtitleFiles: Schema.Array(Schema.String),
+    subtitleFiles: Schema.Array(SubtitleFile),
   },
   success: ConfirmPageMessage,
 }) {
@@ -114,30 +117,11 @@ export class AddPage extends Command.Service<AddPage>()("extension/AddPage", {
       const context = yield* Effect.context<SettingsStore | HostAccess | CookieJar>();
       const cookiesFor = (pending: PendingDownload) =>
         pageCookies(pending).pipe(Effect.provideContext(context));
-      return ({ pendingId, fileName, category, engine, media, subtitleFiles }) => {
-        const sentFiles: Array<string> = [];
-        return Effect.gen(function* () {
+      return ({ pendingId, fileName, category, engine, media, subtitleFiles }) =>
+        Effect.gen(function* () {
           const pending = yield* downloads.get(pendingId);
           if (Option.isNone(pending)) {
-            return ConfirmPageMessage.FailedAddPage({
-              reason: "This download was already sent",
-              sentFiles,
-            });
-          }
-          // Before the video, whose window follows it: a refused one is told here.
-          for (const url of subtitleFiles) {
-            const cookies = yield* cookiesFor({ ...pending.value, url });
-            yield* api.create(
-              buildSubtitleJob(
-                pending.value,
-                url,
-                // By its own kind it would go elsewhere: it goes where the video goes.
-                { fileName, category: category ?? "video" },
-                cookies,
-                page.userAgent,
-              ),
-            );
-            sentFiles.push(url);
+            return ConfirmPageMessage.FailedAddPage({ reason: "This download was already sent" });
           }
           const cookies = yield* cookiesFor(pending.value);
           const job = yield* api.create(
@@ -152,13 +136,36 @@ export class AddPage extends Command.Service<AddPage>()("extension/AddPage", {
           yield* page.showsJob(job.id);
           // The server has the job now, so a leftover entry only wastes space.
           yield* Effect.ignore(downloads.remove(pendingId));
-          return ConfirmPageMessage.SucceededAddPage({ jobId: job.id });
+          // After the video, for the category the server gave it. The video is
+          // on its way whatever happens to them, so one refused is only told.
+          const refused: Array<string> = [];
+          for (const file of subtitleFiles) {
+            yield* cookiesFor({ ...pending.value, url: file.url }).pipe(
+              Effect.flatMap((own) =>
+                api.create(
+                  buildSubtitleJob(
+                    pending.value,
+                    file,
+                    { fileName, category: job.category },
+                    own,
+                    page.userAgent,
+                  ),
+                ),
+              ),
+              Effect.catch(({ reason }) =>
+                Effect.sync(() => void refused.push(`${fileLabel(file)} (${reason})`)),
+              ),
+            );
+          }
+          return ConfirmPageMessage.SucceededAddPage({
+            jobId: job.id,
+            notice: refused.length === 0 ? null : `Subtitle files not added: ${refused.join(", ")}`,
+          });
         }).pipe(
-          Effect.catch((error) =>
-            Effect.succeed(ConfirmPageMessage.FailedAddPage({ reason: error.reason, sentFiles })),
+          Effect.catch(({ reason }) =>
+            Effect.succeed(ConfirmPageMessage.FailedAddPage({ reason })),
           ),
         );
-      };
     }),
   );
 }
@@ -199,8 +206,6 @@ const ConfirmPageModel = Schema.Struct({
   asFile: Schema.Boolean,
   /** Subtitle files not to save, though the page loaded them. */
   skippedFiles: Schema.Array(Schema.String),
-  /** Subtitle files the server has already, from a try that failed after them. */
-  sentFiles: Schema.Array(Schema.String),
   error: Schema.NullOr(Schema.String),
 });
 
@@ -231,7 +236,7 @@ const Props = Schema.Struct({
   /** The name in the address, for a link that cannot be looked up; a stream's page's title. */
   suggestedName: Schema.String,
   /** The separate subtitle files the page loaded with a stream. */
-  subtitleFiles: Schema.Array(Schema.String),
+  subtitleFiles: Schema.Array(SubtitleFile),
   /** Taken over from Chrome, which can have it back. */
   caught: Schema.Boolean,
   configured: Schema.Boolean,
@@ -245,8 +250,8 @@ const namedAfterPage = (found: Resolved, title: string): Resolved =>
 /** The separate subtitle files to save beside the video. */
 const subtitleFilesChoice = (
   h: Html.H<Message>,
-  files: ReadonlyArray<string>,
-  chosen: ReadonlyArray<string>,
+  files: ReadonlyArray<typeof SubtitleFile.Type>,
+  chosen: ReadonlyArray<typeof SubtitleFile.Type>,
   sending: boolean,
 ) => {
   const hint = h.id("files-hint");
@@ -256,15 +261,15 @@ const subtitleFilesChoice = (
       .attr("id", hint)
       .children("The page loaded these. Saved beside the video, where players find them."),
     h.div.class("grid gap-y-2").children(
-      files.map((url) =>
+      files.map((file) =>
         choice(h, {
           type: "checkbox",
           group: "subtitle-files",
-          value: url,
-          label: h.span.class("break-all").attr("title", url).children(shortName(url)),
-          checked: chosen.includes(url),
+          value: file.url,
+          label: h.span.class("break-all").attr("title", file.url).children(fileLabel(file)),
+          checked: chosen.includes(file),
           disabled: sending,
-          onChange: ConfirmPageMessage.ToggledSubtitleFile({ url }),
+          onChange: ConfirmPageMessage.ToggledSubtitleFile({ url: file.url }),
         }),
       ),
     ),
@@ -294,11 +299,8 @@ const form = (
 ) => {
   const resolved = props.kind === "stream" ? namedAfterPage(found, props.suggestedName) : found;
   const media = mediaOf(model, resolved, props.url);
-  const files =
-    resolved.engine === "ytdlp" && media.kind === "video"
-      ? props.subtitleFiles.filter((url) => !model.sentFiles.includes(url))
-      : [];
-  const chosenFiles = files.filter((url) => !model.skippedFiles.includes(url));
+  const files = resolved.engine === "ytdlp" && media.kind === "video" ? props.subtitleFiles : [];
+  const chosenFiles = files.filter(({ url }) => !model.skippedFiles.includes(url));
   const fileName = model.fileName ?? suggestedNameOf(resolved);
   const clues = { resolved, media, fileName };
   return h.form
@@ -307,7 +309,9 @@ const form = (
       "submit",
       ConfirmPageMessage.SubmittedForm({
         engine: resolved.engine,
-        fileName,
+        // Left empty, the video would be named later, and its subtitle files could not follow.
+        fileName:
+          chosenFiles.length > 0 && fileName.trim() === "" ? suggestedNameOf(resolved) : fileName,
         category: sentCategory(model, categories, clues),
         media: resolved.engine === "ytdlp" ? media : null,
         subtitleFiles: chosenFiles,
@@ -365,7 +369,7 @@ const form = (
             busy: sending,
             className: "flex-1",
           }),
-          giveBack(h, props.caught, sending),
+          giveBack(h, props.caught, sending || h.isRunning(GiveBack)),
           button(h, {
             kind: "text",
             label: "Settings",
@@ -392,7 +396,6 @@ export const ConfirmPageNoDeps = Html.component({
     fileName: null,
     asFile: false,
     skippedFiles: [],
-    sentFiles: [],
     error: null,
   }),
   update: {
@@ -428,9 +431,8 @@ export const ConfirmPageNoDeps = Html.component({
     SucceededGiveBack: ($) => $.model,
     FailedGiveBack: ($, { reason }) => $.evolve({ error: () => reason }),
     ClickedOpenSettings: ($) => $.run(OpenSettings.make()),
-    SucceededAddPage: ($, { jobId }) => $.emit(ConfirmPageEvents.Added({ jobId })),
-    FailedAddPage: ($, { reason, sentFiles }) =>
-      $.evolve({ error: () => reason, sentFiles: (sent) => [...sent, ...sentFiles] }),
+    SucceededAddPage: ($, { jobId, notice }) => $.emit(ConfirmPageEvents.Added({ jobId, notice })),
+    FailedAddPage: ($, { reason }) => $.evolve({ error: () => reason }),
   },
   view: (h, model) => {
     const { props } = h;
@@ -478,7 +480,14 @@ export const ConfirmPageNoDeps = Html.component({
               h.div.children(
                 waiting(h, "Looking it up… This can take up to a minute."),
                 props.caught
-                  ? h.div.class("mt-3").children(giveBack(h, true, h.isRunning(GiveBack)))
+                  ? h.div
+                      .class("mt-3 space-y-3")
+                      .children(
+                        model.error === null
+                          ? null
+                          : Notice(h, "danger", { announce: true }).children(model.error),
+                        giveBack(h, true, h.isRunning(GiveBack)),
+                      )
                   : null,
               ),
             onError: ({ reason }) => failed(reason),

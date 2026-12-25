@@ -33,6 +33,9 @@ describe("takenOver", () => {
     expect(takenOver(item(), context())).toBe(ASKED);
     expect(takenOver(item({ finalUrl: "" }), context())).toBe(ASKED);
     expect(takenOver(item({ filename: "notes.txt", mime: "text/plain" }), context())).toBeNull();
+    // Several dots before the ending are no matter; a name that is only an ending has none.
+    expect(takenOver(item({ filename: "a..zip", mime: "" }), context())).toBe(ASKED);
+    expect(takenOver(item({ filename: ".zip", mime: "" }), context())).toBeNull();
     expect(takenOver(item(), context({ features: NO_FEATURES }))).toBeNull();
   });
 

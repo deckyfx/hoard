@@ -525,13 +525,13 @@ describe("Capture downloads", () => {
         yield* page.click(downloads);
         yield* page.expect(downloads).toBeChecked();
         expect(state.requested).toEqual([ALL_SITES]);
-        expect(state.downloadsAllowed).toBe(true);
+        expect(state.apis.has("downloads")).toBe(true);
         // Another feature joins, then this one goes: the sites stay, for the other.
         yield* page.click(streams);
         yield* page.expect(streams).toBeChecked();
         yield* page.click(downloads);
         yield* page.expect(downloads).toBeChecked(false);
-        expect(state.downloadsAllowed).toBe(false);
+        expect(state.apis.has("downloads")).toBe(false);
         expect(ALL_SITES.every((site) => state.granted.has(site))).toBe(true);
       }),
     ));
@@ -560,7 +560,7 @@ describe("Capture downloads", () => {
           yield* page.click(role("button", { name: "Reset" }));
           yield* page.expect(status).toHaveText("Settings reset to defaults.");
           yield* page.expect(downloads).toBeChecked(false);
-          expect(state.downloadsAllowed).toBe(false);
+          expect(state.apis.has("downloads")).toBe(false);
           expect(state.rules).toEqual(DEFAULT_CAPTURE_RULES);
         }),
     ));
@@ -580,7 +580,7 @@ describe("Download button on videos", () => {
         yield* page.click(onVideos);
         yield* page.expect(onVideos).toBeChecked();
         expect(state.requested).toEqual([ALL_SITES]);
-        expect(state.downloadsAllowed).toBe(false);
+        expect(state.apis.has("downloads")).toBe(false);
         // Seen all the time, until chosen otherwise.
         yield* page.expect(always).toBeChecked();
         yield* page.click(always);
@@ -642,6 +642,65 @@ describe("Capture rules", () => {
         yield* page.click(sync);
         yield* page.expect(said).toHaveText(/save the server address/);
         expect(state.rules).toEqual(DEFAULT_CAPTURE_RULES);
+      }),
+    ));
+
+  test("a reset drops what was typed", () =>
+    play({}, ({ state }) =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        yield* page.type(types, "iso");
+        yield* page.click(reset);
+        yield* page.click(role("button", { name: "Reset" }));
+        yield* page.expect(status).toHaveText("Settings reset to defaults.");
+        yield* page
+          .expect(types)
+          .toHaveValue(DEFAULT_CAPTURE_RULES.fileTypes.join(" ").toUpperCase());
+        expect(state.rules).toEqual(DEFAULT_CAPTURE_RULES);
+      }),
+    ));
+});
+
+describe("Download window", () => {
+  const notify = role("switch", { name: "Notify when finished" });
+  const close = role("switch", { name: "Close when finished" });
+
+  test("closing by itself needs nothing from Chrome", () =>
+    play({}, ({ state }) =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        yield* page.expect(close).toBeChecked(false);
+        yield* page.click(close);
+        yield* page.expect(close).toBeChecked();
+        expect(state.features.closeWhenDone).toBe(true);
+        expect(state.requested).toEqual([]);
+      }),
+    ));
+
+  test("notifications are asked for when turned on, and given back when turned off", () =>
+    play({}, ({ state }) =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        yield* page.click(notify);
+        yield* page.expect(notify).toBeChecked();
+        // No site is part of the question.
+        expect(state.requested).toEqual([[]]);
+        expect(state.apis.has("notifications")).toBe(true);
+        yield* page.click(notify);
+        yield* page.expect(notify).toBeChecked(false);
+        expect(state.apis.has("notifications")).toBe(false);
+      }),
+    ));
+
+  test("switches that can't be read can't be changed: that would turn the others off", () =>
+    play({ featuresUnreadable: true }, () =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        yield* page
+          .expect(Locator.text("Chrome could not read these switches", { exact: false }))
+          .toExist();
+        yield* page.expect(close).toBeDisabled();
+        yield* page.expect(streams).toBeDisabled();
       }),
     ));
 });

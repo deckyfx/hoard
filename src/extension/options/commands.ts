@@ -10,6 +10,7 @@ import { HoardClient, request } from "../shared/HoardClient.ts";
 import { needsSites, NO_FEATURES } from "../shared/featureModel.ts";
 import { ALL_SITES, normalizeServer, originPattern } from "../shared/url.ts";
 import { OptionsMessage, Secret } from "./model.ts";
+import { permissionTurn } from "./turn.ts";
 
 /**
  * Asks Chrome for access to the server, and to every site when cookies should
@@ -72,6 +73,7 @@ export class SaveSettings extends Command.Service<SaveSettings>()("extension/Sav
           Effect.catch((error) =>
             Effect.succeed(OptionsMessage.FailedAction({ reason: error.reason })),
           ),
+          permissionTurn.withPermit,
         );
     }),
   );
@@ -144,7 +146,7 @@ export class ResetSettings extends Command.Service<ResetSettings>()("extension/R
             });
           }
           yield* features.save(NO_FEATURES);
-          yield* access.removeDownloads;
+          yield* access.removeApis(["downloads", "notifications"]);
           yield* rules.clear;
           yield* store.clear;
           return OptionsMessage.SucceededReset({ text: "Settings reset to defaults." });
@@ -152,6 +154,7 @@ export class ResetSettings extends Command.Service<ResetSettings>()("extension/R
           Effect.catch((error) =>
             Effect.succeed(OptionsMessage.FailedAction({ reason: `Not reset: ${error.reason}` })),
           ),
+          permissionTurn.withPermit,
         );
     }),
   );

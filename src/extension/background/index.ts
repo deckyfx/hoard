@@ -8,6 +8,7 @@
 import { confirmInWindow, partitionOf, storeOf } from "../shared/handoffWindow.ts";
 import { handoffFrom, pageHandoffFrom } from "./handoff.ts";
 import { keepContentScripts } from "./contentScripts.ts";
+import { answerNotifications } from "./notices.ts";
 import { findStreams } from "./sniff.ts";
 import { takeOverDownloads } from "./takeover.ts";
 import { answerVideoButton } from "./videoButton.ts";
@@ -19,6 +20,7 @@ findStreams();
 takeOverDownloads();
 keepContentScripts();
 answerVideoButton();
+answerNotifications();
 
 // The scripts in pages ask the worker for what they need: the key in storage is not theirs to read.
 void chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });

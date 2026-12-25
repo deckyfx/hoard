@@ -22,6 +22,7 @@ import {
 } from "./shared/Browser.ts";
 import { clientConfig, HoardClient } from "./shared/HoardClient.ts";
 import { type Features, NO_FEATURES } from "./shared/featureModel.ts";
+import type { OptionalApi } from "./shared/grants.ts";
 import type { PendingDownload, Settings } from "./shared/Settings.ts";
 import { type FoundStream, offer } from "./shared/streams.ts";
 import { ALL_SITES } from "./shared/url.ts";
@@ -104,6 +105,8 @@ export interface Setup {
   readonly tabUrl?: string | null;
   /** The automatic features turned on. */
   readonly features?: Partial<Features>;
+  /** Chrome cannot read the features. */
+  readonly featuresUnreadable?: boolean;
   /** The capture rules saved. */
   readonly rules?: CaptureRules;
   /** What the worker found on the tab's page. */
@@ -129,6 +132,7 @@ export const testBrowser = ({
   pauseUnreadable = false,
   tabUrl = "https://www.youtube.com/watch?v=abc",
   features = {},
+  featuresUnreadable = false,
   rules = DEFAULT_CAPTURE_RULES,
   found = [],
 }: Setup = {}) => {
@@ -154,8 +158,13 @@ export const testBrowser = ({
     windows: [] as Array<string>,
     features: { ...NO_FEATURES, ...features },
     rules,
-    /** Chrome lets the extension manage its downloads. */
-    downloadsAllowed: features.downloads === true,
+    /** The optional APIs Chrome grants. */
+    apis: new Set<OptionalApi>([
+      ...(features.downloads === true ? (["downloads"] as const) : []),
+      ...(features.notify === true ? (["notifications"] as const) : []),
+    ]),
+    /** Notifications shown, each its title and text. */
+    notified: [] as Array<string>,
     /** Addresses given back to Chrome. */
     savedInBrowser: [] as Array<string>,
     closed: false,
@@ -193,16 +202,19 @@ export const testBrowser = ({
           () => (coverage && everySite()) || origins.every((origin) => state.granted.has(origin)),
         ),
       granted: Effect.sync(() => [...state.granted]),
-      request: (origins, downloads = false) =>
+      request: (origins, apis = []) =>
         Effect.sync(() => {
           state.requested.push(origins);
           state.permissionCalls.push("request");
           const covered = coverage && everySite();
           if (grants && !covered) for (const origin of origins) state.granted.add(origin);
-          if (grants && downloads) state.downloadsAllowed = true;
+          if (grants) for (const api of apis) state.apis.add(api);
           return grants;
         }),
-      removeDownloads: Effect.sync(() => void (state.downloadsAllowed = false)),
+      removeApis: (apis) =>
+        Effect.sync(() => {
+          for (const api of apis) state.apis.delete(api);
+        }),
       remove: (origins) =>
         keepsAccess
           ? Effect.fail(new BrowserError({ reason: "Chrome could not remove the access" }))
@@ -229,7 +241,9 @@ export const testBrowser = ({
             }),
     }),
     Layer.succeed(FeatureStore, {
-      load: Effect.sync(() => state.features),
+      load: featuresUnreadable
+        ? Effect.fail(new BrowserError({ reason: "Chrome could not read the features" }))
+        : Effect.sync(() => state.features),
       save: (next) => Effect.sync(() => void (state.features = next)),
     }),
     Layer.succeed(RulesStore, {
@@ -252,7 +266,7 @@ export const testBrowser = ({
             storeId: "0",
             partitionKey: null,
             title: "A film",
-            subtitles: offer(state.found).subtitles.map((one) => one.url),
+            subtitles: offer(state.found).subtitles,
           });
           state.windows.push(id);
           return true;
@@ -290,6 +304,8 @@ export const testBrowser = ({
       }),
       openTab: (url) => Effect.sync(() => void state.tabs.push(url)),
       saveInBrowser: (url) => Effect.sync(() => void state.savedInBrowser.push(url)),
+      notify: (title, message) =>
+        Effect.sync(() => void state.notified.push(`${title}: ${message}`)),
       close: Effect.sync(() => void (state.closed = true)),
       showsJob: (jobId) => Effect.sync(() => void state.shown.push(jobId)),
     }),

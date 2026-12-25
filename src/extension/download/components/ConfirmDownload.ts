@@ -15,11 +15,13 @@ import { ConfirmPage } from "./ConfirmPage.ts";
 /** Facts the confirm step reacts to. */
 export const ConfirmMessage = UiSchema.TaggedEnum({
   ClickedOpenDashboard: {},
-  AddedPage: { jobId: Schema.String },
+  AddedPage: { jobId: Schema.String, notice: Schema.NullOr(Schema.String) },
 });
 
 /** What the confirm step tells its parent. */
-export const ConfirmEvents = UiSchema.TaggedEnum({ Added: { jobId: Schema.String } });
+export const ConfirmEvents = UiSchema.TaggedEnum({
+  Added: { jobId: Schema.String, notice: Schema.NullOr(Schema.String) },
+});
 
 /** Step 1, without its Layers, for tests. */
 export const ConfirmDownloadNoDeps = Html.component({
@@ -35,7 +37,7 @@ export const ConfirmDownloadNoDeps = Html.component({
   init: () => ({}),
   update: {
     ClickedOpenDashboard: ($) => $.run(OpenDashboard.make()),
-    AddedPage: ($, { jobId }) => $.emit(ConfirmEvents.Added({ jobId })),
+    AddedPage: ($, { jobId, notice }) => $.emit(ConfirmEvents.Added({ jobId, notice })),
   },
   head: () => [Head.title(CONFIRM_TITLE)],
   view: (h) =>
@@ -70,7 +72,7 @@ export const ConfirmDownloadNoDeps = Html.component({
               configured,
               cookieAccess,
             },
-            onEmit: { Added: ({ jobId }) => ConfirmMessage.AddedPage({ jobId }) },
+            onEmit: { Added: ({ jobId, notice }) => ConfirmMessage.AddedPage({ jobId, notice }) },
           });
         },
       }),

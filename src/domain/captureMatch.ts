@@ -72,7 +72,7 @@ export const isCaught = (rules: CaptureRules, download: BrowserDownload): boolea
   const { url, pageUrl, fileName, mimeType, sizeBytes } = download;
   if (onSite(rules.neverSites, url) || onSite(rules.neverSites, pageUrl)) return false;
   if (sizeBytes !== null && sizeBytes < rules.minimumKB * 1024) return false;
-  const extension = /[^./\\]\.([^./\\]+)$/.exec(fileName)?.[1]?.toLowerCase() ?? "";
+  const extension = /[^/\\]\.([^./\\]+)$/.exec(fileName)?.[1]?.toLowerCase() ?? "";
   const type = mimeType.split(";")[0]?.trim().toLowerCase() ?? "";
   return isType(rules.fileTypes, extension) || rules.mimeTypes.includes(type);
 };

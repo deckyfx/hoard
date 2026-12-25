@@ -258,6 +258,34 @@ const takeOver = async (context: BrowserContext, base: string, library: string):
   return window;
 };
 
+/** Turns both switches for the end of a download on, downloads a page's video, and waits for them. */
+const finishByItself = async (
+  context: BrowserContext,
+  worker: Worker,
+  base: string,
+  link: string,
+  pageUrl: string,
+): Promise<void> => {
+  const options = await context.newPage();
+  await options.goto(`${base}/options/index.html`);
+  const names = ["Close when finished", "Notify when finished"];
+  for (const name of names) {
+    await options.getByRole("switch", { name }).click();
+    await options.getByRole("switch", { name, checked: true }).waitFor();
+  }
+  const window = await clickDownload(context, worker, link, pageUrl);
+  const closed = window.waitForEvent("close", { timeout: 60_000 });
+  await window.getByRole("button", { name: /^Download / }).click();
+  await closed;
+  const shown = await options.evaluate(() => chrome.notifications.getAll());
+  if (Object.keys(shown).length !== 1) fail(`notifications shown: ${JSON.stringify(shown)}`);
+  for (const name of names) {
+    await options.getByRole("switch", { name }).click();
+    await options.getByRole("switch", { name, checked: false }).waitFor();
+  }
+  await options.close();
+};
+
 /** Turns the button on videos on, and presses it on a page's video. Returns the window it opens. */
 const pressVideoButton = async (
   context: BrowserContext,
@@ -507,7 +535,7 @@ const scenario = async (workdir: string, tools: Tools) => {
       manifestPath,
       JSON.stringify({
         ...manifest,
-        permissions: [...manifest.permissions, "downloads"],
+        permissions: [...manifest.permissions, "downloads", "notifications"],
         optional_permissions: [],
         host_permissions: ["http://*/*", "https://*/*"],
       }),
@@ -986,6 +1014,9 @@ const scenario = async (workdir: string, tools: Tools) => {
       step(
         'with capture paused, "Send page to Hoard" looks the page up, offers its choices and saves the video',
       );
+
+      await finishByItself(context, worker, base, `${pageUrl}?again`, `${siteUrl}/library`);
+      step("with the switches on, a finished download shows a notification and closes its window");
 
       await findStream(context, base, `http://127.0.0.1:${mediaSite.port}/stream/page.html`);
       const saved = join(downloads, "Video/E2E film");

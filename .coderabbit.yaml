@@ -532,8 +532,8 @@ reviews:
         Do not report these.
     - path: "src/extension/**"
       instructions: >-
-        Owner decision, binding: the popup's pause switch stops only automatic capture (sniffing
-        and taking over downloads, which do not exist yet). It never blocks a manual send:
+        Owner decision, binding: the popup's pause switch stops only automatic capture (finding
+        streams and taking over downloads). It never blocks a manual send:
         "Download with Hoard", "Send page to Hoard" (page and frame) and the popup's "Send this
         page" always work, so none of them reads the switch. "Send this page" reads the current
         tab through `activeTab`, which warns about nothing; no other permission is added.
@@ -547,6 +547,21 @@ reviews:
         be sent as a file; one yt-dlp recognizes is offered as its media only, as saving the page
         itself is not a use the owner wants. The confirm window loads the lookup's thumbnail from
         its site with no referrer. Do not report these.
+    - path: "src/extension/{background,shared,content,download}/**"
+      instructions: >-
+        Accepted for automatic capture, so do not report: a download taken over from Chrome is
+        looked up as its window opens, with its cookies when "Send cookies" is on. Both switches
+        are opt-in, the server is the user's own, and it is the same single step as a link sent
+        by hand. A download taken over is kept in session storage only: closing the browser
+        before choosing loses it, as it loses Chrome's own unsaved download; keeping its address
+        on disk is worse. Chrome never says how a download was asked for, so answers to anything
+        but a GET are noted by address, and an address once noted stays with Chrome; the
+        request that is noted wakes the worker that decides. Chrome does not say which tab a
+        download came from either, so the last trusted click counts, for ten seconds. A stream
+        a player loads later in the same document, from the same host, is listed under "Other
+        addresses": nothing tells a new video's main playlist from a quality of the first one,
+        and guessing wrong would offer a single quality; a new document or frame starts afresh.
+        A key may read the capture rules, for "Sync from Hoard": keys have no scopes.
     - path: "src/scripts/e2e/**"
       instructions: >-
         This is an end-to-end test harness, not production code. It intentionally spawns the

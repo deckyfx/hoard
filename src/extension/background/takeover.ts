@@ -6,7 +6,7 @@
 import { DEFAULT_CAPTURE_RULES } from "../../domain/captureMatch.ts";
 import { confirmInWindow } from "../shared/handoffWindow.ts";
 import { FEATURES_KEY, PAUSED_KEY, RULES_KEY, SETTINGS_KEY } from "../shared/keys.ts";
-import { type Features, NO_FEATURES } from "../shared/featureModel.ts";
+import { grantedFeatures } from "../shared/grants.ts";
 import type { PageMessage } from "../shared/pageMessages.ts";
 import { type ChromeDownload, type LastClick, takenOver } from "../shared/takeover.ts";
 import type { Stored } from "./stored.ts";
@@ -14,20 +14,20 @@ import type { Stored } from "./stored.ts";
 const stored = (): Promise<Stored> =>
   chrome.storage.local.get<Stored>([FEATURES_KEY, PAUSED_KEY, RULES_KEY, SETTINGS_KEY]);
 
-const featuresIn = (items: Stored): Features => ({ ...NO_FEATURES, ...items[FEATURES_KEY] });
-
 /** How many addresses {@link notGet} holds. */
 const REMEMBERED = 50;
 
 /** Addresses that answered something other than a GET, the oldest first. */
 const notGet = new Set<string>();
 
-/** The last click with a key held, or after one, that a page reported. */
+/** The last click a page reported. */
 let click: LastClick | null = null;
 
-/** Notes answers to forms: Chrome does not say how a download was asked for. */
+/**
+ * Notes answers to forms: Chrome does not say how a download was asked for. An
+ * address stays noted when it is later asked for plainly: in doubt Chrome keeps the download.
+ */
 const onHeaders = ({ url, method }: chrome.webRequest.OnHeadersReceivedDetails): undefined => {
-  notGet.delete(url);
   if (method === "GET") return;
   notGet.add(url);
   for (const oldest of notGet) {
@@ -42,7 +42,7 @@ const takeOver = async (item: ChromeDownload & { id: number; incognito: boolean 
   const server = items[SETTINGS_KEY]?.server;
   if (items[PAUSED_KEY] === true || server === undefined) return false;
   const url = takenOver(item, {
-    features: featuresIn(items),
+    features: await grantedFeatures(items[FEATURES_KEY]),
     rules: items[RULES_KEY] ?? DEFAULT_CAPTURE_RULES,
     server,
     notGet,
@@ -94,7 +94,8 @@ const listen = (): void => {
 
 /** Listens only while there is something to take over. */
 const follow = async (): Promise<void> => {
-  if (featuresIn(await stored()).downloads) return listen();
+  const { downloads: on } = await grantedFeatures((await stored())[FEATURES_KEY]);
+  if (on) return listen();
   downloads()?.onDeterminingFilename.removeListener(onName);
   chrome.webRequest.onHeadersReceived.removeListener(onHeaders);
 };
@@ -106,6 +107,9 @@ export const takeOverDownloads = (): void => {
   chrome.storage.local.onChanged.addListener((changes) => {
     if (FEATURES_KEY in changes) void follow();
   });
+  // Access can be taken back, and given again, in Chrome's own pages.
+  chrome.permissions.onAdded.addListener(() => void follow());
+  chrome.permissions.onRemoved.addListener(() => void follow());
   chrome.runtime.onMessage.addListener((message: PageMessage) => {
     if ("clicked" in message) click = { keys: message.clicked, at: Date.now() };
   });

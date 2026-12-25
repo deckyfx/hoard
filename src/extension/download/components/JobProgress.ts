@@ -8,6 +8,7 @@ import { button } from "../../../ui/IconButton.ts";
 import { meter, percentOf } from "../../../ui/Meter.ts";
 import { Notice } from "../../../ui/Notice.ts";
 import { CARD, HINT } from "../../../ui/tokens.ts";
+import { ExtensionPage, FeatureStore } from "../../shared/Browser.ts";
 import { OpenDashboard } from "../../shared/commands.ts";
 import { formatBytes, formatEta, formatSpeed } from "../../shared/format.ts";
 import {
@@ -42,6 +43,9 @@ export const ProgressMessage = UiSchema.TaggedEnum({
   ClickedOpenDashboard: {},
   SucceededControlJob: {},
   FailedControlJob: { reason: Schema.String },
+  /** The watched job ended, well or not. */
+  FinishedJob: { name: Schema.String, done: Schema.Boolean },
+  CompletedAfterFinish: {},
 });
 
 /**
@@ -67,6 +71,38 @@ export class ControlJob extends Command.Service<ControlJob>()("extension/Control
             onFailure: ({ reason }) => ProgressMessage.FailedControlJob({ reason }),
           }),
         );
+    }),
+  );
+}
+
+/** How long "Done" stays to be read before the window closes. */
+const READ_DONE = "3 seconds";
+
+/** What this browser is set to do once a download ended: say so, and close its window. */
+export class AfterFinish extends Command.Service<AfterFinish>()("extension/AfterFinish", {
+  args: {
+    name: Schema.String,
+    done: Schema.Boolean,
+    /** Something in the window is still to be read. */
+    stay: Schema.Boolean,
+  },
+  success: ProgressMessage,
+}) {
+  /** Runs over the settings and {@link ExtensionPage}. */
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const features = yield* FeatureStore;
+      const page = yield* ExtensionPage;
+      return ({ name, done, stay }) =>
+        Effect.gen(function* () {
+          const { closeWhenDone, notify } = yield* features.load;
+          if (notify) {
+            yield* Effect.ignore(page.notify(done ? "Download finished" : "Download failed", name));
+          }
+          if (!closeWhenDone || !done || stay) return;
+          yield* Effect.sleep(READ_DONE);
+          yield* page.close;
+        }).pipe(Effect.ignore, Effect.as(ProgressMessage.CompletedAfterFinish()));
     }),
   );
 }
@@ -182,19 +218,46 @@ const removed = (h: Html.H<typeof ProgressMessage.Type>, job: Job | null) =>
 /** Step 2, without its Layers, for tests. */
 export const JobProgressNoDeps = Html.component({
   name: "JobProgress",
-  props: Schema.Struct({ id: Schema.String }),
-  model: Schema.Struct({ error: Schema.NullOr(Schema.String) }),
+  props: Schema.Struct({
+    id: Schema.String,
+    /** What went wrong beside the download itself, such as a subtitle file. */
+    notice: Schema.NullOr(Schema.String),
+  }),
+  model: Schema.Struct({
+    error: Schema.NullOr(Schema.String),
+    /** How it ended, as last seen: acted on once, however often the server says so. */
+    ended: Schema.NullOr(Schema.Literals(["done", "failed"])),
+  }),
   message: ProgressMessage,
   queries: {
-    watch: { query: WatchJob, args: ({ props }) => ({ id: props.id }) },
+    watch: {
+      query: WatchJob,
+      args: ({ props }) => ({ id: props.id }),
+      onChange: (result) =>
+        AsyncResult.isSuccess(result) &&
+        result.value._tag !== "Removed" &&
+        isFinished(result.value.job.state)
+          ? ProgressMessage.FinishedJob({
+              name: jobName(result.value.job),
+              done: result.value.job.state === "done",
+            })
+          : undefined,
+    },
   },
 }).make({
-  init: () => ({ error: null }),
+  init: () => ({ error: null, ended: null }),
   update: {
     ClickedControl: ($, { action }) =>
       $.evolve({ error: null }).run(ControlJob.make({ id: $.props.id, action })),
     ClickedOpenDashboard: ($) => $.run(OpenDashboard.make()),
     SucceededControlJob: ($) => $.model,
+    FinishedJob: ($, { name, done }) => {
+      const ended = done ? "done" : "failed";
+      return $.model.ended === ended
+        ? $.model
+        : $.evolve({ ended }).run(AfterFinish.make({ name, done, stay: $.props.notice !== null }));
+    },
+    CompletedAfterFinish: ($) => $.model,
     FailedControlJob: ($, { reason }) => $.evolve({ error: reason }),
   },
   head: ($) => [
@@ -222,6 +285,9 @@ export const JobProgressNoDeps = Html.component({
             ? removed(h, value.job)
             : details(h, value, waiting, h.isRunning(ControlJob)),
       }),
+      h.props.notice === null
+        ? null
+        : Notice(h, "warning", { announce: true, className: "mt-3" }).children(h.props.notice),
       model.error === null
         ? null
         : Notice(h, "danger", { announce: true, className: "mt-3" }).children(model.error),
@@ -231,7 +297,7 @@ export const JobProgressNoDeps = Html.component({
 /** Step 2: follow and control one job. Entry modules provide the platform. */
 export const JobProgress = JobProgressNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(WatchJob.layer, ControlJob.layer, OpenDashboard.layer).pipe(
+    Layer.mergeAll(WatchJob.layer, ControlJob.layer, AfterFinish.layer, OpenDashboard.layer).pipe(
       Layer.provide(JobsApi.layer),
     ),
   ),

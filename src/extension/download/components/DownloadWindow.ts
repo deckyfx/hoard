@@ -11,7 +11,7 @@ import { JobProgress } from "./JobProgress.ts";
 
 /** Facts the window reacts to. */
 export const WindowMessage = UiSchema.TaggedEnum({
-  AddedDownload: { jobId: Schema.String },
+  AddedDownload: { jobId: Schema.String, notice: Schema.NullOr(Schema.String) },
   CompletedFocusStep: {},
   ClickedOpenDashboard: {},
 });
@@ -35,14 +35,20 @@ export const DownloadWindow = Html.component({
     pendingId: Schema.NullOr(Schema.String),
     jobId: Schema.NullOr(Schema.String),
   }),
-  model: Schema.Struct({ jobId: Schema.NullOr(Schema.String) }),
+  model: Schema.Struct({
+    jobId: Schema.NullOr(Schema.String),
+    /** What went wrong beside the download itself. */
+    notice: Schema.NullOr(Schema.String),
+  }),
   message: WindowMessage,
 })
   .make({
-    init: ($) => ({ jobId: $.props.jobId }),
+    init: ($) => ({ jobId: $.props.jobId, notice: null }),
     update: {
-      AddedDownload: ($, { jobId }) =>
-        $.evolve({ jobId }).run(HtmlCommand.focus(Step, () => WindowMessage.CompletedFocusStep())),
+      AddedDownload: ($, { jobId, notice }) =>
+        $.evolve({ jobId, notice }).run(
+          HtmlCommand.focus(Step, () => WindowMessage.CompletedFocusStep()),
+        ),
       CompletedFocusStep: ($) => $.model,
       ClickedOpenDashboard: ($) => $.run(OpenDashboard.make()),
     },
@@ -55,12 +61,12 @@ export const DownloadWindow = Html.component({
         .class("min-h-screen w-full p-5 outline-none")
         .children(
           model.jobId !== null
-            ? JobProgress(h, { key: model.jobId, props: { id: model.jobId } })
+            ? JobProgress(h, { key: model.jobId, props: { id: model.jobId, notice: model.notice } })
             : pendingId !== null
               ? ConfirmDownload(h, {
                   props: { pendingId },
                   onEmit: {
-                    Added: ({ jobId }) => WindowMessage.AddedDownload({ jobId }),
+                    Added: ({ jobId, notice }) => WindowMessage.AddedDownload({ jobId, notice }),
                   },
                 })
               : h.section.children(

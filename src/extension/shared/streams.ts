@@ -4,8 +4,14 @@
  * no browser APIs, so the service worker stays small.
  */
 
+import { withoutMediaExtension } from "../../domain/mediaName.ts";
+
 /** What an address leads to. */
 export type StreamKind = "hls" | "dash" | "subtitle";
+
+/** Subtitle files as players name them. */
+export const SUBTITLE_FORMATS = ["vtt", "srt", "ass", "ssa"] as const;
+export type SubtitleFormat = (typeof SUBTITLE_FORMATS)[number];
 
 /** One address a page loaded. It never holds cookies or headers. */
 export interface FoundStream {
@@ -15,6 +21,14 @@ export interface FoundStream {
   readonly frameId: number;
   /** The origin of the document that asked, for the referer; `null` when Chrome does not say. */
   readonly origin: string | null;
+  /** A subtitle's format, as {@link subtitleFormat} told it. */
+  readonly format?: SubtitleFormat;
+}
+
+/** A separate subtitle file, to save beside its video. */
+export interface SubtitleFile {
+  readonly url: string;
+  readonly format: SubtitleFormat;
 }
 
 /** Most addresses kept for one tab. */
@@ -61,6 +75,16 @@ export const classify = (url: string, contentType: string | undefined): StreamKi
   return kind === "subtitle" && PREVIEWS.test(address.pathname) ? null : kind;
 };
 
+/** The format of a subtitle: its path's ending, else its answer's `Content-Type`, else WebVTT. */
+export const subtitleFormat = (url: string, contentType: string | undefined): SubtitleFormat => {
+  const { pathname } = new URL(url);
+  const ending = /\.([a-z]{3})$/i.exec(pathname)?.[1]?.toLowerCase();
+  return (
+    SUBTITLE_FORMATS.find((one) => one === ending) ??
+    (/subrip/i.test(contentType ?? "") ? "srt" : "vtt")
+  );
+};
+
 /** Adds an address once; past {@link MAX_FOUND} the list stays as it is. */
 export const addFound = (
   found: ReadonlyArray<FoundStream>,
@@ -74,18 +98,16 @@ export interface Offered {
   readonly streams: ReadonlyArray<FoundStream>;
   /** The rest: mostly the single qualities a player loads after it. */
   readonly others: ReadonlyArray<FoundStream>;
-  readonly subtitles: ReadonlyArray<FoundStream>;
+  readonly subtitles: ReadonlyArray<SubtitleFile>;
 }
 
 /** A path with its numbers levelled, so the pieces of one track read the same. */
-const pattern = (url: string): string => {
-  const { host, pathname } = new URL(url);
-  return host + pathname.replace(/\d+/g, "#");
-};
+const levelled = (path: string): string => path.replace(/\d+/g, "#");
 
 /**
  * Subtitles come whole or cut in many numbered pieces that belong to a stream,
- * which yt-dlp puts together itself: three or more alike are pieces.
+ * which yt-dlp puts together itself: three or more paths alike are pieces. One
+ * path asked with several queries is as many whole ones, such as its languages.
  */
 const PIECES = 3;
 
@@ -105,11 +127,13 @@ export const offer = (found: ReadonlyArray<FoundStream>): Offered => {
     seen.add(player);
   }
   const texts = found.filter(({ kind }) => kind === "subtitle");
-  const counts = Map.groupBy(texts, ({ url }) => pattern(url));
+  const paths = Map.groupBy(new Set(texts.map(({ url }) => new URL(url).pathname)), levelled);
   return {
     streams,
     others,
-    subtitles: texts.filter(({ url }) => (counts.get(pattern(url))?.length ?? 0) < PIECES),
+    subtitles: texts
+      .filter(({ url }) => (paths.get(levelled(new URL(url).pathname))?.length ?? 0) < PIECES)
+      .map(({ url, format = "vtt" }) => ({ url, format })),
   };
 };
 
@@ -130,18 +154,27 @@ export const shortName = (url: string): string => {
   }
 };
 
+/** Query fields that name a subtitle's language, where its path does not. */
+const LANGUAGE_FIELDS = ["lang", "language", "locale", "srclang", "hl"];
+
+/** What tells a subtitle from the others: its own name, then the language its query asks for. */
+export const subtitleLabel = (url: string): string => {
+  const own = shortName(url)
+    .replace(/[/\\]/g, "_")
+    .replace(/\.[A-Za-z0-9]{1,8}$/, "")
+    .trim()
+    .slice(0, 40);
+  const { searchParams } = new URL(url);
+  const language = LANGUAGE_FIELDS.map((field) => searchParams.get(field)).find(
+    (value) => value !== null && /^[a-z]{2,3}(?:[-_][a-z0-9]{2,8})?$/i.test(value),
+  );
+  return [own || "subtitles", language].filter(Boolean).join(".");
+};
+
 /**
  * The name a separate subtitle file is saved under, beside its video: the
  * video's name, then the subtitle's own, such as `Film.en.vtt`. Players find it there.
  */
-export const subtitleFileName = (videoName: string, url: string): string => {
-  const last = shortName(url).replace(/[/\\]/g, "_");
-  const extension = /\.(vtt|srt|ass|ssa)$/i.exec(last)?.[1]?.toLowerCase() ?? "vtt";
-  const own =
-    last
-      .replace(/\.[A-Za-z0-9]{1,8}$/, "")
-      .trim()
-      .slice(0, 40) || "subtitles";
+export const subtitleFileName = (videoName: string, { url, format }: SubtitleFile): string =>
   // Room for the video's name in the 255 a file name may have.
-  return `${videoName.trim().slice(0, 180) || "Video"}.${own}.${extension}`;
-};
+  `${withoutMediaExtension(videoName.trim()).slice(0, 180) || "Video"}.${subtitleLabel(url)}.${format}`;

@@ -270,6 +270,16 @@ every page. It is off until you turn it on, and needs access to all sites.
   the video. **Small button** leaves only the icon. The × hides it until the page is loaded again.
 - It is not shown on small videos, in full screen, or on the sites that are never captured.
 
+## The download window
+
+Two switches under **Download window** in the extension's settings, both off until you turn them on:
+
+- **Close when finished** closes the window a few seconds after its download is done. One that failed
+  stays open, and so does one whose subtitle files could not be added.
+- **Notify when finished** shows a notification when a download is done or failed. Chrome then asks to
+  let Hoard show notifications. It works while the download's window is open; clicking the
+  notification opens the dashboard.
+
 ## End-to-end test
 
 `bun run e2e` drives the real thing: a headless Chromium loads the built
@@ -280,7 +290,8 @@ removing a download from the extension's window, a refused 30 MB body without a 
 stream while that key's download still completes intact, removing jobs with and
 without their files, a speed limit set through the settings API that reaches
 aria2 and slows the download (and turning it off and applying it), a download taken over
-from Chrome, a stream found on a page and saved with its subtitles, the button on a video, and that no
+from Chrome, a stream found on a page and saved with its subtitles, the button on a video, a finished
+download that notifies and closes its window, and that no
 cookie or key leaks into the server log.
 
 ```sh

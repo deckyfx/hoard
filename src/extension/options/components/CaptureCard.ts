@@ -14,8 +14,10 @@ import { INPUT } from "../../../ui/tokens.ts";
 import { FeatureStore, HostAccess, SettingsStore } from "../../shared/Browser.ts";
 import { BYPASS_KEYS, type BypassKey, needsSites } from "../../shared/featureModel.ts";
 import { GetFeatures } from "../../shared/features.ts";
+import type { OptionalApi } from "../../shared/grants.ts";
 import { Features } from "../../shared/Settings.ts";
 import { ALL_SITES, originPattern } from "../../shared/url.ts";
+import { permissionTurn } from "../turn.ts";
 import { settingRow, settingsCard } from "../views/rows.ts";
 
 /** The features that are on or off. */
@@ -26,6 +28,8 @@ const SwitchName = Schema.Literals([
   "button",
   "smallButton",
   "buttonAlways",
+  "closeWhenDone",
+  "notify",
 ]);
 
 /** Facts the card reacts to. */
@@ -35,6 +39,11 @@ export const CaptureMessage = UiSchema.TaggedEnum({
   SucceededSet: {},
   FailedSet: { reason: Schema.String },
 });
+
+/** The feature that needs each optional API. */
+const API_USER = { downloads: "downloads", notifications: "notify" } as const;
+
+const OPTIONAL_APIS = ["downloads", "notifications"] as const satisfies ReadonlyArray<OptionalApi>;
 
 /**
  * Applies a choice of features. Access to all sites is shared with "Send
@@ -54,13 +63,15 @@ export class SetFeatures extends Command.Service<SetFeatures>()("extension/SetFe
       return ({ next }) =>
         Effect.gen(function* () {
           // First, while Chrome still counts the click. It asks nothing it was allowed before.
-          if (needsSites(next) && !(yield* access.request(ALL_SITES, next.downloads))) {
+          const apis = OPTIONAL_APIS.filter((api) => next[API_USER[api]]);
+          const sites = needsSites(next) ? ALL_SITES : [];
+          if (apis.length + sites.length > 0 && !(yield* access.request(sites, apis))) {
             return CaptureMessage.FailedSet({
               reason: "Not turned on: Chrome was not allowed to give the access it needs.",
             });
           }
           yield* features.save(next);
-          if (!next.downloads) yield* access.removeDownloads;
+          yield* access.removeApis(OPTIONAL_APIS.filter((api) => !apis.includes(api)));
           if (needsSites(next)) return CaptureMessage.SucceededSet();
           const saved = Option.getOrNull(yield* settings.load);
           if (saved?.cookies !== true && (yield* access.has(ALL_SITES))) {
@@ -79,7 +90,10 @@ export class SetFeatures extends Command.Service<SetFeatures>()("extension/SetFe
             }
           }
           return CaptureMessage.SucceededSet();
-        }).pipe(Effect.catch(({ reason }) => Effect.succeed(CaptureMessage.FailedSet({ reason }))));
+        }).pipe(
+          Effect.catch(({ reason }) => Effect.succeed(CaptureMessage.FailedSet({ reason }))),
+          permissionTurn.withPermit,
+        );
     }),
   );
 }
@@ -151,11 +165,17 @@ export const CaptureCardNoDeps = Html.component({
         }),
       });
     };
+    // Saving over features that could not be read would turn the others off.
+    const error =
+      model.error ??
+      (AsyncResult.isFailure(h.queries.features)
+        ? "Chrome could not read these switches. Reload this page to try again."
+        : null);
     const keyId = h.id("key");
     const keyHint = h.id("key-hint");
     const noButton = features?.button !== true;
     const noTakeover = features?.downloads !== true;
-    return settingsCard(h, "Automatic capture", h.id("title")).children(
+    const capture = settingsCard(h, "Automatic capture", h.id("title")).children(
       row(
         "streams",
         "Find streams",
@@ -209,11 +229,26 @@ export const CaptureCardNoDeps = Html.component({
         .key("error")
         .attr("role", "alert")
         .children(
-          model.error === null
-            ? null
-            : Notice(h, "danger", { className: "mb-5" }).children(model.error),
+          error === null ? null : Notice(h, "danger", { className: "mb-5" }).children(error),
         ),
     );
+    return h.div
+      .class("space-y-6")
+      .children(
+        capture,
+        settingsCard(h, "Download window", h.id("window")).children(
+          row(
+            "closeWhenDone",
+            "Close when finished",
+            "Closes a download's window a few seconds after it is done. One that failed stays open.",
+          ),
+          row(
+            "notify",
+            "Notify when finished",
+            "Shows a notification when a download is done or failed, while its window is open. Chrome will ask to let Hoard show notifications.",
+          ),
+        ),
+      );
   },
 });
 

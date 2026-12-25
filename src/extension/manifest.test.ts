@@ -49,8 +49,8 @@ describe("manifest", () => {
     // can't be optional itself: Chrome delivers no events to a running extension
     // that is granted it later.
     expect(manifest).not.toHaveProperty("host_permissions");
-    // "Manage your downloads" is a warning of its own: asked for with "Capture downloads".
-    expect(manifest.optional_permissions).toEqual(["downloads"]);
+    // Warnings of their own: asked for with "Capture downloads" and "Notify when finished".
+    expect(manifest.optional_permissions).toEqual(["downloads", "notifications"]);
   });
 
   test("the service worker offers both menu items, neither behind the pause switch", async () => {

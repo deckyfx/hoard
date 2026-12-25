@@ -31,7 +31,7 @@ export const CaptureMessage = UiSchema.TaggedEnum({
   LeftField: { name: CaptureField },
   ClickedDefaults: {},
   SubmittedRules: {},
-  SucceededSave: {},
+  SucceededSave: { rules: CaptureRules },
   FailedSave: { status: Schema.Finite, reason: Schema.String },
   LostSession: {},
   ClickedOpenNavigation: {},
@@ -53,7 +53,7 @@ export class SaveCaptureRules extends Command.Service<SaveCaptureRules>()("captu
       return ({ rules }) =>
         api.save(rules).pipe(
           Effect.match({
-            onSuccess: () => CaptureMessage.SucceededSave(),
+            onSuccess: (kept) => CaptureMessage.SucceededSave({ rules: kept }),
             onFailure: ({ status, reason }) => CaptureMessage.FailedSave({ status, reason }),
           }),
         );
@@ -120,9 +120,10 @@ export const CapturePageNoDeps = Html.component({
             SaveCaptureRules.make({ rules: captureRulesOf(draft) }),
           );
     },
-    SucceededSave: ($) =>
+    SucceededSave: ($, { rules }) =>
       $.evolve({
-        draft: () => null,
+        // As the server keeps them, even should reading them again fail.
+        draft: () => captureDraftOf(rules),
         notice: () => ({
           ok: true,
           text: "Saved. Press Sync from Hoard in each browser's extension settings to use it there.",

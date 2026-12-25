@@ -5,7 +5,8 @@ import { DEFAULT_CAPTURE_RULES } from "../../domain/captureMatch.ts";
 import type { Cookie } from "../../domain/Job.ts";
 import { selectCookies } from "./cookies.ts";
 import { confirmInWindow, partitionOf, storeOf, streamsOf } from "./handoffWindow.ts";
-import { type Features, NO_FEATURES } from "./featureModel.ts";
+import type { Features } from "./featureModel.ts";
+import { grantedFeatures, type OptionalApi } from "./grants.ts";
 import { FEATURES_KEY, PAUSED_KEY, pendingKey, RULES_KEY, SETTINGS_KEY } from "./keys.ts";
 import {
   Features as FeaturesSchema,
@@ -14,7 +15,7 @@ import {
   type Settings,
 } from "./Settings.ts";
 import { type FoundStream, offer } from "./streams.ts";
-import { ALL_SITES, isDownloadable } from "./url.ts";
+import { isDownloadable } from "./url.ts";
 
 /** A browser API call that failed. `reason` never contains cookies or keys. */
 export class BrowserError extends Schema.TaggedError<BrowserError>()("BrowserError", {
@@ -114,17 +115,7 @@ export class FeatureStore extends Context.Service<
     load: call(async () => {
       const items = await chrome.storage.local.get(FEATURES_KEY);
       const stored = Schema.decodeUnknownOption(StoredFeatures)(items[FEATURES_KEY]);
-      const saved = { ...NO_FEATURES, ...Option.getOrNull(stored) };
-      const [sites, downloads] = await Promise.all([
-        chrome.permissions.contains({ origins: [...ALL_SITES] }),
-        chrome.permissions.contains({ permissions: ["downloads"] }),
-      ]);
-      return {
-        ...saved,
-        streams: saved.streams && sites,
-        downloads: saved.downloads && sites && downloads,
-        button: saved.button && sites,
-      };
+      return grantedFeatures(Option.getOrUndefined(stored));
     }),
     save: (features) => call(() => chrome.storage.local.set({ [FEATURES_KEY]: features })),
   });
@@ -197,7 +188,8 @@ export class ActiveTab extends Context.Service<
     }),
     found: call(async () => {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      return tab?.id === undefined ? [] : streamsOf(tab.id);
+      // A tab that went to a page of the browser's own keeps the old list, which is not its.
+      return tab?.id === undefined || !isDownloadable(tab.url ?? "") ? [] : streamsOf(tab.id);
     }),
     sendStream: (url) =>
       call(async () => {
@@ -218,7 +210,7 @@ export class ActiveTab extends Context.Service<
           storeId,
           partitionKey,
           title: tab.title ?? "",
-          subtitles: offer(found).subtitles.map((one) => one.url),
+          subtitles: offer(found).subtitles,
         });
         return true;
       }),
@@ -238,11 +230,11 @@ export class HostAccess extends Context.Service<
      */
     request(
       origins: ReadonlyArray<string>,
-      /** Also ask to manage Chrome's downloads, in the same question. */
-      downloads?: boolean,
+      /** Also ask for these APIs, in the same question. */
+      apis?: ReadonlyArray<OptionalApi>,
     ): Effect.Effect<boolean, BrowserError>;
-    /** Gives back the right to manage Chrome's downloads, if it was given. */
-    readonly removeDownloads: Effect.Effect<void, BrowserError>;
+    /** Gives APIs back; one that was never given is no error. */
+    removeApis(apis: ReadonlyArray<OptionalApi>): Effect.Effect<void, BrowserError>;
     /** Gives access back. `false` when Chrome says it did not; it may also say `true` and keep it. */
     remove(origins: ReadonlyArray<string>): Effect.Effect<boolean, BrowserError>;
   }
@@ -253,19 +245,16 @@ export class HostAccess extends Context.Service<
     granted: call(() => chrome.permissions.getAll()).pipe(
       Effect.map((permissions) => permissions.origins ?? []),
     ),
-    request: (origins, downloads = false) =>
-      call(() =>
-        chrome.permissions.request({
-          origins: [...origins],
-          ...(downloads ? { permissions: ["downloads"] } : {}),
-        }),
-      ),
-    removeDownloads: call(async () => {
-      const permissions: Array<"downloads"> = ["downloads"];
-      if (await chrome.permissions.contains({ permissions })) {
-        await chrome.permissions.remove({ permissions });
-      }
-    }),
+    request: (origins, apis = []) =>
+      call(() => chrome.permissions.request({ origins: [...origins], permissions: [...apis] })),
+    removeApis: (apis) =>
+      call(async () => {
+        for (const api of apis) {
+          if (await chrome.permissions.contains({ permissions: [api] })) {
+            await chrome.permissions.remove({ permissions: [api] });
+          }
+        }
+      }),
     remove: (origins) => call(() => chrome.permissions.remove({ origins: [...origins] })),
   });
 }
@@ -333,6 +322,8 @@ export class ExtensionPage extends Context.Service<
      */
     saveInBrowser(url: string): Effect.Effect<void, BrowserError>;
     readonly close: Effect.Effect<void>;
+    /** Shows a notification of the system's own. */
+    notify(title: string, message: string): Effect.Effect<void, BrowserError>;
     /** Makes a reload of this window show the job. */
     showsJob(jobId: string): Effect.Effect<void>;
   }
@@ -344,6 +335,15 @@ export class ExtensionPage extends Context.Service<
     openTab: (url) => call(() => chrome.tabs.create({ url })).pipe(Effect.asVoid),
     saveInBrowser: (url) => call(() => chrome.downloads.download({ url })).pipe(Effect.asVoid),
     close: Effect.sync(() => window.close()),
+    notify: (title, message) =>
+      call(() =>
+        chrome.notifications.create({
+          type: "basic",
+          iconUrl: chrome.runtime.getURL("icons/icon-128.png"),
+          title,
+          message,
+        }),
+      ).pipe(Effect.asVoid),
     showsJob: (jobId) =>
       Effect.sync(() => history.replaceState(null, "", `?job=${encodeURIComponent(jobId)}`)),
   }));

@@ -218,7 +218,7 @@ const start = (): void => {
     });
   };
 
-  /** Reads the settings again: they may have changed in another tab. */
+  /** Reads the settings. */
   const ask = async (): Promise<void> => {
     const next = (await send<ButtonLook | null>({ look: true })) ?? null;
     if (JSON.stringify(next) !== JSON.stringify(look)) clear();
@@ -241,7 +241,8 @@ const start = (): void => {
     pointer = { x: -1, y: -1 };
     if (look?.always === false) drawSoon();
   });
-  addEventListener("focus", () => void ask());
+  // The settings changed.
+  chrome.runtime.onMessage.addListener(() => void ask());
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") void ask();
   });

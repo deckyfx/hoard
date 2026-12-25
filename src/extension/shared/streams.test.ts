@@ -8,6 +8,7 @@ import {
   MAX_FOUND,
   offer,
   subtitleFileName,
+  subtitleFormat,
 } from "./streams.ts";
 
 const found = (url: string, more: Partial<FoundStream> = {}): FoundStream => ({
@@ -64,20 +65,47 @@ describe("offer", () => {
   test("offers whole subtitles, not the numbered pieces of a stream", () => {
     const english = found("https://a.test/s/en.vtt");
     const pieces = [1, 2, 3].map((i) => found(`https://a.test/s/seg-${i}.vtt`));
-    expect(offer([english, ...pieces]).subtitles).toEqual([english]);
+    expect(offer([english, ...pieces]).subtitles).toEqual([{ url: english.url, format: "vtt" }]);
+    // One path with a language each: whole ones, not pieces.
+    const languages = ["en", "fr", "de"].map((lang) => ({
+      ...english,
+      url: `https://a.test/caption?lang=${lang}`,
+    }));
+    expect(offer(languages).subtitles.map(({ url }) => url)).toEqual(
+      languages.map(({ url }) => url),
+    );
     // Subtitles alone are nothing to download a video from.
     expect(badgeText([english])).toBe("");
   });
 });
 
+describe("subtitleFormat", () => {
+  test("goes by the path, then by the content type", () => {
+    expect(subtitleFormat("https://a.test/s/en.ASS", "text/plain")).toBe("ass");
+    expect(subtitleFormat("https://a.test/caption?lang=en", "application/x-subrip")).toBe("srt");
+    expect(subtitleFormat("https://a.test/caption?lang=en", "text/vtt")).toBe("vtt");
+  });
+});
+
 describe("subtitleFileName", () => {
-  test("goes beside the video, with its own name kept", () => {
-    expect(subtitleFileName("A film", "https://a.test/s/en.vtt?x=1")).toBe("A film.en.vtt");
-    expect(subtitleFileName("A film", "https://a.test/s/pt%2FBR.SRT")).toBe("A film.pt_BR.srt");
-    expect(subtitleFileName(" ", "https://a.test/text")).toBe("Video.text.vtt");
+  const named = (video: string, url: string, type?: string) =>
+    subtitleFileName(video, { url, format: subtitleFormat(url, type) });
+
+  test("follows its video, so players find it", () => {
+    expect(named("A film", "https://a.test/s/en.vtt?x=1")).toBe("A film.en.vtt");
+    expect(named("A film.mp4", "https://a.test/s/en.vtt")).toBe("A film.en.vtt");
+    expect(named("A film", "https://a.test/s/pt%2FBR.SRT")).toBe("A film.pt_BR.srt");
+    expect(named(" ", "https://a.test/text")).toBe("Video.text.vtt");
   });
 
-  test("leaves room for the counter in a long name", () => {
-    expect(subtitleFileName("x".repeat(255), "https://a.test/en.vtt").length).toBeLessThan(230);
+  test("says the language only the query names, and the format only the answer named", () => {
+    expect(named("A film", "https://a.test/caption?lang=pt-BR", "application/x-subrip")).toBe(
+      "A film.caption.pt-BR.srt",
+    );
+    expect(named("A film", "https://a.test/caption?lang=/etc/x")).toBe("A film.caption.vtt");
+  });
+
+  test("leaves room for the ending", () => {
+    expect(named("x".repeat(255), "https://a.test/en.vtt").length).toBeLessThan(230);
   });
 });
