@@ -692,6 +692,24 @@ describe("Download window", () => {
       }),
     ));
 
+  test("a refusal is told in the card of the switch", () =>
+    play({ grants: false }, ({ state }) =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        yield* page.click(notify);
+        yield* page
+          .expect(
+            Locator.inside(
+              role("region", { name: "Download window" }),
+              Locator.text("Not turned on", { exact: false }),
+            ),
+          )
+          .toExist();
+        yield* page.expect(notify).toBeChecked(false);
+        expect(state.features.notify).toBe(false);
+      }),
+    ));
+
   test("switches that can't be read can't be changed: that would turn the others off", () =>
     play({ featuresUnreadable: true }, () =>
       Effect.gen(function* () {

@@ -246,7 +246,19 @@ export class HostAccess extends Context.Service<
       Effect.map((permissions) => permissions.origins ?? []),
     ),
     request: (origins, apis = []) =>
-      call(() => chrome.permissions.request({ origins: [...origins], permissions: [...apis] })),
+      call(() =>
+        chrome.permissions.request({ origins: [...origins], permissions: [...apis] }),
+      ).pipe(
+        // Chrome keeps the old manifest when the extension's files are replaced under it.
+        Effect.mapError((error) =>
+          error.reason.includes("specified in the manifest")
+            ? new BrowserError({
+                reason:
+                  "Chrome is still running the version from before an update. Press Reload on Hoard's card in chrome://extensions, then open this page again.",
+              })
+            : error,
+        ),
+      ),
     removeApis: (apis) =>
       call(async () => {
         for (const api of apis) {

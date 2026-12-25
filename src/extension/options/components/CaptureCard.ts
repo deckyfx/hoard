@@ -32,6 +32,9 @@ const SwitchName = Schema.Literals([
   "notify",
 ]);
 
+/** The switches of the second card, "Download window". */
+const WINDOW_SWITCHES: ReadonlyArray<typeof SwitchName.Type> = ["closeWhenDone", "notify"];
+
 /** Facts the card reacts to. */
 export const CaptureMessage = UiSchema.TaggedEnum({
   Toggled: { name: SwitchName },
@@ -111,17 +114,21 @@ const KEY_NAMES: Readonly<Record<BypassKey, string>> = {
 export const CaptureCardNoDeps = Html.component({
   name: "CaptureCard",
   props: Schema.Struct({}),
-  model: Schema.Struct({ error: Schema.NullOr(Schema.String) }),
+  model: Schema.Struct({
+    error: Schema.NullOr(Schema.String),
+    /** The last change was in "Download window", so its error shows there. */
+    inWindow: Schema.Boolean,
+  }),
   message: CaptureMessage,
   queries: { features: { query: GetFeatures, args: () => ({}) } },
 }).make({
-  init: () => ({ error: null }),
+  init: () => ({ error: null, inWindow: false }),
   update: {
     Toggled: ($, { name }) =>
       Option.match(AsyncResult.value($.queries.features), {
         onNone: () => $.model,
         onSome: (now) =>
-          $.evolve({ error: () => null }).run(
+          $.evolve({ error: () => null, inWindow: () => WINDOW_SWITCHES.includes(name) }).run(
             SetFeatures.make({ next: { ...now, [name]: !now[name] } }),
           ),
       }),
@@ -131,7 +138,7 @@ export const CaptureCardNoDeps = Html.component({
       if (bypassKey === undefined || now === null) return $.model;
       // Without a key, "only with the key" would catch nothing.
       const onlyWithKey = now.onlyWithKey && bypassKey !== "none";
-      return $.evolve({ error: () => null }).run(
+      return $.evolve({ error: () => null, inWindow: () => false }).run(
         SetFeatures.make({ next: { ...now, bypassKey, onlyWithKey } }),
       );
     },
@@ -166,11 +173,17 @@ export const CaptureCardNoDeps = Html.component({
       });
     };
     // Saving over features that could not be read would turn the others off.
-    const error =
-      model.error ??
-      (AsyncResult.isFailure(h.queries.features)
-        ? "Chrome could not read these switches. Reload this page to try again."
-        : null);
+    const unreadable = AsyncResult.isFailure(h.queries.features)
+      ? "Chrome could not read these switches. Reload this page to try again."
+      : null;
+    // Always there, so the reason is announced when it appears.
+    const errorLine = (error: string | null) =>
+      h.div
+        .key("error")
+        .attr("role", "alert")
+        .children(
+          error === null ? null : Notice(h, "danger", { className: "mb-5" }).children(error),
+        );
     const keyId = h.id("key");
     const keyHint = h.id("key-hint");
     const noButton = features?.button !== true;
@@ -224,13 +237,7 @@ export const CaptureCardNoDeps = Html.component({
         "Turned off, it appears when the pointer is over the video.",
         noButton,
       ),
-      // Always there, so the reason is announced when it appears.
-      h.div
-        .key("error")
-        .attr("role", "alert")
-        .children(
-          error === null ? null : Notice(h, "danger", { className: "mb-5" }).children(error),
-        ),
+      errorLine((model.inWindow ? null : model.error) ?? unreadable),
     );
     return h.div
       .class("space-y-6")
@@ -247,6 +254,7 @@ export const CaptureCardNoDeps = Html.component({
             "Notify when finished",
             "Shows a notification when a download is done or failed, while its window is open. Chrome will ask to let Hoard show notifications.",
           ),
+          errorLine(model.inWindow ? model.error : null),
         ),
       );
   },
