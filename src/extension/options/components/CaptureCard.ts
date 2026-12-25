@@ -247,7 +247,7 @@ export const CaptureCardNoDeps = Html.component({
           row(
             "closeWhenDone",
             "Close when finished",
-            "Closes a download's window a few seconds after it is done. One that failed stays open.",
+            "Closes a download's window a moment after it is done. One that failed stays open.",
           ),
           row(
             "notify",

@@ -274,7 +274,7 @@ every page. It is off until you turn it on, and needs access to all sites.
 
 Two switches under **Download window** in the extension's settings, both off until you turn them on:
 
-- **Close when finished** closes the window a few seconds after its download is done. One that failed
+- **Close when finished** closes the window a moment after its download is done. One that failed
   stays open, and so does one whose subtitle files could not be added.
 - **Notify when finished** shows a notification when a download is done or failed. Chrome then asks to
   let Hoard show notifications. It works while the download's window is open; clicking the

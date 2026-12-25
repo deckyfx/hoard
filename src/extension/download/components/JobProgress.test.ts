@@ -210,7 +210,7 @@ describe("JobProgress", () => {
 });
 
 describe("After a download ended", () => {
-  /** What the browser did, two and then four seconds after the window heard of the end. */
+  /** What the browser did, half a second and then two seconds after the window heard of the end. */
   const after = (
     features: Partial<Features>,
     end: { readonly done: boolean; readonly stay?: boolean },
@@ -221,9 +221,9 @@ describe("After a download ended", () => {
         const running = yield* Effect.forkChild(
           AfterFinish.make({ name: "big.iso", stay: false, ...end }).effect,
         );
-        yield* TestClock.adjust("2 seconds");
+        yield* TestClock.adjust("500 millis");
         const early = state.closed;
-        yield* TestClock.adjust("2 seconds");
+        yield* TestClock.adjust("1500 millis");
         yield* Fiber.join(running);
         return { early, closed: state.closed, notified: state.notified };
       }).pipe(

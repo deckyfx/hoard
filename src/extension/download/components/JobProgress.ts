@@ -76,7 +76,7 @@ export class ControlJob extends Command.Service<ControlJob>()("extension/Control
 }
 
 /** How long "Done" stays to be read before the window closes. */
-const READ_DONE = "3 seconds";
+const READ_DONE = "1 second";
 
 /** What this browser is set to do once a download ended: say so, and close its window. */
 export class AfterFinish extends Command.Service<AfterFinish>()("extension/AfterFinish", {
