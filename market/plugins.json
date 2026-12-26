@@ -1,0 +1,10 @@
+{
+  "plugins": [
+    {
+      "id": "stb-f4",
+      "source": "hoard-server/plugin-stb-f4",
+      "name": "STB F4",
+      "description": "Downloads videos shown in the F4 player, which other download managers cannot find."
+    }
+  ]
+}
