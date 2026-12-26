@@ -26,6 +26,7 @@ import { childEnvironment } from "./aria2.ts";
 import { openCookieFile, openPrivateFile } from "./cookieFile.ts";
 import type { GuardProxy } from "./guardProxy.ts";
 import { type Probed, probeFile } from "./probe.ts";
+import type { SiteMedia, Sites } from "./sites.ts";
 import {
   absoluteOptions,
   baseArguments,
@@ -503,7 +504,26 @@ const start = (
 type LookupInput = Pick<ResolveRequest, "url" | "cookies"> & {
   readonly referer: string | null;
   readonly userAgent: string | null;
+  /** Sent too, for media a plugin found. */
+  readonly headers?: Readonly<Record<string, string>>;
 };
+
+/** What a lookup found, and the request that led to it: another one than asked when a plugin helped. */
+interface Found {
+  readonly found: Resolved;
+  readonly input: LookupInput;
+}
+
+/** No plugins. */
+const NO_SITES: Sites = { claims: () => false, find: () => Effect.succeed(null) };
+
+/** What may be given to {@link makePageLookup} besides what it needs. */
+export interface LookupExtras {
+  readonly bounds?: LookupBounds;
+  readonly probeMs?: number;
+  /** The plugins; none when left out. */
+  readonly sites?: Sites;
+}
 
 /** The limits of {@link LOOKUP_LIMITS} that tests shorten. */
 export interface LookupBounds {
@@ -521,8 +541,11 @@ export const makePageLookup = (
   options: YtdlpSource,
   proxy: GuardProxy,
   guard: HostGuard["Service"],
-  bounds: LookupBounds = LOOKUP_LIMITS,
-  probeMs: number = LOOKUP_LIMITS.probeSeconds * 1000,
+  {
+    bounds = LOOKUP_LIMITS,
+    probeMs = LOOKUP_LIMITS.probeSeconds * 1000,
+    sites = NO_SITES,
+  }: LookupExtras = {},
 ): PageLookup["Service"] => {
   const settings = currentOptions(options).pipe(Effect.map(absoluteOptions));
   let swept = false;
@@ -588,7 +611,55 @@ export const makePageLookup = (
       }),
     );
 
-  /** The address checked, then yt-dlp's answer about it, summarized. */
+  /** yt-dlp's answer about an address, summarized. */
+  const ytdlpAnswer = (input: LookupInput) =>
+    Effect.gen(function* () {
+      const outcome = yield* run(input);
+      if (outcome.kind === "failure") return yield* outcome.failure;
+      const info = yield* Effect.try({
+        try: (): unknown => JSON.parse(outcome.output),
+        catch: () =>
+          new LookupFailed({ kind: "failed", reason: "yt-dlp's answer could not be read" }),
+      });
+      const summary = summarize(info, input.url);
+      return summary instanceof LookupFailed ? yield* summary : summary;
+    });
+
+  /**
+   * What the media a plugin found is. A stream is always yt-dlp's, and named by
+   * the plugin: its own address says nothing. A failure is never taken to mean
+   * a file, or its playlist would be saved as one.
+   */
+  const mediaAnswer = (media: SiteMedia): Effect.Effect<Resolved, LookupFailed> => {
+    const name = media.fileName ?? "";
+    if (media.kind === "file") {
+      const unknown: Probed = {
+        file: {
+          host: new URL(media.url).hostname,
+          sizeBytes: null,
+          contentType: null,
+          resumable: null,
+        },
+        fileName: name,
+      };
+      return Effect.succeed({ ...fileAnswer(media.url, unknown), file: null });
+    }
+    return ytdlpAnswer(media).pipe(
+      Effect.mapBoth({
+        onSuccess: (found): Resolved => ({
+          ...found,
+          engine: "ytdlp",
+          title: name,
+          suggestedName: name === "" ? "" : `${name}.mp4`,
+          file: null,
+        }),
+        onFailure: ({ reason }) =>
+          new LookupFailed({ kind: "failed", reason: `${media.plugin}: ${reason}` }),
+      }),
+    );
+  };
+
+  /** The address checked, then what it is. */
   const lookUp = (request: ResolveRequest) =>
     Effect.gen(function* () {
       const url = yield* checkAddress(request);
@@ -602,16 +673,13 @@ export const makePageLookup = (
         userAgent: request.userAgent ?? null,
         cookies: request.cookies,
       };
-      const answer = Effect.gen(function* () {
-        const outcome = yield* run(input);
-        if (outcome.kind === "failure") return yield* outcome.failure;
-        const info = yield* Effect.try({
-          try: (): unknown => JSON.parse(outcome.output),
-          catch: () =>
-            new LookupFailed({ kind: "failed", reason: "yt-dlp's answer could not be read" }),
-        });
-        const summary = summarize(info, url.href);
-        return summary instanceof LookupFailed ? yield* summary : summary;
+      const answer: Effect.Effect<Found, LookupFailed> = Effect.gen(function* () {
+        const media = yield* sites
+          .find(input)
+          .pipe(Effect.mapError(({ reason }) => new LookupFailed({ kind: "failed", reason })));
+        return media === null
+          ? { input, found: yield* ytdlpAnswer(input) }
+          : { input: media, found: yield* mediaAnswer(media) };
       });
       return { input, answer };
     });
@@ -646,18 +714,22 @@ export const makePageLookup = (
         );
 
   return {
+    claims: sites.claims,
     // For a job, which already holds a download slot: not one of the preview's lookups.
     resolve: (request) =>
       lookUp(request).pipe(
         Effect.flatMap(({ input, answer }) =>
-          answer.pipe(Effect.catchTag("LookupFailed", (failure) => fileDespite(failure, input))),
+          answer.pipe(
+            Effect.map(({ found }) => found),
+            Effect.catchTag("LookupFailed", (failure) => fileDespite(failure, input)),
+          ),
         ),
       ),
     inspect: (request) =>
       lookUp(request).pipe(
         Effect.flatMap(({ input, answer }) => {
           const whole = answer.pipe(
-            Effect.flatMap((found) => probedFile(found, input)),
+            Effect.flatMap(({ found, input: asked }) => probedFile(found, asked)),
             // Not a page yt-dlp knows, or no yt-dlp: a file, as an `auto` job takes it.
             Effect.catchTag("LookupFailed", (failure) =>
               failure.kind === "unsupported" || failure.kind === "unavailable"

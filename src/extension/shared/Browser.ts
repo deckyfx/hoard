@@ -6,6 +6,7 @@ import type { Cookie } from "../../domain/Job.ts";
 import { selectCookies } from "./cookies.ts";
 import {
   confirmInWindow,
+  framesOf,
   partitionOf,
   storeOf,
   streamHandoff,
@@ -180,10 +181,11 @@ export class ActiveTab extends Context.Service<
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       const url = tab?.url;
       if (url === undefined || !isDownloadable(url)) return false;
-      const [storeId, partitionKey] = await Promise.all([
+      const [storeId, partitionKey, frames] = await Promise.all([
         storeOf(tab?.id),
         // The page is the tab's top frame.
         partitionOf(tab?.id, 0),
+        framesOf(tab?.id),
       ]);
       await confirmInWindow({
         kind: "page",
@@ -192,6 +194,8 @@ export class ActiveTab extends Context.Service<
         frameUrl: null,
         storeId,
         partitionKey,
+        title: tab?.title ?? "",
+        frames,
       });
       return true;
     }),
@@ -281,6 +285,8 @@ export class PendingDownloads extends Context.Service<
   PendingDownloads,
   {
     get(id: string): Effect.Effect<Option.Option<PendingDownload>, BrowserError>;
+    /** Replaces what waits under an id. */
+    set(id: string, pending: PendingDownload): Effect.Effect<void, BrowserError>;
     remove(id: string): Effect.Effect<void, BrowserError>;
   }
 >()("extension/PendingDownloads") {
@@ -290,6 +296,7 @@ export class PendingDownloads extends Context.Service<
       call(() => chrome.storage.session.get(pendingKey(id))).pipe(
         Effect.map((items) => Schema.decodeUnknownOption(PendingDownload)(items[pendingKey(id)])),
       ),
+    set: (id, pending) => call(() => chrome.storage.session.set({ [pendingKey(id)]: pending })),
     remove: (id) => call(() => chrome.storage.session.remove(pendingKey(id))),
   });
 }

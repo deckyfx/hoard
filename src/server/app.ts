@@ -9,6 +9,7 @@ import { accountRoutes, sessionRoutes } from "./routes/auth.ts";
 import { captureReadRoute, captureRoutes } from "./routes/capture.ts";
 import { categoryListRoute, categoryRoutes } from "./routes/categories.ts";
 import { jobRoutes } from "./routes/jobs.ts";
+import { pluginRoutes, pluginSitesRoute } from "./routes/plugins.ts";
 import { settingsRoutes } from "./routes/settings.ts";
 import { toolRoutes } from "./routes/tools.ts";
 import { VERSION } from "./version.ts";
@@ -40,6 +41,8 @@ export const createApp = (
       .use(categoryRoutes(access))
       .use(settingsRoutes(access))
       .use(toolRoutes(access))
+      .use(pluginSitesRoute(access))
+      .use(pluginRoutes(access))
       // Unknown API paths must not fall through to the web page.
       .get("/api/*", ({ status }) => status(404, { error: "Not found" }))
       .get("/", page)

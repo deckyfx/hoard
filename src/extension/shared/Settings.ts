@@ -65,11 +65,17 @@ export const PendingDownload = Schema.Struct({
   partitionKey: Schema.NullOr(PartitionKey),
   /**
    * For a stream, the title of its page: the stream itself has no name. For a
-   * download taken over from Chrome, the name Chrome gave the file.
+   * download taken over from Chrome, the name Chrome gave the file. For a page,
+   * its title, for a player found in it.
    */
   title: Schema.optionalKey(Schema.String),
   /** For a stream, the separate subtitle files the page loaded. */
   subtitles: Schema.optionalKey(Schema.Array(SubtitleFile)),
+  /**
+   * For a page, the addresses of the frames in it: a plugin of the server may
+   * be for the player one of them shows. Gone once that is settled.
+   */
+  frames: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Taken over from Chrome, which can have it back. */
   caught: Schema.optionalKey(Schema.Boolean),
 });

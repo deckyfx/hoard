@@ -36,6 +36,7 @@ const api = (
   let next = 0;
   return {
     categories: Effect.die("unused"),
+    pluginSites: Effect.die("unused"),
     create: () => unused,
     resolve: () => unused,
     control: () => unused,

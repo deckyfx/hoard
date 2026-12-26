@@ -296,6 +296,7 @@ export const testBrowser = ({
     }),
     Layer.succeed(PendingDownloads, {
       get: (id) => Effect.sync(() => Option.fromNullishOr(state.pending.get(id))),
+      set: (id, next) => Effect.sync(() => void state.pending.set(id, next)),
       remove: (id) => Effect.sync(() => void state.pending.delete(id)),
     }),
     Layer.succeed(CookieJar, {

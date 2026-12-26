@@ -274,6 +274,51 @@ every page. It is off until you turn it on, and needs access to all sites.
   the video. **Small button** leaves only the icon. The × hides it until the page is loaded again.
 - It is not shown on small videos, in full screen, or on the sites that are never captured.
 
+## Plugins
+
+Some sites hide the video behind a player of their own, which yt-dlp does not know. A plugin is a
+small program that finds the video there. **Settings → Plugin market** lists the ones picked by
+Hoard's makers ([`market/plugins.json`](market/plugins.json)) with an Install button; **Settings →
+Plugins** lists what is installed, installs from any GitHub repository, updates, goes back to the
+version before, turns a plugin off and removes it. Nothing updates by itself.
+
+> A plugin runs on your server with Hoard's own rights, and gets the cookies sent for its sites.
+> It is not sandboxed. Install only what you trust.
+
+On a page that shows such a player, use **Send page to Hoard** as on any other: the extension looks
+for the player among the page's frames and sends its address, with the page as the referer. With
+access to all sites it also finds a player inside another site's frame. The player's own address
+can be pasted into Add URL as well.
+
+A plugin is a GitHub release with two files. `package.json` says what it is for:
+
+```json
+{
+  "version": "1.0.0",
+  "main": "plugin.js",
+  "description": "Finds the video of the example player",
+  "hoard": {
+    "api": 1,
+    "id": "example-player",
+    "name": "Example player",
+    "match": ["player.example", "*.player.example"]
+  }
+}
+```
+
+The release's tag is `v` and that version. `plugin.js` is one bundled file that Hoard runs with Bun,
+once per question. It reads one line of JSON-RPC on its standard input and prints one line back:
+
+| Method    | `params`                                                         | `result`                                                                  |
+| --------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `info`    | none                                                             | the `hoard` section and the `version`, the same as in `package.json`      |
+| `resolve` | `url`, `referer`, `userAgent`, `cookies` (each `name` + `value`) | `url`, `kind` (`file`, `hls` or `dash`), and optional `headers` + `title` |
+
+A failure is an `error` with a `message`, which is shown on the download. It has 30 seconds to
+answer, asks the network only through Hoard's proxy, and is asked again before each attempt, as
+such addresses expire. Its folder is `PLUGINS_DIR` (`plugins` on the data volume unless set); a
+folder with the two files copied in there by hand is used from the next start.
+
 ## The download window
 
 Two switches under **Download window** in the extension's settings, both off until you turn them on:

@@ -16,6 +16,8 @@ export interface EngineRequest {
   readonly fileName: string | null;
   readonly referer: string | null;
   readonly userAgent: string | null;
+  /** Sent with every request besides these, for media a plugin found; checked by then. */
+  readonly headers?: Readonly<Record<string, string>>;
   /** A cookie must never reach a host outside its own domain. */
   readonly cookies: ReadonlyArray<Cookie>;
   /** Bytes per second this download may use; `null` for no limit. Read only by `download`. */

@@ -1,0 +1,195 @@
+/**
+ * The plugins on disk, one folder each under the plugins folder:
+ * `<id>/package.json`, `<id>/plugin.js` and `<id>/install.json`, which says
+ * where it came from. `.previous/<id>` holds the version before it, and
+ * `.new-…` one that is being installed.
+ */
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+
+import { Option, Schema } from "effect";
+
+import { type InstalledPlugin, PluginId, type PluginPackage, SOURCE } from "../../domain/Plugin.ts";
+import { readPackage } from "./release.ts";
+
+/** What `install.json` holds. */
+const InstallRecord = Schema.Struct({
+  /** `null` for a folder that was copied in by hand. */
+  source: Schema.NullOr(Schema.String.check(Schema.isPattern(SOURCE))),
+  tag: Schema.NullOr(Schema.String),
+  /** Of `plugin.js`, as it was downloaded. */
+  sha256: Schema.NullOr(Schema.String),
+  installedAt: Schema.NullOr(Schema.String),
+  enabled: Schema.Boolean,
+});
+
+/** Decoded form of {@link InstallRecord}. */
+export type InstallRecord = typeof InstallRecord.Type;
+
+/** One plugin as its folder has it. */
+export interface StoredPlugin {
+  readonly found: PluginPackage;
+  readonly record: InstallRecord;
+}
+
+const PREVIOUS = ".previous";
+const NEW = ".new-";
+const RECORD = "install.json";
+
+const isId = Schema.is(PluginId);
+const decodeRecord = Schema.decodeUnknownOption(InstallRecord);
+
+/** A folder without a record was copied in by hand, and is used. */
+const COPIED: InstallRecord = {
+  source: null,
+  tag: null,
+  sha256: null,
+  installedAt: null,
+  enabled: true,
+};
+
+/** Reads one plugin's folder, or fails with what is wrong with it. */
+const read = (folder: string): StoredPlugin => {
+  const found = readPackage(readFileSync(join(folder, "package.json"), "utf8"));
+  if (!existsSync(join(folder, "plugin.js"))) throw new Error("There is no plugin.js in it.");
+  const path = join(folder, RECORD);
+  if (!existsSync(path)) return { found, record: COPIED };
+  const record = decodeRecord(JSON.parse(readFileSync(path, "utf8")));
+  return {
+    found,
+    record: Option.getOrThrowWith(record, () => new Error("Its install.json cannot be read.")),
+  };
+};
+
+/** The plugins folder. What it says is what is on disk; every change is a rename. */
+export class PluginFolder {
+  constructor(private readonly root: string) {}
+
+  private at(id: string): string {
+    return join(this.root, id);
+  }
+
+  private before(id: string): string {
+    return join(this.root, PREVIOUS, id);
+  }
+
+  /** Where a plugin's program is. */
+  script(id: string): string {
+    return join(this.at(id), "plugin.js");
+  }
+
+  /**
+   * Every plugin that can be used, after tidying what a stopped install left.
+   * One that cannot be read is left alone and named in the log.
+   */
+  load(): ReadonlyArray<StoredPlugin> {
+    if (!existsSync(this.root)) return [];
+    const names = readdirSync(this.root);
+    for (const name of names) {
+      if (name.startsWith(NEW)) rmSync(join(this.root, name), { recursive: true, force: true });
+    }
+    // Hoard was stopped between putting the old version aside and the new one in place.
+    if (existsSync(join(this.root, PREVIOUS))) {
+      for (const id of readdirSync(join(this.root, PREVIOUS))) {
+        if (isId(id) && !existsSync(this.at(id))) renameSync(this.before(id), this.at(id));
+      }
+    }
+    return readdirSync(this.root).flatMap((name) => {
+      if (name.startsWith(".")) return [];
+      try {
+        const plugin = read(join(this.root, name));
+        if (plugin.found.hoard.id !== name) throw new Error("Its id is not its folder's name.");
+        return [plugin];
+      } catch (error) {
+        console.warn(
+          `The plugin in ${join(this.root, name)} is not used: ${error instanceof Error ? error.message : "it cannot be read"}`,
+        );
+        return [];
+      }
+    });
+  }
+
+  /** The version before the installed one; `null` when there is none that works. */
+  previous(id: string): StoredPlugin | null {
+    try {
+      return read(this.before(id));
+    } catch {
+      return null;
+    }
+  }
+
+  /** An empty folder to install into; {@link place} or {@link drop} ends it. */
+  stage(): string {
+    mkdirSync(this.root, { recursive: true, mode: 0o700 });
+    return mkdtempSync(join(this.root, NEW));
+  }
+
+  drop(staged: string): void {
+    rmSync(staged, { recursive: true, force: true });
+  }
+
+  /** Puts a staged plugin in place. The version there becomes the previous one. */
+  place(staged: string, { found, record }: StoredPlugin): void {
+    const { id } = found.hoard;
+    writeFileSync(join(staged, RECORD), JSON.stringify(record, null, 2));
+    const replaced = existsSync(this.at(id));
+    if (replaced) {
+      mkdirSync(join(this.root, PREVIOUS), { recursive: true, mode: 0o700 });
+      rmSync(this.before(id), { recursive: true, force: true });
+      renameSync(this.at(id), this.before(id));
+    }
+    try {
+      renameSync(staged, this.at(id));
+    } catch (error) {
+      if (replaced) renameSync(this.before(id), this.at(id));
+      throw error;
+    }
+  }
+
+  /** Swaps the installed version with the previous one. */
+  swap(id: string): void {
+    const aside = join(this.root, `${NEW}${crypto.randomUUID()}`);
+    renameSync(this.at(id), aside);
+    renameSync(this.before(id), this.at(id));
+    renameSync(aside, this.before(id));
+  }
+
+  /** Stores a changed record. */
+  write(id: string, record: InstallRecord): void {
+    const path = join(this.at(id), RECORD);
+    writeFileSync(`${path}.new`, JSON.stringify(record, null, 2));
+    renameSync(`${path}.new`, path);
+  }
+
+  /** Deletes a plugin and the version before it. */
+  remove(id: string): void {
+    // The previous one first: alone, it would be put back at the next start.
+    rmSync(this.before(id), { recursive: true, force: true });
+    rmSync(this.at(id), { recursive: true, force: true });
+  }
+}
+
+/** A plugin as clients see it. */
+export const shownPlugin = (
+  { found, record }: StoredPlugin,
+  previous: StoredPlugin | null,
+): InstalledPlugin => ({
+  id: found.hoard.id,
+  name: found.hoard.name,
+  version: found.version,
+  description: found.description ?? null,
+  match: found.hoard.match,
+  source: record.source,
+  installedAt: record.installedAt,
+  enabled: record.enabled,
+  previousVersion: previous?.found.version ?? null,
+});

@@ -207,16 +207,20 @@ const quoted = (value: string): string => {
 
 /**
  * The options that must not be on the command line, where every local user can
- * read them: the proxy with its session password, the referer and the user agent.
+ * read them: the proxy with its session password, the referer, the user agent
+ * and the headers a plugin asked for.
  */
 export const configFile = (
-  request: Pick<EngineRequest, "referer" | "userAgent">,
+  request: Pick<EngineRequest, "referer" | "userAgent" | "headers">,
   proxyUrl: string,
 ): string =>
   [
     `--proxy ${quoted(proxyUrl)}`,
     ...(request.referer ? [`--referer ${quoted(request.referer)}`] : []),
     ...(request.userAgent ? [`--user-agent ${quoted(request.userAgent)}`] : []),
+    ...Object.entries(request.headers ?? {}).map(
+      ([name, value]) => `--add-header ${quoted(`${name}:${value}`)}`,
+    ),
     "",
   ].join("\n");
 

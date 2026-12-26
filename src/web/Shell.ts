@@ -25,6 +25,7 @@ import { GetSettings } from "./settings/queries/GetSettings.ts";
 import { SettingsApi } from "./settings/services/SettingsApi.ts";
 import { GetSession } from "./session/queries/GetSession.ts";
 import { SessionApi, SessionState } from "./session/services/SessionApi.ts";
+import { PluginsPage } from "./plugins/components/PluginsPage.ts";
 import { ToolsPage } from "./tools/components/ToolsPage.ts";
 import { isSignedOut } from "./shared/request.ts";
 import { pushSample } from "./shared/Sparkline.ts";
@@ -398,6 +399,18 @@ export const ShellNoDeps = Html.component({
               Categories: () => CategoriesPage(h, { key: "categories", onEmit: pageEvents }),
               Capture: () => CapturePage(h, { key: "capture", onEmit: pageEvents }),
               Tools: () => ToolsPage(h, { key: "tools", onEmit: pageEvents }),
+              Plugins: () =>
+                PluginsPage(h, {
+                  key: "plugins",
+                  props: { view: "installed" },
+                  onEmit: pageEvents,
+                }),
+              PluginMarket: () =>
+                PluginsPage(h, {
+                  key: "plugin-market",
+                  props: { view: "market" },
+                  onEmit: pageEvents,
+                }),
               About: () => AboutPage(h, { key: "about", onEmit: settingsEvents }),
               // The app shows the wizard before it ever draws the shell for this route.
               Setup: () => null,

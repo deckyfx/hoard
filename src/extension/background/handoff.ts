@@ -34,12 +34,14 @@ export const handoffFrom = (
  * What to remember about "Send page to Hoard": the frame that was clicked, or
  * the page when it was the page itself.
  *
+ * @param page - The page's title and the frames in it, for a player there.
  * @returns `null` when Chrome named neither.
  */
 export const pageHandoffFrom = (
   click: MenuClick,
   storeId: string | null,
   partitionKey: PartitionKey | null,
+  page: Pick<PendingDownload, "title" | "frames"> = {},
 ): PendingDownload | null => {
   const url = click.frameUrl ?? click.pageUrl;
   if (url === undefined) return null;
@@ -50,5 +52,6 @@ export const pageHandoffFrom = (
     frameUrl: click.frameUrl ?? null,
     storeId,
     partitionKey,
+    ...page,
   };
 };

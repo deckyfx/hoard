@@ -86,21 +86,25 @@ export const parseReadout = (line: string): Omit<EngineProgress, "fileName"> | n
  * The file given to aria2 on standard input, which keeps the URL, referer and
  * user agent off the command line.
  */
-const inputFile = (
+export const inputFile = (
   request: EngineRequest,
   fileName: string | null,
   user: string,
   password: string,
 ): Uint8Array => {
   const url = new URL(request.url).href;
-  const options = {
-    out: fileName,
-    referer: request.referer,
-    "user-agent": request.userAgent,
-    "all-proxy-user": user,
-    "all-proxy-passwd": password,
-  };
-  const lines = Object.entries(options).flatMap(([name, value]) => {
+  const options: ReadonlyArray<readonly [name: string, value: string | null]> = [
+    ["out", fileName],
+    ["referer", request.referer],
+    ["user-agent", request.userAgent],
+    ["all-proxy-user", user],
+    ["all-proxy-passwd", password],
+    // One line each: the option may be given many times.
+    ...Object.entries(request.headers ?? {}).map(
+      ([name, value]) => ["header", `${name}: ${value}`] as const,
+    ),
+  ];
+  const lines = options.flatMap(([name, value]) => {
     if (value === null || value === "") return [];
     if (/[\u0000-\u001f]/.test(value)) throw new Error(`Control character in ${name}`);
     return [`  ${name}=${value}`];

@@ -25,6 +25,17 @@ export const stagingDirectory = (directory: string, jobId: string): string => {
   return join(directory, ".hoard", "partial", jobId);
 };
 
+/** Whether an earlier attempt of a job left anything to continue. */
+export const hasStaged = (staging: string): boolean => {
+  try {
+    return readdirSync(staging, { recursive: true, withFileTypes: true }).some((entry) =>
+      entry.isFile(),
+    );
+  } catch {
+    return false;
+  }
+};
+
 /** Files in a staging folder that are not control files of another entry. */
 const dataFiles = (entries: ReadonlyArray<string>): ReadonlyArray<string> =>
   entries.filter(

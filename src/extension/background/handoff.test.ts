@@ -47,4 +47,7 @@ test("a page is sent as itself, a frame as the frame, with the page that holds i
     frameUrl: "https://www.youtube.com/embed/1",
   });
   expect(pageHandoffFrom({}, null, null)).toBeNull();
+  // What the page holds goes along, for a player in it.
+  const page = { title: "A page", frames: ["https://player.example/e/1"] };
+  expect(pageHandoffFrom({ pageUrl: "https://a.example/" }, null, null, page)).toMatchObject(page);
 });

@@ -11,6 +11,11 @@ export class PageLookup extends Context.Service<
   PageLookup,
   {
     /**
+     * Whether a plugin finds the media at this address. Only a lookup then
+     * tells what it is, so a job for it is never taken for a plain file.
+     */
+    claims(url: string): boolean;
+    /**
      * For a job, which holds a download slot already, so these are bounded by
      * those and never refused as busy. Fails with `UrlRefused` for an address
      * Hoard will not fetch. A lookup that runs out of time answers with the

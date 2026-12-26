@@ -9,6 +9,7 @@ import { OpenDashboard } from "../../shared/commands.ts";
 import { waiting, windowHeader } from "../../shared/parts.ts";
 import { isDownloadable } from "../../shared/url.ts";
 import { GetHandoff } from "../queries/GetHandoff.ts";
+import { JobsApi } from "../services/JobsApi.ts";
 import { CONFIRM_TITLE } from "../titles.ts";
 import { ConfirmPage } from "./ConfirmPage.ts";
 
@@ -81,5 +82,7 @@ export const ConfirmDownloadNoDeps = Html.component({
 
 /** Step 1: look the address up and confirm. Entry modules provide the platform. */
 export const ConfirmDownload = ConfirmDownloadNoDeps.pipe(
-  Component.provide(Layer.mergeAll(GetHandoff.layer, OpenDashboard.layer)),
+  Component.provide(
+    Layer.mergeAll(GetHandoff.layer.pipe(Layer.provide(JobsApi.layer)), OpenDashboard.layer),
+  ),
 );

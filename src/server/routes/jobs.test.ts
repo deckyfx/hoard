@@ -10,6 +10,7 @@ import { Jobs } from "../ports/Jobs.ts";
 import {
   call,
   type Call,
+  fakePlugins,
   fakeTools,
   memoryStorage,
   signIn,
@@ -46,6 +47,7 @@ const paused = () => {
     Layer.mergeAll(
       memoryStorage,
       fakeTools(),
+      fakePlugins(),
       fakeLookup().layer,
       Layer.succeed(Jobs, {
         create: () => Effect.die("unused"),
@@ -150,6 +152,7 @@ describe("request limits", () => {
         Layer.mergeAll(
           memoryStorage,
           fakeTools(),
+          fakePlugins(),
           fakeLookup().layer,
           Layer.succeed(Jobs, {
             create: (input) => {
@@ -296,6 +299,7 @@ describe("looking an address up", () => {
       Layer.mergeAll(
         memoryStorage,
         fakeTools(),
+        fakePlugins(),
         pages.layer,
         Layer.succeed(Jobs, {
           create: () => Effect.die("unused"),
@@ -365,6 +369,7 @@ describe("looking an address up", () => {
       Layer.mergeAll(
         memoryStorage,
         fakeTools(),
+        fakePlugins(),
         fakeLookup(() => Effect.fail(new LookupBusy({ limit: 2 }))).layer,
         Layer.succeed(Jobs, {} as Jobs["Service"]),
       ),
@@ -546,6 +551,7 @@ describe("removing a job", () => {
       Layer.mergeAll(
         memoryStorage,
         fakeTools(),
+        fakePlugins(),
         fakeLookup().layer,
         Layer.succeed(Jobs, {
           create: () => Effect.die("unused"),
