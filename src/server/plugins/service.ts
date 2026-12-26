@@ -23,7 +23,7 @@ import {
 } from "../../domain/Plugin.ts";
 import { Plugins } from "../ports/Plugins.ts";
 import { UpdateProblem } from "../tools/github.ts";
-import { PluginFolder, shownPlugin, type StoredPlugin } from "./folder.ts";
+import { UnfinishedChange, PluginFolder, shownPlugin, type StoredPlugin } from "./folder.ts";
 import {
   digestOf,
   NotAPlugin,
@@ -56,7 +56,8 @@ const attempt = <A>(
     try: async () => run(),
     catch: (error) => {
       if (error instanceof NotAPlugin) return new PluginRefused({ reason: error.message });
-      if (error instanceof UpdateProblem) return new PluginUnavailable({ reason: error.message });
+      if (error instanceof UpdateProblem || error instanceof UnfinishedChange)
+        return new PluginUnavailable({ reason: error.message });
       return new PluginUnavailable({
         reason: "The plugin could not be stored. Is the plugins folder writable, with space left?",
       });

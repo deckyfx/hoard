@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -370,17 +371,29 @@ describe("what is installed", () => {
     site.publish(SOURCE, packageOf("1.1.0"));
     await start((plugins) => get(plugins, SOURCE, "v1.1.0"));
     cpSync(join(folder, "player"), join(folder, ".swap-player"), { recursive: true });
+    const stored = () =>
+      ["player", ".swap-player", ".previous/player"].map((name) =>
+        ["package.json", "install.json"].map((file) =>
+          readFileSync(join(folder, name, file), "utf8"),
+        ),
+      );
+    const before = stored();
     chmodSync(join(folder, ".previous"), 0o500);
     site.publish(SOURCE, packageOf("1.2.0"));
     try {
       await start((plugins) =>
         Effect.gen(function* () {
           for (const change of [get(plugins, SOURCE, "v1.2.0"), plugins.goBack("player")]) {
-            expect((yield* Effect.flip(change))._tag).toBe("PluginUnavailable");
+            expect(yield* Effect.flip(change)).toMatchObject({
+              _tag: "PluginUnavailable",
+              reason: expect.stringContaining("restart Hoard"),
+            });
           }
+          expect(yield* plugins.list).toMatchObject([{ version: "1.1.0" }]);
         }),
       );
       expect(folders()).toEqual([".previous", ".swap-player", "player"]);
+      expect(stored()).toEqual(before);
     } finally {
       chmodSync(join(folder, ".previous"), 0o700);
     }

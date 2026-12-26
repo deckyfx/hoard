@@ -147,7 +147,11 @@ reviews:
         for the same media, told by the plugin's id for it, else by its address without the
         query. The bytes themselves are not compared. A rollback that fails only because the
         folder turns unwritable between two renames is not handled. An enabled plugin
-        takes every request for its sites, direct files too, by design. Any API key may read GET
+        takes every request for its sites, direct files too, by design. Also left as they
+        are: a second failure during the startup recovery of an interrupted update may
+        drop the older version; a removal that fails halfway may have dropped the earlier
+        version; only the first host of a plugin's new address is checked before the old
+        partial file is deleted, not where it redirects. Any API key may read GET
         /api/plugins/sites, the sites plugins are for, because the extension needs it.
     - path: "src/server/**"
       instructions: >-

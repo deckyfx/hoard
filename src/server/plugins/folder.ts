@@ -79,6 +79,9 @@ const writeRecord = (folder: string, record: InstallRecord): void => {
   renameSync(`${path}.new`, path);
 };
 
+/** A change refused until an earlier one is finished; its message is for the administrator. */
+export class UnfinishedChange extends Error {}
+
 /** The plugins folder. What it says is what is on disk; every change is a rename. */
 export class PluginFolder {
   constructor(private readonly root: string) {}
@@ -172,7 +175,9 @@ export class PluginFolder {
   private freeAside(id: string): string {
     const aside = join(this.root, `${SWAP}${id}`);
     if (existsSync(aside)) {
-      throw new Error("An earlier change of this plugin was not finished; restart Hoard");
+      throw new UnfinishedChange(
+        "An earlier change of this plugin was not finished; restart Hoard",
+      );
     }
     return aside;
   }
