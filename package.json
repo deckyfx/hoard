@@ -13,6 +13,7 @@
   "homepage": "https://github.com/hoard-server/hoard",
   "bugs": "https://github.com/hoard-server/hoard/issues",
   "author": "deckyfx (https://github.com/deckyfx)",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/hoard-server/hoard.git"

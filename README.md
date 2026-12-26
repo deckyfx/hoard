@@ -310,3 +310,8 @@ the newest one in Playwright's cache. Branded Chrome 137 and newer ignores
 Everything runs in a fresh temporary folder, on free loopback ports, and is
 removed at the end (`HOARD_E2E_KEEP=1` keeps the folder). It is not part of
 `bun test`. The code is in `src/scripts/e2e/`.
+
+## License
+
+Hoard is free to use, change and share under the [MIT License](LICENSE.txt). The programs it
+runs (aria2, yt-dlp, ffmpeg, QuickJS-NG and Deno) keep their own licenses.
