@@ -82,6 +82,21 @@ describe("Downloads: details", () => {
     15_000,
   );
 
+  test("never shows the log of the download opened before", () =>
+    play({ jobs: EVERY_STATE }, (server, page) =>
+      Effect.gen(function* () {
+        yield* eventually(page.expect(row("done.pdf")).toExist());
+        yield* page.click(inRow("done.pdf", button("done.pdf")));
+        yield* eventually(page.expect(says("Added to the queue")).toExist());
+        yield* page.click(inDialog(button("Done")));
+        server.state.slow.set("/api/jobs/failed/log", 500);
+        yield* page.click(inRow("failed.bin", button("failed.bin")));
+        yield* page.expect(says("Loading the log")).toExist();
+        yield* page.expect(says("Added to the queue")).toBeAbsent();
+        yield* eventually(page.expect(says("Added to the queue")).toExist());
+      }),
+    ));
+
   test("on a phone the name is no button, as a card is held to select it; the menu has Details", () =>
     play({ jobs: EVERY_STATE, phone: true }, (_, page) =>
       Effect.gen(function* () {

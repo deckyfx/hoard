@@ -94,6 +94,16 @@ describe("removeDisguise", () => {
     expect(read("film.mp4").equals(lone)).toBe(true);
   });
 
+  test("the largest picture, when a read ends just after it", async () => {
+    // The first 4 MiB read holds the start of only one packet behind the second picture.
+    const [before, after] = [packets(16_732), packets(9000)];
+    const { found, read } = await run({
+      "film.mp4": Buffer.concat([PICTURES.bmp, before, picture("BM", 1024 * 1024), after]),
+    });
+    expect(found).toBe("removed");
+    expect(read("film.mp4").equals(Buffer.concat([before, after]))).toBe(true);
+  });
+
   test("stopped, it leaves the file as it was", async () => {
     const bytes = Buffer.concat([PICTURES.bmp, packets(50)]);
     const { found, read } = await run({ "film.mp4": bytes }, AbortSignal.abort());

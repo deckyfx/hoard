@@ -892,7 +892,15 @@ describe.skipIf(!REAL)("yt-dlp downloads", () => {
       const paused = await jobs.until(created.id, over);
       expect(paused.state).toBe("paused");
       expect(paused.error).toContain("503");
-      expect(readdirSync(join(staging(created.id), "parts")).length).toBeGreaterThan(0);
+      const parts = readdirSync(join(staging(created.id), "parts"));
+      expect(parts.length).toBeGreaterThan(0);
+
+      // Still down: a resume is no reason to delete them either.
+      await jobs.run((service) => service.resume(created.id));
+      await jobs.until(created.id, ({ state }) => state === "resolving");
+      const again = await jobs.until(created.id, over);
+      expect(again).toMatchObject({ state: "paused", error: paused.error });
+      expect(readdirSync(join(staging(created.id), "parts"))).toEqual(parts);
 
       flipped = false;
       seen.length = 0;

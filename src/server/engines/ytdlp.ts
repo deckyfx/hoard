@@ -19,7 +19,7 @@ import {
 } from "../ports/DownloadEngine.ts";
 import { childEnvironment } from "./aria2.ts";
 import { openCookieFile, openPrivateFile } from "./cookieFile.ts";
-import { type Disguise, removeDisguise } from "./disguise.ts";
+import { type Disguise, removeDisguise, UNFINISHED } from "./disguise.ts";
 import type { GuardProxy } from "./guardProxy.ts";
 import {
   isComplete,
@@ -427,8 +427,8 @@ interface Outcome {
   readonly signalled: boolean;
   /**
    * What it has is worth keeping: it failed in post-processing, after the
-   * media had arrived, or an earlier attempt's files are staged and this one
-   * was refused before it fetched anything.
+   * media had arrived, an earlier attempt left whole files, or it left
+   * partial ones and this attempt was refused before it fetched anything.
    */
   readonly resumable: boolean;
 }
@@ -448,6 +448,15 @@ const hasStagedMedia = (folders: ReturnType<typeof workFolders>): boolean =>
       return false;
     }
   });
+
+/** Whether an earlier attempt left media that had arrived whole, so only processing may be left. */
+const hasWholeMedia = ({ parts }: ReturnType<typeof workFolders>): boolean => {
+  try {
+    return readdirSync(parts).some((name) => !UNFINISHED.test(name));
+  } catch {
+    return false;
+  }
+};
 
 /** A running yt-dlp process. */
 interface Transfer {
@@ -496,6 +505,7 @@ const launch = (
   // Temporary files of an earlier run are of no use; partial downloads are.
   rmSync(folders.tmp, { recursive: true, force: true });
   const staged = hasStagedMedia(folders);
+  const whole = hasWholeMedia(folders);
   mkdirSync(folders.tmp, { mode: 0o700 });
 
   let stopGroup = () => {};
@@ -568,10 +578,12 @@ const launch = (
         refusal ?? lastError ?? session.unreachable() ?? `yt-dlp failed with status ${status}`,
       signalled,
       resumable:
-        refusal === null &&
         !signalled &&
-        (readout.currentPhase === "post-processing" ||
-          (lastError !== null && POSTPROCESSING.test(lastError))),
+        // Media that is here outlives whatever this attempt met, such as a site that is down.
+        (whole ||
+          (refusal === null &&
+            (readout.currentPhase === "post-processing" ||
+              (lastError !== null && POSTPROCESSING.test(lastError))))),
     };
   })();
 
@@ -643,6 +655,12 @@ export const makeYtdlpEngine = (
     ).pipe(
       Effect.flatMap((running) => Effect.promise(() => running.done)),
       Effect.tap((ended) => Effect.sync(() => noteEnd(ended))),
+      // A yt-dlp that is missing for now is no reason to delete whole media either.
+      Effect.catch((error) =>
+        hasWholeMedia(workFolders(stagingDirectory(request.directory, request.jobId)))
+          ? Effect.succeed<Outcome>({ failure: error.reason, signalled: false, resumable: true })
+          : Effect.fail(error),
+      ),
     );
   };
 
@@ -683,12 +701,8 @@ export const makeYtdlpEngine = (
       if (disguise === "picture") return { ...first, failure: ONLY_PICTURES };
       if (disguise !== "removed") return first;
       note("info", "The site disguised the video as pictures; that is taken off");
-      // Nothing is downloaded again, so the first attempt's numbers stay. The media is here
-      // whatever this attempt meets, such as a site that is down: a failure keeps it.
-      const second = yield* attempt(request, () => {}, note).pipe(
-        Effect.catch(({ reason }) => Effect.succeed({ ...first, failure: reason })),
-      );
-      return second.failure === null ? second : { ...second, resumable: true };
+      // Nothing is downloaded again, so the first attempt's numbers stay.
+      return yield* attempt(request, () => {}, note);
     });
 
   const download = (request: EngineRequest, note: Note) =>

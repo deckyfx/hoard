@@ -533,8 +533,10 @@ reviews:
         Some sites put a small picture in front of every MPEG-TS piece. ffmpeg may therefore not
         read pictures for a video job (`-format_whitelist`; GIF stays, as sites serve GIFs as
         videos), and when processing fails, `disguise.ts` leaves the pictures out of what was
-        downloaded and yt-dlp runs once more, which fetches no media. Any failure of that run
-        pauses the job with its files. Accepted: that run, as any resume, looks the page up anew,
+        downloaded and yt-dlp runs once more, which fetches no media. Any failure of a run
+        that finds whole files of an earlier one pauses the job with them. The copy replaces the
+        disguised file, which is not kept: a job would need twice its size on disk, and what the
+        copy can lose is only the single packets named here. Accepted: that run, as any resume, looks the page up anew,
         so a site that names other media by then has that downloaded instead; a piece of a
         single packet is left out with its picture, only MPEG-TS is looked for behind pictures,
         and the copy needs as much free disk as ffmpeg's own next step does.

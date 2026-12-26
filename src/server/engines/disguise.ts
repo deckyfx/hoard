@@ -27,7 +27,7 @@ const CHUNK = 4 * 1024 * 1024;
 const PICTURES = [/^BM/, /^\x89PNG/, /^\xff\xd8\xff/, /^GIF8[79]a/, /^RIFF[^]{4}WEBP/];
 
 /** yt-dlp's own notes and unfinished downloads. */
-const UNFINISHED = /\.(?:part|ytdl|part-Frag\d+)$/;
+export const UNFINISHED = /\.(?:part|ytdl|part-Frag\d+)$/;
 
 /** What the downloaded files turned out to be. */
 export type Disguise =
@@ -89,7 +89,9 @@ const copyPackets = async (
       const left = bytes.length - at;
       if (left < PACKET) break;
       const next = streamFrom(bytes, at, last);
-      if ((next === -1 ? left : next - at) > MAX_PICTURE) return false;
+      // Until the end is read, the last bytes may be packets too few to be sure of.
+      const unsure = last ? 0 : (CERTAIN - 1) * PACKET;
+      if ((next === -1 ? left - unsure : next - at) > MAX_PICTURE) return false;
       if (next === -1) break;
       at = next;
     }

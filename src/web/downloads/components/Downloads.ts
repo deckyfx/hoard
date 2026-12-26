@@ -111,6 +111,8 @@ export const DownloadsNoDeps = Html.component({
     log: {
       query: GetJobLog,
       args: ({ model }) => (model.detailsOf === null ? undefined : { id: model.detailsOf }),
+      // Another download's log would pass for this one's while this one loads.
+      dropPrevious: true,
     },
   },
   restore: restoreDownloads,
