@@ -102,15 +102,11 @@ export class PluginFolder {
    */
   load(): ReadonlyArray<StoredPlugin> {
     if (!existsSync(this.root)) return [];
-    try {
-      this.tidy();
-    } catch (error) {
-      // What is in place is still used; the next start tries again.
-      console.warn(
-        `The plugins folder could not be tidied: ${error instanceof Error ? error.message : "unknown"}`,
-      );
-    }
-    return readdirSync(this.root).flatMap((name) => {
+    this.tidy();
+    let names: ReadonlyArray<string> = [];
+    // Hoard starts without its plugins rather than not at all.
+    attempt("The plugins folder cannot be read", () => (names = readdirSync(this.root)));
+    return names.flatMap((name) => {
       if (name.startsWith(".")) return [];
       try {
         const plugin = read(join(this.root, name));
@@ -125,30 +121,60 @@ export class PluginFolder {
     });
   }
 
-  /** Finishes or undoes what a stopped change left. */
+  /** Finishes or undoes what a stopped change left, each on its own: one failure stops no other. */
   private tidy(): void {
-    const names = readdirSync(this.root);
+    let names: ReadonlyArray<string> = [];
+    attempt("The plugins folder cannot be read", () => (names = readdirSync(this.root)));
     for (const name of names) {
-      if (name.startsWith(NEW)) rmSync(join(this.root, name), { recursive: true, force: true });
+      if (name.startsWith(NEW)) this.drop(join(this.root, name));
     }
     // Hoard was stopped while two versions changed places.
     for (const name of names) {
       if (!name.startsWith(SWAP)) continue;
       const [id, aside] = [name.slice(SWAP.length), join(this.root, name)];
-      if (!existsSync(this.at(id))) renameSync(aside, this.at(id));
-      else {
-        mkdirSync(join(this.root, PREVIOUS), { recursive: true, mode: 0o700 });
-        // Still there after an update: the version before the one put aside.
-        rmSync(this.before(id), { recursive: true, force: true });
-        renameSync(aside, this.before(id));
-      }
+      attempt(`The interrupted change of ${id} could not be finished`, () => {
+        if (!existsSync(this.at(id))) return renameSync(aside, this.at(id));
+        this.keep(aside, id);
+      });
     }
     // Hoard was stopped between putting the old version aside and the new one in place.
-    if (existsSync(join(this.root, PREVIOUS))) {
-      for (const id of readdirSync(join(this.root, PREVIOUS))) {
-        if (isId(id) && !existsSync(this.at(id))) renameSync(this.before(id), this.at(id));
+    let kept: ReadonlyArray<string> = [];
+    const previous = join(this.root, PREVIOUS);
+    if (existsSync(previous)) {
+      attempt("The earlier versions cannot be read", () => (kept = readdirSync(previous)));
+    }
+    for (const id of kept) {
+      if (isId(id) && !existsSync(this.at(id))) {
+        attempt(`${id} could not be put back`, () => renameSync(this.before(id), this.at(id)));
       }
     }
+  }
+
+  /**
+   * Makes `folder` the version to go back to. The one there is moved away, not
+   * deleted, until the other is in its place, so a failure leaves it as it was.
+   */
+  private keep(folder: string, id: string): void {
+    mkdirSync(join(this.root, PREVIOUS), { recursive: true, mode: 0o700 });
+    const old = join(this.root, `${NEW}old-${crypto.randomUUID()}`);
+    const had = existsSync(this.before(id));
+    if (had) renameSync(this.before(id), old);
+    try {
+      renameSync(folder, this.before(id));
+    } catch (error) {
+      if (had) renameSync(old, this.before(id));
+      throw error;
+    }
+    this.drop(old);
+  }
+
+  /** Where a version is set aside; one still there is not to be lost to another change. */
+  private freeAside(id: string): string {
+    const aside = join(this.root, `${SWAP}${id}`);
+    if (existsSync(aside)) {
+      throw new Error("An earlier change of this plugin was not finished; restart Hoard");
+    }
+    return aside;
   }
 
   /** The version before the installed one; `null` when there is none that works. */
@@ -166,8 +192,11 @@ export class PluginFolder {
     return mkdtempSync(join(this.root, NEW));
   }
 
+  /** Never fails: what stays is removed at the next start, and the outcome is the caller's. */
   drop(staged: string): void {
-    rmSync(staged, { recursive: true, force: true });
+    attempt(`${staged} could not be removed`, () =>
+      rmSync(staged, { recursive: true, force: true }),
+    );
   }
 
   /** Puts a staged plugin in place. The version there becomes the previous one. */
@@ -176,9 +205,7 @@ export class PluginFolder {
     writeFileSync(join(staged, RECORD), JSON.stringify(record, null, 2));
     if (!existsSync(this.at(id))) return renameSync(staged, this.at(id));
     // The version before stays until the new one is in place.
-    const aside = join(this.root, `${SWAP}${id}`);
-    // Left by an earlier change that could not be finished; it is older than both.
-    rmSync(aside, { recursive: true, force: true });
+    const aside = this.freeAside(id);
     renameSync(this.at(id), aside);
     try {
       renameSync(staged, this.at(id));
@@ -187,9 +214,7 @@ export class PluginFolder {
       throw error;
     }
     try {
-      mkdirSync(join(this.root, PREVIOUS), { recursive: true, mode: 0o700 });
-      rmSync(this.before(id), { recursive: true, force: true });
-      renameSync(aside, this.before(id));
+      this.keep(aside, id);
     } catch (error) {
       // The update fails as a whole, so what runs stays what Hoard says is installed.
       renameSync(this.at(id), staged);
@@ -203,8 +228,7 @@ export class PluginFolder {
    * `record`. When it fails, the installed version is still in place.
    */
   swap(id: string, record: InstallRecord): void {
-    const [at, before, aside] = [this.at(id), this.before(id), join(this.root, `${SWAP}${id}`)];
-    rmSync(aside, { recursive: true, force: true });
+    const [at, before, aside] = [this.at(id), this.before(id), this.freeAside(id)];
     // First, so a stop halfway cannot turn on what was turned off.
     writeRecord(before, record);
     renameSync(at, aside);
@@ -236,6 +260,15 @@ export class PluginFolder {
     rmSync(this.at(id), { recursive: true, force: true });
   }
 }
+
+/** Runs one step of tidying, and says so when it fails. */
+const attempt = (what: string, step: () => unknown): void => {
+  try {
+    step();
+  } catch (error) {
+    console.warn(`${what}: ${error instanceof Error ? error.message : "unknown"}`);
+  }
+};
 
 /** A plugin as clients see it. */
 export const shownPlugin = (

@@ -365,6 +365,39 @@ describe("what is installed", () => {
     }
   });
 
+  test("a change still waiting to be finished refuses another, and loses no version", async () => {
+    await install();
+    site.publish(SOURCE, packageOf("1.1.0"));
+    await start((plugins) => get(plugins, SOURCE, "v1.1.0"));
+    cpSync(join(folder, "player"), join(folder, ".swap-player"), { recursive: true });
+    chmodSync(join(folder, ".previous"), 0o500);
+    site.publish(SOURCE, packageOf("1.2.0"));
+    try {
+      await start((plugins) =>
+        Effect.gen(function* () {
+          for (const change of [get(plugins, SOURCE, "v1.2.0"), plugins.goBack("player")]) {
+            expect((yield* Effect.flip(change))._tag).toBe("PluginUnavailable");
+          }
+        }),
+      );
+      expect(folders()).toEqual([".previous", ".swap-player", "player"]);
+    } finally {
+      chmodSync(join(folder, ".previous"), 0o700);
+    }
+  });
+
+  test("a leftover that cannot be removed does not stop another from being put back", async () => {
+    await install();
+    renameSync(join(folder, "player"), join(folder, ".swap-player"));
+    mkdirSync(join(folder, ".new-stuck", "inside"), { recursive: true });
+    chmodSync(join(folder, ".new-stuck"), 0o500);
+    try {
+      expect(await start((plugins) => plugins.list)).toMatchObject([{ version: "1.0.0" }]);
+    } finally {
+      chmodSync(join(folder, ".new-stuck"), 0o700);
+    }
+  });
+
   test("a stop while going back loses neither version, and turns nothing on", async () => {
     const [at, before, aside] = ["player", ".previous/player", ".swap-player"].map(
       (name) => () => join(folder, name),
