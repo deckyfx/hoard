@@ -10,6 +10,7 @@ import {
   EngineError,
   type EngineProgress,
   type EngineRequest,
+  type Note,
 } from "../ports/DownloadEngine.ts";
 import { openCookieFile } from "./cookieFile.ts";
 import { type GuardProxy, startGuardProxy } from "./guardProxy.ts";
@@ -315,7 +316,7 @@ const make = (options: Aria2Options, proxy: GuardProxy): DownloadEngine["Service
       unnoted.delete(request.jobId);
     });
 
-  const transfer = (request: EngineRequest) =>
+  const transfer = (request: EngineRequest, note: Note) =>
     Stream.callback<EngineProgress, EngineError>(
       (queue) =>
         Effect.gen(function* () {
@@ -325,6 +326,7 @@ const make = (options: Aria2Options, proxy: GuardProxy): DownloadEngine["Service
           );
           let outcome = yield* run;
           if (outcome.cannotResume) {
+            note("warning", "The server can't continue a partial file, so it starts over");
             yield* discard(request);
             outcome = yield* run;
           }

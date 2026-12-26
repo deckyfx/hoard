@@ -1578,3 +1578,74 @@ describe("sorting into categories", () => {
     expect(repository.records.size).toBe(0);
   });
 });
+
+describe("a job's log", () => {
+  /** The log's texts, oldest first. */
+  const textsOf = async (jobs: ReturnType<ReturnType<typeof setup>["start"]>, id: string) =>
+    (await jobs.run((service) => service.log(id))).map(({ level, text }) => `${level}: ${text}`);
+
+  test("tells a download's life: added, started, named, paused, resumed and saved", async () => {
+    const { engine, start, create } = setup({ sort: true });
+    const jobs = start();
+    const { id } = await create(jobs, "a");
+    await eventually(() => engine.running.has(id));
+    engine.progress(id, {
+      phase: "downloading",
+      fileName: "a.mp4",
+      sizeBytes: 10,
+      doneBytes: 5,
+      speedBps: 1,
+    });
+    await jobs.until(id, (job) => job.fileName === "a.mp4");
+    await jobs.run((service) => service.pause(id));
+    await jobs.run((service) => service.resume(id));
+    await eventually(() => engine.running.has(id));
+    engine.complete(id);
+    await jobs.until(id, (job) => job.state === "done");
+
+    const log = await textsOf(jobs, id);
+    expect(log.slice(0, 2)).toEqual(["info: Added to the queue", "info: Started"]);
+    expect(log.slice(-4)).toEqual([
+      "info: Paused",
+      "info: Resumed; waiting in the queue",
+      "info: Started",
+      "info: Saved as Video/a.mp4",
+    ]);
+    expect(log).toContain("info: Named a.mp4");
+    expect(log).toContain("info: Downloading");
+  });
+
+  test("keeps an engine's notes and the reason of a failure", async () => {
+    const { engine, start, create } = setup();
+    const jobs = start();
+    const { id } = await create(jobs, "a.bin");
+    await eventually(() => engine.running.has(id));
+    engine.note(id, "warning", "The site is slow");
+    engine.fail(id, "The server answered 404");
+    await jobs.until(id, (job) => job.state === "failed");
+    expect(await textsOf(jobs, id)).toEqual([
+      "info: Added to the queue",
+      "info: Started",
+      "warning: The site is slow",
+      "error: The server answered 404",
+    ]);
+  });
+
+  test("goes with its job, and storage that refuses it never harms the download", async () => {
+    const { engine, repository, start, create } = setup();
+    const logs = captureLogs();
+    const jobs = start();
+    repository.faults.logs = 3;
+    const { id } = await create(jobs, "a.bin");
+    await eventually(() => engine.running.has(id));
+    engine.note(id, "warning", "lost");
+    engine.complete(id);
+    await jobs.until(id, (job) => job.state === "done");
+    expect(logs()).toContain("a log entry was not stored");
+    expect(await textsOf(jobs, id)).toEqual(["info: Saved as download"]);
+
+    await jobs.run((service) => service.remove(id, { deleteFile: false }));
+    const gone = await jobs.run((service) => Effect.flip(service.log(id)));
+    expect(gone._tag).toBe("JobNotFound");
+  });
+});

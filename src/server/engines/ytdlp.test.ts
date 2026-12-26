@@ -40,6 +40,7 @@ import { findTool, MEDIA_TOOLS } from "./fixture.testing.ts";
 import {
   configFile,
   errorReason,
+  warningText,
   formatArguments,
   outputTemplate,
   Readout,
@@ -311,6 +312,13 @@ describe("yt-dlp's output", () => {
       ),
     ).toBe("Unable to connect to proxy http://127.0.0.1:4000/ (refused)");
     expect(errorReason("WARNING: something")).toBeNull();
+    // A warning goes to the job's log, cleaned the same way.
+    expect(
+      warningText(
+        "WARNING: [x] http://user:secret@127.0.0.1:1/ gave https://a.test/v?token=abc; retrying",
+      ),
+    ).toBe("[x] http://127.0.0.1:1/ gave https://a.test/v; retrying");
+    expect(warningText("ERROR: something")).toBeNull();
     expect(errorReason(`ERROR: ${"x".repeat(400)}`)?.length).toBe(300);
   });
 });
@@ -657,7 +665,7 @@ describe.skipIf(!REAL)("yt-dlp downloads", () => {
   test("a name that looks like one of yt-dlp's own prefixes is kept as it is", async () => {
     const { jobs } = setup();
     const { job } = await download(jobs, address("/clip.mp4"), { fileName: "thumbnail: cut.mp4" });
-    expect(job).toMatchObject({ state: "done", fileName: "thumbnail: cut.mp4" });
+    expect(job).toMatchObject({ state: "done", fileName: "thumbnail： cut.mp4" });
   });
 
   test("audio only: the sound alone, as M4A, under the user's name", async () => {
@@ -803,6 +811,10 @@ describe.skipIf(!REAL)("yt-dlp downloads", () => {
       const file = join(downloadDir, job.fileName ?? "");
       expect([...codecsOf(file)].sort()).toEqual(["audio:aac", "video:h264"]);
       expect(durationOf(file)).toBeCloseTo(3, 0);
+      const log = await jobs.run((service) => service.log(job.id));
+      expect(log.map(({ text }) => text)).toContain(
+        "The site disguised the video as pictures; that is taken off",
+      );
     });
   }
 

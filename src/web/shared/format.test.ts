@@ -5,6 +5,7 @@ import {
   formatBytes,
   formatDuration,
   formatEta,
+  formatLogTime,
   formatRelative,
   speedParts,
 } from "./format.ts";
@@ -24,6 +25,12 @@ describe("format", () => {
     expect(formatBytes(512)).toBe("512 B");
     expect(formatBytes(1536)).toBe("1.5 KiB");
     expect(formatBytes(4 * 1024 ** 3)).toBe("4.0 GiB");
+  });
+
+  test("a log entry's time, to the second", () => {
+    const at = new Date(2026, 11, 26, 15, 4, 5).toISOString();
+    expect(formatLogTime(at, "en").replaceAll("\u202f", " ")).toBe("Dec 26, 3:04:05 PM");
+    expect(formatLogTime("never")).toBe("never");
   });
 
   test("durations in their two largest units", () => {

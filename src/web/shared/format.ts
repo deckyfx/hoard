@@ -122,6 +122,24 @@ export const formatAdded = (iso: string, nowMs: number, locale?: string): string
 export const formatClock = (epochMs: number, locale?: string): string =>
   new Intl.DateTimeFormat(locale, { timeStyle: "medium" }).format(epochMs);
 
+/**
+ * When a log entry was written, such as `Dec 26, 3:04:05 PM`.
+ *
+ * @param locale - `undefined` for the reader's own.
+ */
+export const formatLogTime = (iso: string, locale?: string): string => {
+  const at = Date.parse(iso);
+  return Number.isNaN(at)
+    ? iso
+    : new Intl.DateTimeFormat(locale, {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        second: "2-digit",
+      }).format(at);
+};
+
 /** A rate split into its number and unit, such as `["1.5", "MiB/s"]`, to set the unit smaller. */
 export const speedParts = (bytesPerSecond: number): readonly [number: string, unit: string] => {
   const [value = "0", unit = "B"] = formatBytes(bytesPerSecond).split(" ");

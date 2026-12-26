@@ -39,6 +39,10 @@ export const LIMITS = {
   listedJobs: 200,
   /** Progress streams one API key or one admin session may hold open at once. */
   streamsPerCaller: 32,
+  /** Entries kept of each job's log: the newest ones. */
+  logEntries: 200,
+  /** Longest text of a log entry. */
+  logTextLength: 1000,
 } as const;
 
 /** UTF-8 size of the text in a job's cookies, for {@link LIMITS}. */
@@ -176,6 +180,28 @@ export const Job = Schema.Struct({
 
 /** Decoded form of {@link Job}. */
 export type Job = typeof Job.Type;
+
+/** How serious a {@link JobLogEntry} is. */
+export const LogLevel = Schema.Literals(["info", "warning", "error"]);
+
+/** Decoded form of {@link LogLevel}. */
+export type LogLevel = typeof LogLevel.Type;
+
+/**
+ * One thing that happened to a job, for a person to read. It never carries
+ * cookies, a proxy's password or the query string of an address.
+ */
+export const JobLogEntry = Schema.Struct({
+  /** Higher for a later entry; unique across jobs. */
+  id: Schema.Finite,
+  /** ISO 8601. */
+  at: Schema.String,
+  level: LogLevel,
+  text: Schema.String,
+});
+
+/** Decoded form of {@link JobLogEntry}. */
+export type JobLogEntry = typeof JobLogEntry.Type;
 
 /** A browser cookie, with what is needed to keep it on its own domain. */
 export const Cookie = Schema.Struct({

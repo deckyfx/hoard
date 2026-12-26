@@ -1,6 +1,6 @@
 import { Context, type Effect, Schema, type Stream } from "effect";
 
-import type { Cookie, Engine, Media } from "../../domain/Job.ts";
+import type { Cookie, Engine, LogLevel, Media } from "../../domain/Job.ts";
 
 /** What an engine needs to fetch one file. */
 export interface EngineRequest {
@@ -63,6 +63,9 @@ export class ResumableFailure extends Schema.TaggedError<ResumableFailure>()("Re
   reason: Schema.String,
 }) {}
 
+/** Adds a line to the job's log. `text` must not contain cookies, passwords or query strings. */
+export type Note = (level: LogLevel, text: string) => void;
+
 /**
  * A way of downloading. Pause, resume and remove belong to the job service:
  * it interrupts the stream, runs it again, or interrupts and discards.
@@ -73,8 +76,14 @@ export class DownloadEngine extends Context.Service<
     /**
      * Transfers, continuing any partial file. The stream ends when every byte
      * has arrived. Interrupting it stops the transfer and keeps the partial file.
+     *
+     * @param note - Told what is worth knowing afterwards, such as a site's
+     *   warning; the reason of a failure is not repeated there.
      */
-    download(request: EngineRequest): Stream.Stream<EngineProgress, EngineError | ResumableFailure>;
+    download(
+      request: EngineRequest,
+      note: Note,
+    ): Stream.Stream<EngineProgress, EngineError | ResumableFailure>;
     /** Whether a transfer has finished, so only publishing may be left. */
     completed(request: EngineRequest): Effect.Effect<boolean>;
     /**

@@ -1,10 +1,10 @@
 import { sql } from "drizzle-orm";
-import { check, customType, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { check, customType, index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 // Types only: drizzle-kit loads this file on its own.
 import type { CaptureRules } from "../../domain/Capture.ts";
 import type { CategoryIcon } from "../../domain/Category.ts";
-import type { JobEngine, JobState, Media } from "../../domain/Job.ts";
+import type { JobEngine, JobState, LogLevel, Media } from "../../domain/Job.ts";
 import type { EjsEngine } from "../../domain/Tools.ts";
 
 /** A blob read back as a plain `Uint8Array`, not a Node `Buffer`. */
@@ -50,6 +50,21 @@ export const jobs = sqliteTable("jobs", {
   /** Where the job stands in the queue: the lowest starts first. Kept once it has started. */
   queuePosition: integer("queue_position").notNull().default(0),
 });
+
+/** What happened to each job, for a person to read; deleted with it. */
+export const jobLog = sqliteTable(
+  "job_log",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    jobId: text("job_id")
+      .notNull()
+      .references(() => jobs.id, { onDelete: "cascade" }),
+    at: text("at").notNull(),
+    level: text("level").$type<LogLevel>().notNull(),
+    text: text("text").notNull(),
+  },
+  (table) => [index("job_log_job").on(table.jobId, table.id)],
+);
 
 /** What downloads are sorted into. Property names match `Category`. */
 export const categories = sqliteTable("categories", {

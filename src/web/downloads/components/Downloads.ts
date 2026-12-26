@@ -34,7 +34,8 @@ import {
   RemoveJob,
   SetCategory,
 } from "../commands.ts";
-import { isShown, matchesSearch, shownInfo, summarize, totalSpeed } from "../list.ts";
+import { isShown, matchesSearch, shownInfo, sourceLabel, summarize, totalSpeed } from "../list.ts";
+import { GetJobLog } from "../queries/GetJobLog.ts";
 import { ListJobs } from "../queries/ListJobs.ts";
 import { drifted, held, jobsOf, shownNow, tickedOf, toggleAll, toggleRow } from "../selection.ts";
 import { JobsApi } from "../services/JobsApi.ts";
@@ -43,6 +44,7 @@ import { banners } from "../views/Banners.ts";
 import { type BulkFacts, clearListButton, selectionBar } from "../views/BulkActions.ts";
 import { categoryDialog } from "../views/CategoryDialog.ts";
 import { compactSort } from "../views/CompactSort.ts";
+import { detailsDialog } from "../views/DetailsDialog.ts";
 import { removeDialog } from "../views/RemoveDialog.ts";
 import { listContent, listFacts, listStatus } from "../views/ListBody.ts";
 import { AddButtonRef, addFab, SearchRef, topBarItems } from "../views/TopBar.ts";
@@ -105,6 +107,11 @@ export const DownloadsNoDeps = Html.component({
     categories: { query: ListCategories, args: () => ({}), onChange: lostSession },
     // The status bar shows the speed limit.
     settings: { query: GetSettings, args: () => ({}) },
+    // Asked for only while the details of a job are open.
+    log: {
+      query: GetJobLog,
+      args: ({ model }) => (model.detailsOf === null ? undefined : { id: model.detailsOf }),
+    },
   },
   restore: restoreDownloads,
 }).make({
@@ -299,6 +306,8 @@ export const DownloadsNoDeps = Html.component({
         : $.model.menuFor === id
           ? $.evolve({ menuFor: null })
           : $.model,
+    ClickedDetails: ($, { id }) => $.evolve({ detailsOf: id, menuFor: null }),
+    ClosedDetails: ($) => ($.model.detailsOf === null ? $.model : $.evolve({ detailsOf: null })),
     ClickedCategory: ($, { id }) => {
       const job = jobsOf($.queries.jobs).find((one) => one.id === id);
       return job === undefined
@@ -461,6 +470,12 @@ export const DownloadsNoDeps = Html.component({
         },
       }),
       removeDialog(h, model.confirming),
+      detailsDialog(h, model.detailsOf, {
+        jobs: facts.all,
+        categories,
+        log: h.queries.log,
+        sourceOf: (job) => sourceLabel(job, keys),
+      }),
       categoryDialog(
         h,
         model.categorizing,
@@ -480,6 +495,7 @@ export const Downloads = DownloadsNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(
       ListJobs.layer,
+      GetJobLog.layer,
       ControlJob.layer,
       MoveJob.layer,
       RemoveJob.layer,

@@ -14,6 +14,7 @@ import {
   type EnginePhase,
   type EngineProgress,
   type EngineRequest,
+  type Note,
   ResumableFailure,
 } from "../ports/DownloadEngine.ts";
 import { childEnvironment } from "./aria2.ts";
@@ -397,18 +398,23 @@ export class Readout {
 }
 
 /**
- * yt-dlp's last `ERROR:` line as a reason to show: without the prefix, with
- * credentials and query strings cut from addresses (the proxy's password, or
- * a site's tokens), at most {@link MAX_REASON} characters. `null` for any
- * other line.
+ * What a line of yt-dlp's says after `prefix`, to show: with credentials and
+ * query strings cut from addresses (the proxy's password, or a site's
+ * tokens), at most {@link MAX_REASON} characters. `null` for any other line.
  */
-export const errorReason = (line: string): string | null => {
-  const match = /^ERROR:\s*(.+)$/.exec(line.trim().replace(/\/\/[^\s/@]+@/g, "//"));
+const messageAfter = (prefix: RegExp, line: string): string | null => {
+  const match = prefix.exec(line.trim().replace(/\/\/[^\s/@]+@/g, "//"));
   if (!match?.[1]) return null;
   // Up to the next blank, but punctuation that ends the address stays.
   const text = match[1].replace(/(https?:\/\/[^\s?#]+)[?#]\S*?(?=[:;,.)]?(?:\s|$))/g, "$1");
   return text.length > MAX_REASON ? `${text.slice(0, MAX_REASON - 1)}…` : text;
 };
+
+/** An `ERROR:` line of yt-dlp's as a reason to show; `null` for any other line. */
+export const errorReason = (line: string): string | null => messageAfter(/^ERROR:\s*(.+)$/, line);
+
+/** A `WARNING:` line of yt-dlp's for the job's log; `null` for any other line. */
+export const warningText = (line: string): string | null => messageAfter(/^WARNING:\s*(.+)$/, line);
 
 /** yt-dlp's own words when it stops for SIGINT. */
 const INTERRUPTED = "Interrupted by user";
@@ -480,6 +486,7 @@ const launch = (
   proxy: GuardProxy,
   request: EngineRequest,
   onProgress: (progress: EngineProgress) => void,
+  note: Note,
 ): Transfer => {
   const staging = stagingDirectory(request.directory, request.jobId);
   const folders = workFolders(staging);
@@ -532,9 +539,12 @@ const launch = (
   let lastError: string | null = null;
   const onLine = (line: string) => {
     const progress = readout.read(line);
-    if (progress !== null) onProgress(progress);
-    // The session's password must never reach a job's error, however yt-dlp quotes it.
-    else lastError = errorReason(line.replaceAll(session.password, "…")) ?? lastError;
+    if (progress !== null) return onProgress(progress);
+    // The session's password must never reach a job's error or log, however yt-dlp quotes it.
+    const safe = line.replaceAll(session.password, "…");
+    lastError = errorReason(safe) ?? lastError;
+    const warning = warningText(safe);
+    if (warning !== null) note("warning", `yt-dlp: ${warning}`);
   };
 
   const done = (async (): Promise<Outcome> => {
@@ -607,9 +617,13 @@ export const makeYtdlpEngine = (
   };
 
   /** Runs yt-dlp to its end; interrupting stops it. A clean exit is noted as complete. */
-  const attempt = (request: EngineRequest, onProgress: (progress: EngineProgress) => void) => {
+  const attempt = (
+    request: EngineRequest,
+    onProgress: (progress: EngineProgress) => void,
+    note: Note,
+  ) => {
     let noted = false;
-    const note = (ended: Outcome | null) => {
+    const noteEnd = (ended: Outcome | null) => {
       if (ended?.failure !== null || noted) return;
       noted = true;
       noteComplete(request);
@@ -619,16 +633,16 @@ export const makeYtdlpEngine = (
       settings.pipe(
         Effect.flatMap((current) =>
           Effect.try({
-            try: () => launch(current, proxy, request, onProgress),
+            try: () => launch(current, proxy, request, onProgress, note),
             catch: () =>
               new EngineError({ reason: "yt-dlp could not be started; the Tools page says why" }),
           }),
         ),
       ),
-      (started) => Effect.promise(async () => note(await started.stop())),
+      (started) => Effect.promise(async () => noteEnd(await started.stop())),
     ).pipe(
       Effect.flatMap((running) => Effect.promise(() => running.done)),
-      Effect.tap((ended) => Effect.sync(() => note(ended))),
+      Effect.tap((ended) => Effect.sync(() => noteEnd(ended))),
     );
   };
 
@@ -657,23 +671,29 @@ export const makeYtdlpEngine = (
   };
 
   /** Downloads, and processes once more when only a disguise was in the way. */
-  const transfer = (request: EngineRequest, onProgress: (progress: EngineProgress) => void) =>
+  const transfer = (
+    request: EngineRequest,
+    onProgress: (progress: EngineProgress) => void,
+    note: Note,
+  ) =>
     Effect.gen(function* () {
-      const first = yield* attempt(request, onProgress);
+      const first = yield* attempt(request, onProgress, note);
       if (!first.resumable || !POSTPROCESSING.test(first.failure ?? "")) return first;
       const disguise = yield* undisguise(request);
       if (disguise === "picture") return { ...first, failure: ONLY_PICTURES };
+      if (disguise !== "removed") return first;
+      note("info", "The site disguised the video as pictures; that is taken off");
       // Nothing is downloaded again, so the first attempt's numbers stay.
-      return disguise === "removed" ? yield* attempt(request, () => {}) : first;
+      return yield* attempt(request, () => {}, note);
     });
 
-  const download = (request: EngineRequest) =>
+  const download = (request: EngineRequest, note: Note) =>
     Stream.callback<EngineProgress, EngineError | ResumableFailure>(
       (queue) =>
         Effect.gen(function* () {
           // A pause cannot fall between yt-dlp's clean exit and the note about it.
           const outcome = yield* Effect.uninterruptibleMask((restore) =>
-            restore(transfer(request, (progress) => Queue.offerUnsafe(queue, progress))),
+            restore(transfer(request, (progress) => Queue.offerUnsafe(queue, progress), note)),
           );
           if (outcome.failure === null) return yield* Queue.end(queue);
           // The server may be shutting down too: let it interrupt first, which

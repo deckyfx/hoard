@@ -15,6 +15,7 @@ import { menu } from "../../shared/Menu.ts";
 import { jobName } from "../../shared/parts.ts";
 import { DownloadsMessage, type H } from "../components/model.ts";
 import { allows, hasProgress } from "../list.ts";
+import { scrollingName } from "./JobName.ts";
 import { metaLine, none, progressCell, statusLabel } from "./RowCells.ts";
 
 /** What a row needs besides its job. */
@@ -117,7 +118,7 @@ const mainAction = (h: H, job: Job, name: string, busy: boolean) => {
   });
 };
 
-/** The "⋯" menu: pause or resume, a waiting job's moves, copy the link, change the category, remove. */
+/** The "⋯" menu: pause or resume, a waiting job's moves, its details, copy the link, change the category, remove. */
 const rowMenu = (h: H, job: Job, name: string, open: boolean, queue: QueuePlace | null) =>
   menu(h, {
     id: `row:${job.id}`,
@@ -146,9 +147,14 @@ const rowMenu = (h: H, job: Job, name: string, open: boolean, queue: QueuePlace 
         : []),
       ...queueItems(job.id, queue),
       {
+        label: "Details…",
+        icon: "about" as const,
+        separated: queue !== null,
+        onClick: DownloadsMessage.ClickedDetails({ id: job.id }),
+      },
+      {
         label: "Copy link",
         icon: "link" as const,
-        separated: queue !== null,
         onClick: DownloadsMessage.ClickedCopyLink({ url: job.url, name }),
       },
       {
@@ -176,6 +182,9 @@ const controls = <C extends { on: (event: "pointerdown", handler: () => undefine
   cell: C,
   holdable: boolean,
 ): C => (holdable ? cell.on("pointerdown", () => undefined) : cell);
+
+/** The name's look, as a button that opens the details or as plain text. */
+const NAME = "job-name marquee text-[0.9375rem] font-medium text-slate-900 dark:text-slate-100";
 
 /** One row, keyed by the job's id, so a poll changes only what moved. */
 export const jobRow = (h: H, job: Job, context: RowContext) => {
@@ -245,17 +254,17 @@ export const jobRow = (h: H, job: Job, context: RowContext) => {
         .attrs({ role: "img", "aria-label": kindName, title: kindName })
         .children(icon(h, kind.icon, { size: "size-4.5" })),
     ),
-    h.td
-      .class("c-name")
-      .children(
-        h.p
-          .class(
-            "job-name truncate text-[0.9375rem] font-medium text-slate-900 dark:text-slate-100",
-          )
-          .attrs({ id: nameId, title: name })
-          .children(name),
-        metaLine(h, job, context.source, failed),
-      ),
+    h.td.class("c-name").children(
+      // A phone's card is held to select it, so there the name is no button: the menu has Details.
+      context.holdable
+        ? h.p.class(NAME).attrs({ id: nameId, title: name }).children(scrollingName(h, name))
+        : h.button
+            .class(NAME)
+            .attrs({ id: nameId, title: name, type: "button", "aria-haspopup": "dialog" })
+            .on("click", DownloadsMessage.ClickedDetails({ id: job.id }))
+            .children(scrollingName(h, name)),
+      metaLine(h, job, context.source, failed),
+    ),
     h.td
       .class("c-size")
       .attr("data-empty", job.sizeBytes === null ? "" : undefined)

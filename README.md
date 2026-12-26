@@ -100,6 +100,8 @@ streams close, at once when the dashboard deletes it, within 5 s from the comman
   unless you add `?deleteFile=true`. See "Removing jobs" below.
 - Move a waiting download in the queue: `POST /api/jobs/<id>/move` with `{"before":"<other id>"}`,
   or `{"before":null}` for the end. See "The queue" below.
+- What happened to a download: click its name, or **Details…** in its menu, for its facts and its
+  log (its newest 200 entries, deleted with it), or `GET /api/jobs/<id>/log`.
 - Download speed limit and how many downloads run at once: the dashboard's
   **Settings → Speed & queue**, or the admin's session through `GET`/`PATCH /api/settings`.
 - Hosts on a private address need `ALLOWED_HOSTS`, and the Docker specifics are in

@@ -167,6 +167,9 @@ export const DownloadsMessage = UiSchema.TaggedEnum({
   FocusedSearch: {},
   FocusedAdd: {},
   ToggledMenu: { id: Schema.String, open: Schema.Boolean },
+  /** A row's name, or Details… in its menu. */
+  ClickedDetails: { id: Schema.String },
+  ClosedDetails: {},
   /** Category…, in a row's menu. */
   ClickedCategory: { id: Schema.String },
   /** A category picked in the dialog, not saved yet. */
@@ -213,6 +216,8 @@ export const Model = Schema.Struct({
   confirming: Schema.NullOr(Removal),
   /** The job whose category is being changed, and the one picked for it. */
   categorizing: Schema.NullOr(Schema.Struct({ id: Schema.String, category: Schema.String })),
+  /** The job whose details are shown. */
+  detailsOf: Schema.NullOr(Schema.String),
   /** A bulk action in flight: its targets, and each result as it comes back. */
   batch: Schema.NullOr(Batch),
   /** What the last bulk action came to, until the next action. */
@@ -265,6 +270,7 @@ export const INITIAL: Model = {
   selected: [],
   confirming: null,
   categorizing: null,
+  detailsOf: null,
   batch: null,
   report: null,
   batchCount: 0,
@@ -294,6 +300,7 @@ export const restoreDownloads = (model: Model): Model => ({
   addOpen: false,
   confirming: null,
   categorizing: null,
+  detailsOf: null,
   menuFor: null,
   announcement: "",
   pressing: null,

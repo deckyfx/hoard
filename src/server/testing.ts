@@ -327,6 +327,7 @@ const fakeJobs = Layer.sync(Jobs, () => {
         return job;
       }),
     get,
+    log: (id) => Effect.as(get(id), []),
     list: Effect.sync(() => [...jobs.values()].reverse()),
     pause: (id) => change(id, ["queued", "downloading"], "paused"),
     resume: (id) => change(id, ["paused"], "queued", lastPlace([...jobs.values()])),

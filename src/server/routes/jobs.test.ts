@@ -50,6 +50,7 @@ const paused = () => {
       Layer.succeed(Jobs, {
         create: () => Effect.die("unused"),
         get: () => Effect.succeed(job),
+        log: () => Effect.succeed([]),
         list: Effect.succeed([job]),
         pause: () => Effect.die("unused"),
         resume: () => Effect.die("unused"),
@@ -156,6 +157,7 @@ describe("request limits", () => {
               return Effect.succeed(job);
             },
             get: () => Effect.succeed(job),
+            log: () => Effect.succeed([]),
             list: Effect.succeed([job]),
             pause: () => Effect.die("unused"),
             resume: () => Effect.die("unused"),
@@ -298,6 +300,7 @@ describe("looking an address up", () => {
         Layer.succeed(Jobs, {
           create: () => Effect.die("unused"),
           get: () => Effect.die("unused"),
+          log: () => Effect.die("unused"),
           list: Effect.die("unused"),
           pause: () => Effect.die("unused"),
           resume: () => Effect.die("unused"),
@@ -547,6 +550,7 @@ describe("removing a job", () => {
         Layer.succeed(Jobs, {
           create: () => Effect.die("unused"),
           get: () => Effect.succeed(job),
+          log: () => Effect.succeed([]),
           list: Effect.succeed([job]),
           pause: () => Effect.die("unused"),
           resume: () => Effect.die("unused"),
@@ -650,5 +654,19 @@ describe("removing a job", () => {
     });
     expect(status).toBe(200);
     expect(data).toEqual({ removed: true, file: "deleted" });
+  });
+});
+
+describe("a job's log", () => {
+  test("needs a key or the admin, and answers 404 for no such job", async () => {
+    const app = createApp(testRuntime());
+    const body = { url: "https://files.example/a" };
+    const created = await call(app, "/api/jobs", { method: "POST", key: TEST_KEY, body });
+    const { id } = (await created.json()) as { id: string };
+    const log = await call(app, `/api/jobs/${id}/log`, { key: TEST_KEY });
+    expect(log.status).toBe(200);
+    expect(await log.json()).toEqual([]);
+    expect((await call(app, `/api/jobs/${id}/log`, { key: "hk_wrong" })).status).toBe(401);
+    expect((await call(app, "/api/jobs/gone/log", { key: TEST_KEY })).status).toBe(404);
   });
 });
