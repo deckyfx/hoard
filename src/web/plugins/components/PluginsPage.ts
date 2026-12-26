@@ -397,7 +397,8 @@ export const PluginsPageNoDeps = Html.component({
                 ? [h.div.key("waiting").children(waiting(h, "Loading plugins…"))]
                 : market
                   ? marketCards()
-                  : [...installedCards(), addressForm(h, model)]),
+                  : // The form first: a growing list must not push it down.
+                    [addressForm(h, model), ...installedCards()]),
           ),
         ),
       installDialog(h, model),
