@@ -4,6 +4,7 @@ import { ApiClient } from "../../../client/ApiClient.ts";
 import type { ApiError } from "../../../domain/ApiError.ts";
 import {
   type Job,
+  type JobLogEntry,
   type JobEngine,
   type Media,
   type RemovedJob,
@@ -77,6 +78,8 @@ export class JobsApi extends Context.Service<
   {
     /** Newest first. */
     readonly list: Effect.Effect<ReadonlyArray<Job>, ApiError>;
+    /** What happened to a job, oldest first. */
+    log(id: string): Effect.Effect<ReadonlyArray<JobLogEntry>, ApiError>;
     create(input: NewJob): Effect.Effect<Job, ApiError>;
     /** Looks an address up: a page with what can be taken from it, or a file with its size. */
     resolve(url: string): Effect.Effect<Resolved, ApiError>;
@@ -99,6 +102,7 @@ export class JobsApi extends Context.Service<
       const client = yield* ApiClient;
       return {
         list: request(() => client.api.jobs.get()),
+        log: (id) => request(() => client.api.jobs({ id }).log.get()),
         create: ({ url, fileName, category, engine, media }) => {
           const name = fileName.trim();
           return request(

@@ -159,6 +159,12 @@ const seededJobs = (seed: ReadonlyArray<Job>, missing: ReadonlySet<string>) =>
           return Effect.succeed(created);
         }),
       get,
+      // Every job was added; a failed one says why.
+      log: (id) =>
+        Effect.map(get(id), ({ createdAt: at, error }) => [
+          { id: 1, at, level: "info" as const, text: "Added to the queue" },
+          ...(error === null ? [] : [{ id: 2, at, level: "error" as const, text: error }]),
+        ]),
       list: Effect.sync(() => [...jobs.values()].reverse()),
       pause: (id) => change(id, (state) => unfinished(state) && state !== "paused", "paused"),
       resume: (id) =>

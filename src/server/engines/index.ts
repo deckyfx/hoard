@@ -13,7 +13,7 @@ import { makeYtdlpEngine, type YtdlpSource } from "./ytdlp.ts";
 export const routedEngine = (
   engines: Readonly<Record<Engine, DownloadEngine["Service"]>>,
 ): DownloadEngine["Service"] => ({
-  download: (request) => engines[request.engine].download(request),
+  download: (request, note) => engines[request.engine].download(request, note),
   completed: (request) => engines[request.engine].completed(request),
   publish: (request, folderFor) => engines[request.engine].publish(request, folderFor),
   discard: (request) => engines[request.engine].discard(request),

@@ -2,6 +2,7 @@
 import type { Html } from "effect/ui/html";
 
 import { Notice } from "../../../ui/Notice.ts";
+import { projectLink } from "../../../ui/ProjectLink.ts";
 import { HINT } from "../../../ui/tokens.ts";
 import { type Connection, serverVersion } from "../../shared/connection.ts";
 import { versionNote } from "../../shared/versions.ts";
@@ -54,5 +55,6 @@ export const versionsCard = <M>(
         ),
       ),
     note === null ? null : Notice(h, "warning", { className: "mb-5" }).key("note").children(note),
+    h.p.key("project").class("pb-4").children(projectLink(h)),
   );
 };

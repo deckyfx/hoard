@@ -30,6 +30,7 @@ import {
   JobNotFound,
   type JobState,
   LIMITS,
+  type LogLevel,
   type Media,
   type RemovedFile,
   UrlRefused,
@@ -37,8 +38,10 @@ import {
 import {
   DownloadEngine,
   EngineError,
+  type EnginePhase,
   type EngineProgress,
   type EngineRequest,
+  type Note,
   type PublishedFile,
 } from "../ports/DownloadEngine.ts";
 import { Categories } from "../ports/Categories.ts";
@@ -132,6 +135,29 @@ const toJob = (record: JobRecord | ListedJob): Job => ({
  */
 const defectKind = (defect: unknown): string => (defect instanceof Error ? defect.name : "defect");
 
+/** What a change that ends a run says in the job's log; `null` for one that ends none. */
+const outcomeEntry = (patch: JobPatch): readonly [level: LogLevel, text: string] | null => {
+  switch (patch.state) {
+    case "done":
+      return ["info", `Saved as ${patch.folder ? `${patch.folder}/` : ""}${patch.fileName}`];
+    case "failed":
+      return ["error", patch.error ?? "Unexpected error"];
+    case "paused":
+      return ["error", `Paused, with what it has kept: ${patch.error}`];
+    case "queued":
+      return ["info", "Hoard was restarted; waiting in the queue again"];
+    default:
+      return null;
+  }
+};
+
+/** What each part of a yt-dlp job says in its log as it begins; looking the page up is its start. */
+const PHASE_ENTRY: Readonly<Record<EnginePhase, string | null>> = {
+  resolving: null,
+  downloading: "Downloading",
+  "post-processing": "Putting the file together",
+};
+
 /** The choices with each subtitle language once, as yt-dlp takes a language once. */
 const withoutRepeats = (media: Media): Media => {
   if (media.subtitles === undefined) return media;
@@ -209,6 +235,22 @@ export const jobCoreLayer = (
           Effect.tap((record) => PubSub.publish(changes, saved(toJob(record)))),
           Effect.uninterruptible,
         );
+
+      /** Adds to a job's log, which is only for reading: a refused entry is let go. */
+      const say = (id: string, level: LogLevel, text: string) =>
+        repository
+          .appendLog(id, {
+            at: new Date().toISOString(),
+            level,
+            text: text.slice(0, LIMITS.logTextLength),
+          })
+          .pipe(
+            Effect.catchDefect((defect) =>
+              Effect.logWarning(`Job ${id}: a log entry was not stored (${defectKind(defect)})`),
+            ),
+            Effect.uninterruptible,
+          );
+      const runSync = Effect.runSyncWith(yield* Effect.context<never>());
 
       /** The change that ends a job for good and forgets its cookies. */
       const ending = (state: JobState, patch: JobPatch = {}): JobPatch => ({
@@ -348,6 +390,13 @@ export const jobCoreLayer = (
                   category: yield* categoryFor({ ...now, media }, nameHint(record)),
                   state: found === "ytdlp" ? "resolving" : "downloading",
                 });
+                yield* say(
+                  record.id,
+                  "info",
+                  found === "ytdlp"
+                    ? "The address is a page with media: yt-dlp downloads it"
+                    : "The address is a file: aria2 downloads it",
+                );
                 return { ...saved, engine: found } satisfies Settled<JobRecord>;
               }),
             ),
@@ -374,6 +423,19 @@ export const jobCoreLayer = (
           const { downloadSpeedLimit: speedLimit } = yield* currentSettings;
           // The name its category was last told from: the engine may find a better one.
           let sortedBy: string | null = null;
+          let phase: EnginePhase = "resolving";
+          /** Logs a new part of the work, and the name the engine found. */
+          const logProgress = (progress: EngineProgress) =>
+            Effect.gen(function* () {
+              const { fileName, phase: next } = progress;
+              if (fileName !== null && fileName !== (sortedBy ?? settled.fileName)) {
+                yield* say(record.id, "info", `Named ${fileName}`);
+              }
+              if (next === undefined || next === phase) return;
+              phase = next;
+              const text = PHASE_ENTRY[next];
+              if (text !== null) yield* say(record.id, "info", text);
+            });
           /** The category, when a snapshot names the file anew. Asked afresh: one may be chosen meanwhile. */
           const recategorized = ({ fileName }: EngineProgress) =>
             Effect.gen(function* () {
@@ -382,7 +444,8 @@ export const jobCoreLayer = (
                 category: yield* categoryFor(yield* Effect.orDie(find(record.id)), fileName),
               };
             });
-          yield* engine.download(engineRequest(settled, cookies, speedLimit)).pipe(
+          const note: Note = (level, text) => runSync(say(record.id, level, text));
+          yield* engine.download(engineRequest(settled, cookies, speedLimit), note).pipe(
             Stream.runForEach((progress) =>
               // A snapshot is only for display. If storage refuses it, the bytes
               // are safe and the next snapshot replaces it, so the download goes on.
@@ -390,6 +453,7 @@ export const jobCoreLayer = (
                 Effect.flatMap((sorted) =>
                   save(record.id, { ...progressPatch(progress), ...sorted }),
                 ),
+                Effect.tap(() => logProgress(progress)),
                 // Only once it is stored, so the next snapshot tries a refused one again.
                 Effect.tap(() => Effect.sync(() => (sortedBy = progress.fileName ?? sortedBy))),
                 Effect.catchDefect(() =>
@@ -408,6 +472,10 @@ export const jobCoreLayer = (
       /** Writes how a job ended, then drops what the engine kept for a done one. */
       const writeOutcome = (id: string, patch: JobPatch) =>
         save(id, patch).pipe(
+          Effect.tap(() => {
+            const entry = outcomeEntry(patch);
+            return entry === null ? Effect.void : say(id, ...entry);
+          }),
           Effect.tap((record) => {
             unrecorded.delete(id);
             if (record.state !== "done") return Effect.void;
@@ -551,6 +619,7 @@ export const jobCoreLayer = (
             const record = yield* repository.find(id);
             if (Option.isSome(record) && isRunning(record.value.state) && !active.has(id)) {
               yield* save(id, { state: "queued", speedBps: 0 });
+              yield* say(id, "warning", "It could not be started again; waiting in the queue");
             }
             stranded.delete(id);
           }
@@ -562,7 +631,9 @@ export const jobCoreLayer = (
             // A page, or an address of unknown kind, is looked up before its transfer
             // starts; a file's starts at once.
             const state = record.engine === "aria2" ? "downloading" : "resolving";
-            yield* startRun(yield* save(record.id, { state, error: null }));
+            const started = yield* save(record.id, { state, error: null });
+            yield* say(record.id, "info", "Started");
+            yield* startRun(started);
           }
         }),
       );
@@ -595,6 +666,7 @@ export const jobCoreLayer = (
               yield* flush(id);
               const record = yield* repository.find(id);
               if (Option.isNone(record) || !isRunning(record.value.state)) return false;
+              yield* say(id, "info", "Started again, for changed settings or programs");
               // Started again from the beginning: a page is looked up anew.
               yield* startRun(
                 record.value.engine !== "aria2"
@@ -773,6 +845,7 @@ export const jobCoreLayer = (
                 }
                 const placed = { ...record, queuePosition: lastPlace(all) };
                 yield* repository.insert(placed);
+                yield* say(id, "info", "Added to the queue");
                 yield* PubSub.publish(changes, saved(toJob(placed)));
                 return toJob(placed);
               }),
@@ -780,6 +853,8 @@ export const jobCoreLayer = (
           }),
 
         get: (id) => find(id).pipe(Effect.map(toJob)),
+
+        log: (id) => find(id).pipe(Effect.andThen(repository.log(id))),
 
         list: repository.list.pipe(Effect.map((records) => records.map(toJob).reverse())),
 
@@ -792,7 +867,9 @@ export const jobCoreLayer = (
               // It may have finished while it was being stopped.
               yield* flush(id);
               yield* findIn(id, pausable);
-              return toJob(yield* save(id, { state: "paused", speedBps: 0 }));
+              const paused = yield* save(id, { state: "paused", speedBps: 0 });
+              yield* say(id, "info", "Paused");
+              return toJob(paused);
             }),
           ),
 
@@ -802,7 +879,9 @@ export const jobCoreLayer = (
               yield* findIn(id, (state) => state === "paused");
               // To the end of the queue: it does not jump over jobs that kept waiting.
               const queuePosition = lastPlace(yield* repository.list);
-              return toJob(yield* save(id, { state: "queued", error: null, queuePosition }));
+              const resumed = yield* save(id, { state: "queued", error: null, queuePosition });
+              yield* say(id, "info", "Resumed; waiting in the queue");
+              return toJob(resumed);
             }),
           ),
 
@@ -834,11 +913,15 @@ export const jobCoreLayer = (
             Effect.gen(function* () {
               yield* flush(id);
               const record = yield* find(id);
-              const { folder } = yield* findCategory(category);
+              const { folder, name } = yield* findCategory(category);
               const chosen = { category, categoryChosen: true };
               const { sortIntoFolders } = yield* currentSettings;
+              const choose = save(id, chosen).pipe(
+                Effect.tap(() => say(id, "info", `Category set to ${name}`)),
+                Effect.map(toJob),
+              );
               if (record.state !== "done" || !sortIntoFolders || folder === record.folder) {
-                return toJob(yield* save(id, chosen));
+                return yield* choose;
               }
               const move = yield* Effect.try({
                 try: () => movePublishedFile(downloadDir, record, folder),
@@ -848,22 +931,23 @@ export const jobCoreLayer = (
                   }),
               });
               if (move.kind === "refused") return yield* new FileRefused({ reason: move.reason });
-              if (move.kind === "missing") return toJob(yield* save(id, chosen));
+              if (move.kind === "missing") return yield* choose;
               const placed = { folder, fileName: move.fileName };
-              return toJob(
-                yield* save(id, { ...chosen, ...placed }).pipe(
-                  // The job still says where the file was, so back it goes, under the name it had.
-                  Effect.onError(() =>
-                    Effect.try(() =>
-                      movePublishedFile(downloadDir, placed, record.folder, record.fileName),
-                    ).pipe(
-                      Effect.catch(() =>
-                        Effect.logError(`Job ${id}: its file could not be moved back`),
-                      ),
+              const moved = yield* save(id, { ...chosen, ...placed }).pipe(
+                // The job still says where the file was, so back it goes, under the name it had.
+                Effect.onError(() =>
+                  Effect.try(() =>
+                    movePublishedFile(downloadDir, placed, record.folder, record.fileName),
+                  ).pipe(
+                    Effect.catch(() =>
+                      Effect.logError(`Job ${id}: its file could not be moved back`),
                     ),
                   ),
                 ),
               );
+              const place = folder === "" ? move.fileName : `${folder}/${move.fileName}`;
+              yield* say(id, "info", `Category set to ${name}; the file is now ${place}`);
+              return toJob(moved);
             }),
           ),
 

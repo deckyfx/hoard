@@ -541,6 +541,7 @@ describe("progress streams of a session", () => {
         Layer.succeed(Jobs, {
           create: () => Effect.die("unused"),
           get: () => Effect.succeed(job),
+          log: () => Effect.succeed([]),
           list: Effect.succeed([job]),
           pause: () => Effect.die("unused"),
           resume: () => Effect.die("unused"),
@@ -844,6 +845,7 @@ describe("progress streams and a second connection to the database", () => {
         Layer.succeed(Jobs, {
           create: () => Effect.die("unused"),
           get: () => Effect.succeed(streamJob),
+          log: () => Effect.succeed([]),
           list: Effect.succeed([streamJob]),
           pause: () => Effect.die("unused"),
           resume: () => Effect.die("unused"),

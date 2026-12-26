@@ -14,10 +14,12 @@ import {
   type EnginePhase,
   type EngineProgress,
   type EngineRequest,
+  type Note,
   ResumableFailure,
 } from "../ports/DownloadEngine.ts";
 import { childEnvironment } from "./aria2.ts";
 import { openCookieFile, openPrivateFile } from "./cookieFile.ts";
+import { type Disguise, removeDisguise, UNFINISHED } from "./disguise.ts";
 import type { GuardProxy } from "./guardProxy.ts";
 import {
   isComplete,
@@ -139,6 +141,31 @@ export const subtitleArguments = (media: Media): ReadonlyArray<string> => {
 };
 
 /**
+ * What ffmpeg may take a video job's files for: every container and codec
+ * yt-dlp downloads, its subtitles and its own notes, but no pictures. Without
+ * it, a stream disguised as PNG or JPEG becomes a "video" of those pictures,
+ * and the real one is lost. Refused, it fails, and the disguise is removed.
+ */
+const READABLE = [
+  "mp4,matroska,mpegts,mpeg,mpegvideo,flv,live_flv,avi,asf,rm,mxf,nut,ivf,dv,gif",
+  "h264,hevc,vvc,av1,obu,m4v,h263,vc1",
+  "aac,loas,mp3,ogg,flac,wav,w64,aiff,caf,amr,ac3,eac3,ac4,dts,dtshd,truehd,mlp,tta,wv,ape,au",
+  "webvtt,srt,ass,lrc,microdvd,subviewer,sami,mpl2,ffmetadata,concat",
+].join(",");
+
+/**
+ * {@link READABLE} for each step that reads a video job's files. yt-dlp takes
+ * options for ffmpeg's input by step only: named for all of them, they are ignored.
+ */
+const refusePictures: ReadonlyArray<string> = [
+  "Merger",
+  "FixupM3u8",
+  "EmbedSubtitle",
+  "VideoRemuxer",
+  "Metadata",
+].flatMap((step) => ["--postprocessor-args", `${step}+ffmpeg_i:-format_whitelist ${READABLE}`]);
+
+/**
  * yt-dlp's format options for what a job takes. Video takes the highest height
  * allowed, H.264 and AAC first, so it plays everywhere and merges into MP4;
  * where a site has no H.264 at that height (YouTube above 1080p is VP9 or
@@ -157,6 +184,7 @@ export const formatArguments = (media: Media): ReadonlyArray<string> =>
         "--merge-output-format",
         "mp4/mkv",
         "--embed-metadata",
+        ...refusePictures,
         ...subtitleArguments(media),
       ];
 
@@ -370,18 +398,23 @@ export class Readout {
 }
 
 /**
- * yt-dlp's last `ERROR:` line as a reason to show: without the prefix, with
- * credentials and query strings cut from addresses (the proxy's password, or
- * a site's tokens), at most {@link MAX_REASON} characters. `null` for any
- * other line.
+ * What a line of yt-dlp's says after `prefix`, to show: with credentials and
+ * query strings cut from addresses (the proxy's password, or a site's
+ * tokens), at most {@link MAX_REASON} characters. `null` for any other line.
  */
-export const errorReason = (line: string): string | null => {
-  const match = /^ERROR:\s*(.+)$/.exec(line.trim().replace(/\/\/[^\s/@]+@/g, "//"));
+const messageAfter = (prefix: RegExp, line: string): string | null => {
+  const match = prefix.exec(line.trim().replace(/\/\/[^\s/@]+@/g, "//"));
   if (!match?.[1]) return null;
   // Up to the next blank, but punctuation that ends the address stays.
   const text = match[1].replace(/(https?:\/\/[^\s?#]+)[?#]\S*?(?=[:;,.)]?(?:\s|$))/g, "$1");
   return text.length > MAX_REASON ? `${text.slice(0, MAX_REASON - 1)}…` : text;
 };
+
+/** An `ERROR:` line of yt-dlp's as a reason to show; `null` for any other line. */
+export const errorReason = (line: string): string | null => messageAfter(/^ERROR:\s*(.+)$/, line);
+
+/** A `WARNING:` line of yt-dlp's for the job's log; `null` for any other line. */
+export const warningText = (line: string): string | null => messageAfter(/^WARNING:\s*(.+)$/, line);
 
 /** yt-dlp's own words when it stops for SIGINT. */
 const INTERRUPTED = "Interrupted by user";
@@ -394,14 +427,17 @@ interface Outcome {
   readonly signalled: boolean;
   /**
    * What it has is worth keeping: it failed in post-processing, after the
-   * media had arrived, or an earlier attempt's files are staged and this one
-   * was refused before it fetched anything.
+   * media had arrived, an earlier attempt left whole files, or it left
+   * partial ones and this attempt was refused before it fetched anything.
    */
   readonly resumable: boolean;
 }
 
 /** yt-dlp's words for a failed post-processor, such as a merge that ffmpeg could not do. */
 const POSTPROCESSING = /^Postprocessing:/;
+
+/** Why a job fails whose site sent pictures with no video behind them. */
+const ONLY_PICTURES = "The site sent pictures instead of a video";
 
 /** Whether an earlier attempt left partial or finished media in the staging folder. */
 const hasStagedMedia = (folders: ReturnType<typeof workFolders>): boolean =>
@@ -412,6 +448,15 @@ const hasStagedMedia = (folders: ReturnType<typeof workFolders>): boolean =>
       return false;
     }
   });
+
+/** Whether an earlier attempt left media that had arrived whole, so only processing may be left. */
+const hasWholeMedia = ({ parts }: ReturnType<typeof workFolders>): boolean => {
+  try {
+    return readdirSync(parts).some((name) => !UNFINISHED.test(name));
+  } catch {
+    return false;
+  }
+};
 
 /** A running yt-dlp process. */
 interface Transfer {
@@ -450,6 +495,7 @@ const launch = (
   proxy: GuardProxy,
   request: EngineRequest,
   onProgress: (progress: EngineProgress) => void,
+  note: Note,
 ): Transfer => {
   const staging = stagingDirectory(request.directory, request.jobId);
   const folders = workFolders(staging);
@@ -459,6 +505,7 @@ const launch = (
   // Temporary files of an earlier run are of no use; partial downloads are.
   rmSync(folders.tmp, { recursive: true, force: true });
   const staged = hasStagedMedia(folders);
+  const whole = hasWholeMedia(folders);
   mkdirSync(folders.tmp, { mode: 0o700 });
 
   let stopGroup = () => {};
@@ -502,9 +549,12 @@ const launch = (
   let lastError: string | null = null;
   const onLine = (line: string) => {
     const progress = readout.read(line);
-    if (progress !== null) onProgress(progress);
-    // The session's password must never reach a job's error, however yt-dlp quotes it.
-    else lastError = errorReason(line.replaceAll(session.password, "…")) ?? lastError;
+    if (progress !== null) return onProgress(progress);
+    // The session's password must never reach a job's error or log, however yt-dlp quotes it.
+    const safe = line.replaceAll(session.password, "…");
+    lastError = errorReason(safe) ?? lastError;
+    const warning = warningText(safe);
+    if (warning !== null) note("warning", `yt-dlp: ${warning}`);
   };
 
   const done = (async (): Promise<Outcome> => {
@@ -528,10 +578,12 @@ const launch = (
         refusal ?? lastError ?? session.unreachable() ?? `yt-dlp failed with status ${status}`,
       signalled,
       resumable:
-        refusal === null &&
         !signalled &&
-        (readout.currentPhase === "post-processing" ||
-          (lastError !== null && POSTPROCESSING.test(lastError))),
+        // Media that is here outlives whatever this attempt met, such as a site that is down.
+        (whole ||
+          (refusal === null &&
+            (readout.currentPhase === "post-processing" ||
+              (lastError !== null && POSTPROCESSING.test(lastError))))),
     };
   })();
 
@@ -577,9 +629,13 @@ export const makeYtdlpEngine = (
   };
 
   /** Runs yt-dlp to its end; interrupting stops it. A clean exit is noted as complete. */
-  const attempt = (request: EngineRequest, onProgress: (progress: EngineProgress) => void) => {
+  const attempt = (
+    request: EngineRequest,
+    onProgress: (progress: EngineProgress) => void,
+    note: Note,
+  ) => {
     let noted = false;
-    const note = (ended: Outcome | null) => {
+    const noteEnd = (ended: Outcome | null) => {
       if (ended?.failure !== null || noted) return;
       noted = true;
       noteComplete(request);
@@ -589,26 +645,73 @@ export const makeYtdlpEngine = (
       settings.pipe(
         Effect.flatMap((current) =>
           Effect.try({
-            try: () => launch(current, proxy, request, onProgress),
+            try: () => launch(current, proxy, request, onProgress, note),
             catch: () =>
               new EngineError({ reason: "yt-dlp could not be started; the Tools page says why" }),
           }),
         ),
       ),
-      (started) => Effect.promise(async () => note(await started.stop())),
+      (started) => Effect.promise(async () => noteEnd(await started.stop())),
     ).pipe(
       Effect.flatMap((running) => Effect.promise(() => running.done)),
-      Effect.tap((ended) => Effect.sync(() => note(ended))),
+      Effect.tap((ended) => Effect.sync(() => noteEnd(ended))),
+      // A yt-dlp that is missing for now is no reason to delete whole media either.
+      Effect.catch((error) =>
+        hasWholeMedia(workFolders(stagingDirectory(request.directory, request.jobId)))
+          ? Effect.succeed<Outcome>({ failure: error.reason, signalled: false, resumable: true })
+          : Effect.fail(error),
+      ),
     );
   };
 
-  const download = (request: EngineRequest) =>
+  /** Takes the disguise off what was downloaded; interrupting stops it before the folder is let go. */
+  const undisguise = (request: EngineRequest) => {
+    const { parts, tmp } = workFolders(stagingDirectory(request.directory, request.jobId));
+    return Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const stopping = new AbortController();
+        const done = removeDisguise(parts, tmp, stopping.signal).catch((): Disguise => {
+          // A full disk, for one: the job then fails with yt-dlp's own reason.
+          if (!stopping.signal.aborted) {
+            console.warn(`Could not look for a disguised video in job ${request.jobId}`);
+          }
+          return "none";
+        });
+        return { stopping, done };
+      }),
+      ({ done }) => Effect.promise(() => done),
+      ({ stopping, done }) =>
+        Effect.promise(async () => {
+          stopping.abort();
+          await done;
+        }),
+    );
+  };
+
+  /** Downloads, and processes once more when only a disguise was in the way. */
+  const transfer = (
+    request: EngineRequest,
+    onProgress: (progress: EngineProgress) => void,
+    note: Note,
+  ) =>
+    Effect.gen(function* () {
+      const first = yield* attempt(request, onProgress, note);
+      if (!first.resumable || !POSTPROCESSING.test(first.failure ?? "")) return first;
+      const disguise = yield* undisguise(request);
+      if (disguise === "picture") return { ...first, failure: ONLY_PICTURES };
+      if (disguise !== "removed") return first;
+      note("info", "The site disguised the video as pictures; that is taken off");
+      // Nothing is downloaded again, so the first attempt's numbers stay.
+      return yield* attempt(request, () => {}, note);
+    });
+
+  const download = (request: EngineRequest, note: Note) =>
     Stream.callback<EngineProgress, EngineError | ResumableFailure>(
       (queue) =>
         Effect.gen(function* () {
           // A pause cannot fall between yt-dlp's clean exit and the note about it.
           const outcome = yield* Effect.uninterruptibleMask((restore) =>
-            restore(attempt(request, (progress) => Queue.offerUnsafe(queue, progress))),
+            restore(transfer(request, (progress) => Queue.offerUnsafe(queue, progress), note)),
           );
           if (outcome.failure === null) return yield* Queue.end(queue);
           // The server may be shutting down too: let it interrupt first, which

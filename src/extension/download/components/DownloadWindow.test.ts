@@ -47,6 +47,7 @@ const oneJob = (state: JobState) => {
       Layer.succeed(Jobs, {
         create: () => unused,
         get: () => Effect.succeed(job),
+        log: () => Effect.succeed([]),
         list: Effect.succeed([job]),
         pause: () => unused,
         resume: () => unused,

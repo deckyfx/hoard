@@ -100,6 +100,8 @@ streams close, at once when the dashboard deletes it, within 5 s from the comman
   unless you add `?deleteFile=true`. See "Removing jobs" below.
 - Move a waiting download in the queue: `POST /api/jobs/<id>/move` with `{"before":"<other id>"}`,
   or `{"before":null}` for the end. See "The queue" below.
+- What happened to a download: click its name, or **Details…** in its menu, for its facts and its
+  log (its newest 200 entries, deleted with it), or `GET /api/jobs/<id>/log`.
 - Download speed limit and how many downloads run at once: the dashboard's
   **Settings → Speed & queue**, or the admin's session through `GET`/`PATCH /api/settings`.
 - Hosts on a private address need `ALLOWED_HOSTS`, and the Docker specifics are in
@@ -308,3 +310,8 @@ the newest one in Playwright's cache. Branded Chrome 137 and newer ignores
 Everything runs in a fresh temporary folder, on free loopback ports, and is
 removed at the end (`HOARD_E2E_KEEP=1` keeps the folder). It is not part of
 `bun test`. The code is in `src/scripts/e2e/`.
+
+## License
+
+Hoard is free to use, change and share under the [MIT License](LICENSE.txt). The programs it
+runs (aria2, yt-dlp, ffmpeg, QuickJS-NG and Deno) keep their own licenses.

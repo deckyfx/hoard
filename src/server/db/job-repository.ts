@@ -1,11 +1,11 @@
-import { asc, eq, getTableColumns, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, lte, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { Effect, Option } from "effect";
 
-import { JobNotFound } from "../../domain/Job.ts";
+import { JobNotFound, LIMITS } from "../../domain/Job.ts";
 import type { JobPatch, JobRecord, JobRepository } from "../ports/JobRepository.ts";
 import { bestEffort } from "./best-effort.ts";
-import { jobs } from "./schema.ts";
+import { jobLog, jobs } from "./schema.ts";
 
 /** A stored row without its ordering column. */
 const toRecord = ({ seq: _seq, ...record }: typeof jobs.$inferSelect): JobRecord => record;
@@ -101,13 +101,45 @@ export const makeJobRepository = (db: BunSQLiteDatabase): JobRepository["Service
         }),
       ),
 
+    appendLog: (id, entry) =>
+      Effect.sync(() =>
+        db.transaction((tx) => {
+          tx.insert(jobLog)
+            .values({ ...entry, jobId: id })
+            .run();
+          // The newest entry past the ones kept, if there is one: it and all before it go.
+          const [last] = tx
+            .select({ id: jobLog.id })
+            .from(jobLog)
+            .where(eq(jobLog.jobId, id))
+            .orderBy(desc(jobLog.id))
+            .limit(1)
+            .offset(LIMITS.logEntries)
+            .all();
+          if (last === undefined) return;
+          tx.delete(jobLog)
+            .where(and(eq(jobLog.jobId, id), lte(jobLog.id, last.id)))
+            .run();
+        }),
+      ),
+
+    log: (id) =>
+      Effect.sync(() =>
+        db
+          .select({ id: jobLog.id, at: jobLog.at, level: jobLog.level, text: jobLog.text })
+          .from(jobLog)
+          .where(eq(jobLog.jobId, id))
+          .orderBy(asc(jobLog.id))
+          .all(),
+      ),
+
     remove: (id) =>
       Effect.suspend(() => {
-        const [row] = db
-          .delete(jobs)
-          .where(eq(jobs.id, id))
-          .returning({ cookies: jobs.cookies })
-          .all();
+        const [row] = db.transaction((tx) => {
+          // Not left to the foreign key: SQLite enforces none unless a connection asks for it.
+          tx.delete(jobLog).where(eq(jobLog.jobId, id)).run();
+          return tx.delete(jobs).where(eq(jobs.id, id)).returning({ cookies: jobs.cookies }).all();
+        });
         if (!row) return Effect.succeed(false);
         // Committed by now; the row's cookies may still be in the log.
         return row.cookies === null ? Effect.succeed(true) : Effect.as(emptyLog, true);

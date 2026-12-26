@@ -7,6 +7,7 @@ import type {
   InvalidJobState,
   Job,
   JobCreator,
+  JobLogEntry,
   JobNotFound,
   RemovedJob,
   UrlRefused,
@@ -31,6 +32,8 @@ export class Jobs extends Context.Service<
       creator: JobCreator,
     ): Effect.Effect<Job, UrlRefused | CategoryNotFound>;
     get(id: string): Effect.Effect<Job, JobNotFound>;
+    /** What happened to the job, oldest first: the newest `LIMITS.logEntries` entries. */
+    log(id: string): Effect.Effect<ReadonlyArray<JobLogEntry>, JobNotFound>;
     /** Newest first. */
     readonly list: Effect.Effect<ReadonlyArray<Job>>;
     pause(id: string): Effect.Effect<Job, JobNotFound | InvalidJobState>;

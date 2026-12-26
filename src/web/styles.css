@@ -20,6 +20,13 @@
   }
 }
 
+/* Set while a `.marquee` is cut; not inherited, so it says nothing of what is inside. */
+@property --truncated {
+  syntax: "<integer>";
+  inherits: false;
+  initial-value: 0;
+}
+
 :root {
   color-scheme: light dark;
   accent-color: light-dark(#047857, #34d399);
@@ -271,6 +278,49 @@
 
     dialog.app.add-dialog-wide {
       inline-size: min(60rem, 100vw - 2rem);
+    }
+  }
+
+  /* A download's details: wide enough for its facts side by side. */
+  @media (width >= 40rem) {
+    dialog.app.details-dialog {
+      inline-size: min(60rem, 100vw - 2rem);
+      max-block-size: min(52rem, 100dvh - 2rem);
+    }
+  }
+
+  .details-facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+    gap: 0.75rem 1.5rem;
+  }
+
+  .log {
+    max-block-size: 18rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--hairline);
+    border-radius: 0.625rem;
+    font-size: 0.8125rem;
+
+    &:focus-visible {
+      outline: 2px solid light-dark(#059669, #34d399);
+      outline-offset: 2px;
+    }
+  }
+
+  .log-entry {
+    display: grid;
+    grid-template-columns: 9.5rem minmax(0, 1fr);
+    gap: 0.125rem 0.75rem;
+    padding: 0.375rem 0.75rem;
+
+    & + & {
+      border-block-start: 1px solid var(--hairline);
+    }
+
+    @media (width < 40rem) {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 
@@ -749,6 +799,83 @@
     border-radius: 0.625rem;
   }
 
+  /*
+   * A name on one line, cut with an ellipsis. One that does not fit scrolls to
+   * its end and back: in the list while its row is pointed at or focused, with
+   * `data-moving` all the time, until it is pointed at. The scroll timeline is
+   * active only while the text overflows, so it flags the ones that are cut; a
+   * browser without it, and a person who prefers less motion, keep the ellipsis.
+   */
+  .marquee {
+    display: block;
+    inline-size: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    text-align: start;
+    container-type: inline-size;
+
+    /* Without the timeline the animation would end at once and flag every name. */
+    @supports (animation-timeline: scroll(self inline)) {
+      animation: marquee-truncated linear both;
+      animation-timeline: scroll(self inline);
+    }
+  }
+
+  button.marquee {
+    cursor: pointer;
+    user-select: text;
+
+    &:hover {
+      color: light-dark(#047857, #34d399);
+    }
+    &:focus-visible {
+      outline: 2px solid light-dark(#059669, #34d399);
+      outline-offset: 2px;
+    }
+  }
+
+  @keyframes marquee-truncated {
+    from,
+    to {
+      --truncated: 1;
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    @container style(--truncated: 1) {
+      :is(tr:is(:hover, :focus-within) .marquee, .marquee[data-moving]) > .marquee-text {
+        /* Its own box, so it can be moved. Inline otherwise, so the ellipsis shows. */
+        display: inline-block;
+        animation: marquee var(--marquee-duration, 8s) ease-in-out infinite alternate;
+      }
+
+      .marquee[data-moving]:hover > .marquee-text {
+        animation-play-state: paused;
+      }
+    }
+  }
+
+  /* Rests at each end. One pixel short, so the text still overflows and stays flagged. */
+  @keyframes marquee {
+    from,
+    12% {
+      translate: 0;
+    }
+    88%,
+    to {
+      translate: calc(100cqi - 100% + 1px);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    /* The details show the whole name instead. */
+    .marquee[data-moving] {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+  }
+
   /* One run of text, cut once at its end. */
   .meta {
     min-inline-size: 0;
@@ -1052,12 +1179,14 @@
 
     /* On a card a long name takes two lines, so its extension stays in sight. */
     & .job-name {
+      white-space: normal;
+    }
+    & .job-name > .marquee-text {
       display: -webkit-box;
       -webkit-box-orient: vertical;
       -webkit-line-clamp: 2;
       line-clamp: 2;
       overflow: hidden;
-      white-space: normal;
       overflow-wrap: anywhere;
       line-height: 1.3;
     }

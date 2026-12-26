@@ -7,7 +7,9 @@ import {
   type CreateJob,
   type Job,
   type JobCreator,
+  type JobLogEntry,
   JobNotFound,
+  LIMITS,
   type UrlRefused,
 } from "../../domain/Job.ts";
 import {
@@ -15,6 +17,7 @@ import {
   EngineError,
   type EngineProgress,
   type EngineRequest,
+  type Note,
   ResumableFailure,
 } from "../ports/DownloadEngine.ts";
 import {
@@ -45,6 +48,7 @@ export const fakeEngine = () => {
     Queue.Queue<EngineProgress, EngineError | ResumableFailure | Cause.Done>
   >();
   const started: EngineRequest[] = [];
+  const notes = new Map<string, Note>();
   const discarded: string[] = [];
   /** Bytes each job last reported, which a publish reports again. */
   const done = new Map<string, number>();
@@ -62,11 +66,12 @@ export const fakeEngine = () => {
     onDiscard: (_jobId: string): void => {},
   };
   const layer = Layer.succeed(DownloadEngine, {
-    download: (job) =>
+    download: (job, note) =>
       Stream.callback<EngineProgress, EngineError | ResumableFailure>((queue) =>
         Effect.acquireRelease(
           Effect.sync(() => {
             started.push(job);
+            notes.set(job.jobId, note);
             running.set(job.jobId, queue);
           }),
           () => Effect.sync(() => void running.delete(job.jobId)),
@@ -110,6 +115,8 @@ export const fakeEngine = () => {
       if (progress.fileName !== null) names.set(id, progress.fileName);
       return Queue.offerUnsafe(queueOf(id), progress);
     },
+    /** Adds to the job's log, as the engine that runs it does. */
+    note: (id: string, ...entry: Parameters<Note>) => notes.get(id)?.(...entry),
     complete: (id: string) => {
       complete.add(id);
       return Queue.endUnsafe(queueOf(id));
@@ -218,12 +225,14 @@ export const fakeLookup = (
 /** A job repository in memory. `records` outlives a runtime, like a database. */
 export const memoryRepository = () => {
   const records = new Map<string, JobRecord>();
+  const logs = new Map<string, ReadonlyArray<JobLogEntry>>();
+  let entries = 0;
   /**
    * After `skip` good calls of `list`, the next `fail` ones die, and so do the
    * next `updates` calls of `update`, the next `removes` calls of `remove` and
-   * the next `finds` calls of `find`.
+   * the next `finds` calls of `find` and the next `logs` calls of `appendLog`.
    */
-  const faults = { skip: 0, fail: 0, updates: 0, removes: 0, finds: 0 };
+  const faults = { skip: 0, fail: 0, updates: 0, removes: 0, finds: 0, logs: 0 };
   /** How often `find` was called. */
   const calls = { find: 0 };
   const layer = Layer.succeed(JobRepository, {
@@ -267,12 +276,26 @@ export const memoryRepository = () => {
           if (record) records.set(id, { ...record, queuePosition });
         }
       }),
+    appendLog: (id, entry) =>
+      Effect.sync(() => {
+        if (faults.logs > 0) {
+          faults.logs -= 1;
+          throw new Error("Storage is unavailable");
+        }
+        if (!records.has(id)) throw new Error("No such job");
+        logs.set(
+          id,
+          [...(logs.get(id) ?? []), { ...entry, id: ++entries }].slice(-LIMITS.logEntries),
+        );
+      }),
+    log: (id) => Effect.sync(() => logs.get(id) ?? []),
     remove: (id) =>
       Effect.suspend(() => {
         if (faults.removes > 0) {
           faults.removes -= 1;
           return Effect.die(new Error("Storage is unavailable"));
         }
+        logs.delete(id);
         return Effect.succeed(records.delete(id));
       }),
   });

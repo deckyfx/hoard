@@ -21,6 +21,7 @@ import { TestClock } from "effect/testing";
 import { LoginFailed } from "../../domain/Auth.ts";
 import { DEFAULT_CAPTURE_RULES } from "../../domain/captureMatch.ts";
 import { BUILT_IN_CATEGORIES } from "../../domain/Category.ts";
+import { LIMITS } from "../../domain/Job.ts";
 import { SPEED_LIMIT } from "../../domain/Settings.ts";
 import { hashSecret } from "../auth/secret.ts";
 import { Admins } from "../ports/Admins.ts";
@@ -208,6 +209,30 @@ describe("JobRepository", () => {
     expect((await run(JobRepository.use((jobs) => jobs.list))).map((job) => job.id)).toEqual([
       "two",
     ]);
+  });
+
+  test("keeps each job's newest log entries across reopen, and deletes them with the job", async () => {
+    const entry = (text: string) =>
+      ({ at: "2026-01-01T00:00:00.000Z", level: "info", text }) as const;
+    await run(
+      Effect.gen(function* () {
+        const jobs = yield* JobRepository;
+        yield* jobs.insert(record("one"));
+        yield* jobs.insert(record("two"));
+        yield* jobs.appendLog("two", entry("other"));
+        for (let index = 0; index < LIMITS.logEntries + 5; index++) {
+          yield* jobs.appendLog("one", entry(`entry ${index}`));
+        }
+      }),
+    );
+    const log = await run(JobRepository.use((jobs) => jobs.log("one")));
+    expect(log).toHaveLength(LIMITS.logEntries);
+    expect(log[0]).toMatchObject(entry("entry 5"));
+    expect(log.at(-1)).toMatchObject(entry(`entry ${LIMITS.logEntries + 4}`));
+
+    await run(JobRepository.use((jobs) => jobs.remove("one")));
+    expect(await run(JobRepository.use((jobs) => jobs.log("one")))).toEqual([]);
+    expect(await run(JobRepository.use((jobs) => jobs.log("two")))).toHaveLength(1);
   });
 
   test("warns when a reader keeps deleted cookies in the write-ahead log", async () => {

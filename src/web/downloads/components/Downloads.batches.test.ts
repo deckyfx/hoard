@@ -377,6 +377,7 @@ describe("Downloads: each target of a bulk action answers for itself", () => {
 const model = (fields: Partial<Model> = {}): Model => ({
   addOpen: false,
   categorizing: null,
+  detailsOf: null,
   selected: [],
   confirming: null,
   batch: null,

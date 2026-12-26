@@ -69,11 +69,11 @@ if (failed.length > 0) {
 for (const file of STATIC) await Bun.write(join(out, file), Bun.file(join(source, file)));
 
 // `package.json` is the one source of the version, so the extension and the server it is
-// released with always carry the same number.
+// released with always carry the same number; Chrome links to its homepage on the extension's page.
 const manifest: Record<string, unknown> = await Bun.file(join(source, "manifest.json")).json();
 await Bun.write(
   join(out, "manifest.json"),
-  `${JSON.stringify({ ...manifest, version: packageJson.version }, null, 2)}\n`,
+  `${JSON.stringify({ ...manifest, version: packageJson.version, homepage_url: packageJson.homepage }, null, 2)}\n`,
 );
 
 console.log("Built dist/extension");
