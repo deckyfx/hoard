@@ -46,6 +46,15 @@ export const SubtitleFile = Schema.Struct({
 /** Decoded form of {@link SubtitleFile}. */
 export type SubtitleFile = typeof SubtitleFile.Type;
 
+/** A frame in a page, with the cookie partition Chrome reports for it, `null` when unknown. */
+export const PageFrame = Schema.Struct({
+  url: Schema.String,
+  partitionKey: Schema.NullOr(PartitionKey),
+});
+
+/** Decoded form of {@link PageFrame}. */
+export type PageFrame = typeof PageFrame.Type;
+
 /** A download waiting to be confirmed. It never holds cookies. */
 export const PendingDownload = Schema.Struct({
   /** Absent in entries from before pages could be sent: a link. */
@@ -72,10 +81,10 @@ export const PendingDownload = Schema.Struct({
   /** For a stream, the separate subtitle files the page loaded. */
   subtitles: Schema.optionalKey(Schema.Array(SubtitleFile)),
   /**
-   * For a page, the addresses of the frames in it: a plugin of the server may
+   * For a page, the frames in it: a plugin of the server may
    * be for the player one of them shows. Gone once that is settled.
    */
-  frames: Schema.optionalKey(Schema.Array(Schema.String)),
+  frames: Schema.optionalKey(Schema.Array(PageFrame)),
   /** Taken over from Chrome, which can have it back. */
   caught: Schema.optionalKey(Schema.Boolean),
 });

@@ -32,18 +32,17 @@ export const playerIn = (
   { frames = [], ...page }: PendingDownload,
   match: ReadonlyArray<string>,
 ): PendingDownload => {
-  const player = [page.url, ...frames].find(
+  const player = [page, ...frames].find(
     // The page itself needs no swap: the server's plugin is asked about it as it is.
-    (url) => url !== page.pageUrl && matchesHost(match, new URL(url).hostname),
+    ({ url }) => url !== page.pageUrl && matchesHost(match, new URL(url).hostname),
   );
   if (player === undefined) return page;
   return {
     ...page,
     kind: "stream",
-    url: player,
+    url: player.url,
     frameUrl: null,
-    // Another frame's partition is not this one's.
-    partitionKey: player === page.url ? page.partitionKey : null,
+    partitionKey: player.partitionKey,
   };
 };
 

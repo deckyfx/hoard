@@ -92,7 +92,8 @@ const mediaRequest = (request: SiteRequest, plugin: string, media: PluginMedia):
 
 /**
  * {@link Sites} over the installed plugins. Each run gets its own session of
- * the guard proxy, so a plugin reaches no address a download may not.
+ * the guard proxy, which refuses the addresses a download may not reach. That
+ * holds for what the plugin sends through it: a plugin is not sandboxed.
  */
 export const makeSites = (
   claim: ClaimPlugin,
@@ -143,7 +144,9 @@ export const makeSites = (
         catch: (error) => failed(error instanceof PluginProblem ? error.message : "It failed"),
       });
       const media = Option.getOrNull(decodeMedia(answer));
-      if (media === null) return yield* failed("Its answer is not one Hoard understands");
+      // The pattern lets through what no URL is, such as `https://%`.
+      if (media === null || !URL.canParse(media.url))
+        return yield* failed("Its answer is not one Hoard understands");
       const found = mediaRequest(request, plugin.name, media);
       yield* checkAddress({
         url: found.url,

@@ -35,7 +35,7 @@ describe("plugins", () => {
       ["GET", "/api/plugins/market"],
       ["POST", "/api/plugins/market/refresh"],
       ["POST", "/api/plugins/preview", { address: "a/b" }],
-      ["POST", "/api/plugins", { source: "a/b", tag: "v1.0.0" }],
+      ["POST", "/api/plugins", { source: "a/b", tag: "v1.0.0", digest: "" }],
       ["PATCH", "/api/plugins/player", { enabled: false }],
       ["POST", "/api/plugins/player/previous"],
       ["DELETE", "/api/plugins/player"],
@@ -52,7 +52,7 @@ describe("plugins", () => {
       method: "POST",
       cookie,
       origin: "https://evil.example",
-      body: { source: TEST_MARKET_PLUGIN.source, tag: "v0.3.0" },
+      body: { source: TEST_MARKET_PLUGIN.source, tag: "v0.3.0", digest: "digest of 0.3.0" },
     });
     expect(response.status).toBe(403);
   });
@@ -77,10 +77,11 @@ describe("plugins", () => {
     expect(await preview.json()).toMatchObject({ installed: "1.0.0", version: "1.1.0" });
     const off = await send("PATCH", "/api/plugins/player", { enabled: false });
     expect(await off.json()).toMatchObject({ enabled: false });
-    const updated = await send("POST", "/api/plugins", {
-      source: TEST_PLUGIN.source,
-      tag: "v1.1.0",
-    });
+    const release = { source: TEST_PLUGIN.source, tag: "v1.1.0" };
+    // Not what the preview showed.
+    const other = await send("POST", "/api/plugins", { ...release, digest: "other" });
+    expect(other.status).toBe(422);
+    const updated = await send("POST", "/api/plugins", { ...release, digest: "digest of 1.1.0" });
     expect(await updated.json()).toMatchObject({ version: "1.1.0", previousVersion: "1.0.0" });
     const back = await send("POST", "/api/plugins/player/previous");
     expect(await back.json()).toMatchObject({ version: "1.0.0" });

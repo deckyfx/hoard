@@ -168,6 +168,8 @@ export const PluginPreview = Schema.Struct({
   version: Schema.String,
   description: Schema.NullOr(Schema.String),
   match: Schema.Array(Schema.String),
+  /** Stands for all of this; an install names it, so nothing else than what was shown is installed. */
+  digest: Schema.String,
   /** The version installed now; `null` when it is not. */
   installed: Schema.NullOr(Schema.String),
   /** The hosts the installed version was not for. All of them when it is not installed. */

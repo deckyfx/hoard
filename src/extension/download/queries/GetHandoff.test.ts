@@ -4,6 +4,7 @@ import { TestClock } from "effect/testing";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { TestHost } from "effect/ui/testing";
 
+import type { Resolved } from "../../../domain/Resolve.ts";
 import { fakeLookup, TEST_PAGE } from "../../../server/jobs/testKit.testing.ts";
 import { Jobs } from "../../../server/ports/Jobs.ts";
 import { TEST_PLUGIN, testRuntime } from "../../../server/testing.ts";
@@ -14,6 +15,9 @@ import { playerIn } from "./GetHandoff.ts";
 
 const PLAYER = "https://player.example/e/abc?x=1";
 
+/** The player's own, as Chrome reports it. */
+const PARTITION = { topLevelSite: "https://shows.example", hasCrossSiteAncestor: true };
+
 /** "Send page to Hoard" on a page with a player in a frame of a frame. */
 const SHOW: PendingDownload = {
   kind: "page",
@@ -23,7 +27,11 @@ const SHOW: PendingDownload = {
   storeId: "0",
   partitionKey: { topLevelSite: "https://shows.example" },
   title: "Episode 7",
-  frames: ["https://shows.example/episode/7", "https://ads.example/", PLAYER],
+  frames: [
+    { url: "https://shows.example/episode/7", partitionKey: null },
+    { url: "https://ads.example/", partitionKey: { topLevelSite: "https://ads.example" } },
+    { url: PLAYER, partitionKey: PARTITION },
+  ],
 };
 
 describe("a player in a page", () => {
@@ -34,7 +42,7 @@ describe("a player in a page", () => {
       pageUrl: SHOW.pageUrl,
       frameUrl: null,
       storeId: "0",
-      partitionKey: null,
+      partitionKey: PARTITION,
       title: "Episode 7",
     });
   });
@@ -44,7 +52,9 @@ describe("a player in a page", () => {
     expect(playerIn(SHOW, [])).toEqual(page);
     expect(playerIn(SHOW, ["other.example"])).toEqual(page);
     const itself = { ...page, url: PLAYER, pageUrl: PLAYER };
-    expect(playerIn({ ...itself, frames: [PLAYER] }, TEST_PLUGIN.match)).toEqual(itself);
+    expect(
+      playerIn({ ...itself, frames: [{ url: PLAYER, partitionKey: null }] }, TEST_PLUGIN.match),
+    ).toEqual(itself);
   });
 
   test("clicked itself, it keeps its own cookie partition", () => {
@@ -58,8 +68,8 @@ describe("a player in a page", () => {
 });
 
 describe("the download window, for a page with a player", () => {
-  const open = async (setup: Setup = {}) => {
-    const lookup = fakeLookup(() => Effect.succeed({ ...TEST_PAGE, title: "abc" }));
+  const open = async (setup: Setup = {}, found: Partial<Resolved> = {}) => {
+    const lookup = fakeLookup(() => Effect.succeed({ ...TEST_PAGE, title: "abc", ...found }));
     const browser = testBrowser({
       pending: { p1: SHOW },
       runtime: testRuntime(undefined, undefined, lookup.layer),
@@ -94,9 +104,14 @@ describe("the download window, for a page with a player", () => {
     expect(job).toMatchObject({ url: PLAYER, fileName: "Episode 7" });
   });
 
+  test("a file the plugin found gets the page's title too, and keeps its ending", async () => {
+    const { job } = await open({}, { engine: "aria2", suggestedName: "9f3a.mp4", heights: [] });
+    expect(job).toMatchObject({ engine: "aria2", fileName: "Episode 7.mp4" });
+  });
+
   test("sends the page as before when nothing in it is for a plugin", async () => {
     const { asked } = await open({
-      pending: { p1: { ...SHOW, frames: ["https://ads.example/"] } },
+      pending: { p1: { ...SHOW, frames: [{ url: "https://ads.example/", partitionKey: null }] } },
     });
     expect(asked).toMatchObject([{ url: SHOW.url }]);
   });

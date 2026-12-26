@@ -48,6 +48,7 @@ const PREVIEW: PluginPreview = {
   version: "1.0.0",
   description: null,
   match: TEST_PLUGIN.match,
+  digest: "digest of 1.0.0",
   installed: "1.0.0",
   added: [],
 };
@@ -145,12 +146,16 @@ describe("the Plugins page", () => {
             }),
           )
           .click(inDialog(button("Update")))
-          .expectExact(InstallPlugin.make({ source: SOURCE ?? "", tag: "v2.0.0" }))
+          .expectExact(
+            InstallPlugin.make({ source: SOURCE ?? "", tag: "v2.0.0", digest: PREVIEW.digest }),
+          )
           .resolve(InstallPlugin, refused)
           .expect(inDialog(role("status")))
           .toHaveText("It does not run.")
           .click(inDialog(button("Update")))
-          .expectExact(InstallPlugin.make({ source: SOURCE ?? "", tag: "v2.0.0" }))
+          .expectExact(
+            InstallPlugin.make({ source: SOURCE ?? "", tag: "v2.0.0", digest: PREVIEW.digest }),
+          )
           .keepPending(InstallPlugin)
           .click(inDialog(button("Cancel")))
           .expect(role("dialog"))

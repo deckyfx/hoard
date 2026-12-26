@@ -10,7 +10,7 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
-import type { Category } from "../../../domain/Category.ts";
+import { type Category, extensionOf } from "../../../domain/Category.ts";
 import { Engine, Media } from "../../../domain/Job.ts";
 import type { Resolved } from "../../../domain/Resolve.ts";
 import { button } from "../../../ui/IconButton.ts";
@@ -246,9 +246,16 @@ const Props = Schema.Struct({
   cookieAccess: Schema.Boolean,
 });
 
-/** A stream has no name of its own, or a meaningless one such as `master`: its page's title is better. */
-const namedAfterPage = (found: Resolved, title: string): Resolved =>
-  title === "" || found.engine === "aria2" ? found : { ...found, title, suggestedName: title };
+/**
+ * A stream has no name of its own, or a meaningless one such as `master`: its
+ * page's title is better. A plugin may find a file instead, which keeps its ending.
+ */
+const namedAfterPage = (found: Resolved, title: string): Resolved => {
+  if (title === "") return found;
+  if (found.engine === "ytdlp") return { ...found, title, suggestedName: title };
+  const extension = extensionOf(found.suggestedName);
+  return extension === null ? found : { ...found, title, suggestedName: `${title}.${extension}` };
+};
 
 /** The separate subtitle files to save beside the video. */
 const subtitleFilesChoice = (

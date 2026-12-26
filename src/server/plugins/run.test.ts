@@ -67,10 +67,11 @@ describe("running a plugin", () => {
     await expect(ask(code, { timeoutMs: 500 })).rejects.toThrow("It gave no answer in 0.5 seconds");
   });
 
-  test("one that never stops talking is stopped", () =>
-    expect(ask(`for (;;) process.stdout.write("x".repeat(65536));`)).rejects.toThrow(
-      "It answered too much",
-    ));
+  test.each(["stdout", "stderr"])("one that never stops talking on %s is stopped", (output) =>
+    expect(ask(`for (;;) process.${output}.write("x".repeat(65536));`)).rejects.toThrow(
+      "It printed too much",
+    ),
+  );
 
   test("a caller that leaves stops it", async () => {
     const leaving = new AbortController();

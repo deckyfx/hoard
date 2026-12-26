@@ -87,6 +87,15 @@ export const readPackage = (text: string): PluginPackage => {
   );
 };
 
+/**
+ * Stands for what a person is shown of a release before it is installed: an
+ * owner can replace a release's files and keep its tag.
+ */
+export const digestOf = ({ version, description, hoard }: PluginPackage): string =>
+  new Bun.CryptoHasher("sha256")
+    .update(JSON.stringify([hoard.id, hoard.name, version, description ?? null, hoard.match]))
+    .digest("hex");
+
 /** Fetches releases of plugins. */
 export class PluginReleases {
   private readonly github: GitHub;

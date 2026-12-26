@@ -65,6 +65,7 @@ const RESOLVE = `
     if (!other.ok) throw new Error("no way in");
   }
   if (id === "nonsense") return { url: 1 };
+  if (id === "broken") return { url: "https://%", kind: "file" };
   const api = new URL("/api/play/" + id, page);
   if (params.referer) api.searchParams.set("r", params.referer);
   const response = await fetch(api);
@@ -194,6 +195,9 @@ describe("asking a plugin", () => {
     expect(await reason(asked("/e/nonsense"))).toBe(
       "Player: Its answer is not one Hoard understands",
     );
+    expect(await reason(asked("/e/broken"))).toBe(
+      "Player: Its answer is not one Hoard understands",
+    );
     // The guard's own words, as for a download.
     expect(await reason(asked("/e/private"))).toContain("private.test");
     expect(seen).not.toContain("/");
@@ -285,7 +289,7 @@ const startWithPlugin = () => {
       {
         downloadDir,
         secret: "test-secret-test-secret-test-secret",
-        aria2cPath: findTool("aria2/aria2c", "aria2c") ?? "aria2c",
+        aria2cPath: Bun.env["ARIA2C_PATH"] ?? findTool("aria2/aria2c", "aria2c") ?? "aria2c",
         ytdlp: {
           ytdlpPath: YTDLP ?? "yt-dlp",
           ffmpegPath: FFMPEG ?? "ffmpeg",

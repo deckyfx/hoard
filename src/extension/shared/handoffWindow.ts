@@ -4,7 +4,7 @@
  * and the popup, so the worker stays small.
  */
 import { pendingKey, streamsKey } from "./keys.ts";
-import type { PartitionKey, PendingDownload } from "./Settings.ts";
+import type { PageFrame, PartitionKey, PendingDownload } from "./Settings.ts";
 import { type FoundStream, type NotedStream, offer } from "./streams.ts";
 import { isDownloadable } from "./url.ts";
 
@@ -51,11 +51,12 @@ export const partitionOf = async (
 const MAX_FRAMES = 40;
 
 /**
- * The addresses of the frames in a page, for finding a player in it. Chrome
+ * The frames in a page, for finding a player in it. Chrome
  * lets the click read the page itself, and with access to all sites the frames
- * in its frames too. None when Chrome keeps extensions out of the page.
+ * in its frames too. A frame it cannot read is known by its address alone, so
+ * its cookie partition is not. None when Chrome keeps extensions out of the page.
  */
-export const framesOf = async (tabId: number | undefined): Promise<ReadonlyArray<string>> => {
+export const framesOf = async (tabId: number | undefined): Promise<ReadonlyArray<PageFrame>> => {
   if (tabId === undefined) return [];
   try {
     const found = await chrome.scripting.executeScript({
@@ -68,8 +69,24 @@ export const framesOf = async (tabId: number | undefined): Promise<ReadonlyArray
       // Else it waits for frames that never finish loading.
       injectImmediately: true,
     });
-    const addresses = found.flatMap(({ result }) => result ?? []).filter(isDownloadable);
-    return [...new Set(addresses)].slice(0, MAX_FRAMES);
+    // Those Chrome read first: for them it can tell the partition.
+    const read = new Map(
+      found.flatMap((frame) => {
+        const url = frame.result?.[0];
+        return url === undefined ? [] : [[url, frame] as const];
+      }),
+    );
+    const named = found.flatMap(({ result }) => result?.slice(1) ?? []);
+    const addresses = [...new Set([...read.keys(), ...named])].filter(isDownloadable);
+    return await Promise.all(
+      addresses.slice(0, MAX_FRAMES).map(async (url) => {
+        const frame = read.get(url);
+        return {
+          url,
+          partitionKey: frame ? await partitionOf(tabId, frame.frameId, frame.documentId) : null,
+        };
+      }),
+    );
   } catch {
     return [];
   }

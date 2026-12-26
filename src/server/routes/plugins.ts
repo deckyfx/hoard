@@ -8,6 +8,7 @@ const previewBody = t.Object({ address: t.String({ maxLength: 500 }) });
 const installBody = t.Object({
   source: t.String({ maxLength: 250 }),
   tag: t.String({ maxLength: 100 }),
+  digest: t.String({ maxLength: 64 }),
 });
 const enabledBody = t.Object({ enabled: t.Boolean() });
 
@@ -31,7 +32,8 @@ export const pluginSitesRoute = (access: Access) =>
  * - `POST /api/plugins/market/refresh`: the curated list, read again now
  * - `POST /api/plugins/preview` `{address}`: what a repository's release is;
  *   runs and keeps nothing
- * - `POST /api/plugins` `{source, tag}`: installs that release, or updates to it
+ * - `POST /api/plugins` `{source, tag, digest}`: installs that release, or updates to
+ *   it, when it is still what the preview with that digest showed
  * - `PATCH /api/plugins/:id` `{enabled}`: uses it, or stops using it
  * - `POST /api/plugins/:id/previous`: swaps it with the version before it
  * - `DELETE /api/plugins/:id`: deletes it
@@ -75,7 +77,7 @@ export const pluginRoutes = (access: Access) =>
       "/plugins",
       async ({ request, set, body, status }) => {
         const result = await access.authorize({ request, set }, "admin", () =>
-          Plugins.use((plugins) => plugins.install(body.source, body.tag)),
+          Plugins.use((plugins) => plugins.install(body.source, body.tag, body.digest)),
         );
         return result.ok ? result.value : status(result.code, result.body);
       },

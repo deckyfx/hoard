@@ -315,8 +315,9 @@ once per question. It reads one line of JSON-RPC on its standard input and print
 | `resolve` | `url`, `referer`, `userAgent`, `cookies` (each `name` + `value`) | `url`, `kind` (`file`, `hls` or `dash`), and optional `headers` + `title` |
 
 A failure is an `error` with a `message`, which is shown on the download. It has 30 seconds to
-answer, asks the network only through Hoard's proxy, and is asked again before each attempt, as
-such addresses expire. Its folder is `PLUGINS_DIR` (`plugins` on the data volume unless set); a
+answer, and is asked again before each attempt, as such addresses expire. Its requests go through
+Hoard's proxy, which refuses addresses in your own network; a plugin that goes around the proxy is
+not stopped, as it is not sandboxed. Its folder is `PLUGINS_DIR` (`plugins` on the data volume unless set); a
 folder with the two files copied in there by hand is used from the next start.
 
 ## The download window

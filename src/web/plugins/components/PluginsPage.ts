@@ -203,7 +203,7 @@ export const PluginsPageNoDeps = Html.component({
       return offer === null || installing
         ? $.model
         : $.evolve({ installing: () => true, offerError: () => null }).run(
-            InstallPlugin.make({ source: offer.source, tag: offer.tag }),
+            InstallPlugin.make({ source: offer.source, tag: offer.tag, digest: offer.digest }),
           );
     },
     // An install that runs goes on without the dialog, and is told on the page.

@@ -85,14 +85,30 @@ const answerIn = (lines: ReadonlyArray<string>): { readonly value: unknown } | u
   return undefined;
 };
 
+/** Counts what a plugin prints, on both outputs together. */
+class Printed {
+  private size = 0;
+
+  /** @throws {@link PluginProblem} once it is more than a plugin may print. */
+  add(chunk: Uint8Array): void {
+    this.size += chunk.byteLength;
+    if (this.tooMuch) throw new PluginProblem("It printed too much");
+  }
+
+  get tooMuch(): boolean {
+    return this.size > PLUGIN_LIMITS.outputBytes;
+  }
+}
+
 /** Reads the answer, and stops reading once it is there. */
-const readAnswer = async (stream: ReadableStream<Uint8Array>): Promise<unknown> => {
+const readAnswer = async (
+  stream: ReadableStream<Uint8Array>,
+  printed: Printed,
+): Promise<unknown> => {
   const decoder = new TextDecoder();
   let pending = "";
-  let size = 0;
   for await (const chunk of stream) {
-    size += chunk.byteLength;
-    if (size > PLUGIN_LIMITS.outputBytes) throw new PluginProblem("It answered too much");
+    printed.add(chunk);
     const lines = (pending + decoder.decode(chunk, { stream: true })).split("\n");
     pending = lines.pop() ?? "";
     const answer = answerIn(lines);
@@ -104,10 +120,11 @@ const readAnswer = async (stream: ReadableStream<Uint8Array>): Promise<unknown> 
 };
 
 /** The last line a plugin wrote about what went wrong. Reads to the end, or it could block. */
-const lastWords = async (stream: ReadableStream<Uint8Array>): Promise<string> => {
+const lastWords = async (stream: ReadableStream<Uint8Array>, printed: Printed): Promise<string> => {
   const decoder = new TextDecoder();
   let tail = "";
   for await (const chunk of stream) {
+    printed.add(chunk);
     tail = (tail + decoder.decode(chunk, { stream: true })).slice(-4096);
   }
   return plain(tail.trim().split("\n").at(-1) ?? "");
@@ -156,14 +173,20 @@ export const askPlugin = async (call: PluginCall): Promise<unknown> => {
       throw new PluginProblem("It could not be started");
     }
     if (call.signal?.aborted === true) stop();
-    const words = lastWords(child.stderr).catch(() => "");
+    const printed = new Printed();
+    const words = lastWords(child.stderr, printed).catch(() => {
+      // Ends the wait for its answer as well.
+      stop();
+      return "";
+    });
     try {
-      return await readAnswer(child.stdout);
+      return await readAnswer(child.stdout, printed);
     } catch (error) {
       stop();
       if (timedOut) {
         throw new PluginProblem(`It gave no answer in ${call.timeoutMs / 1000} seconds`);
       }
+      if (printed.tooMuch) throw new PluginProblem("It printed too much");
       if (!(error instanceof PluginProblem)) throw new PluginProblem("It failed");
       const said = await words;
       throw error.message === "It stopped without an answer" && said !== ""

@@ -310,25 +310,26 @@ export const TEST_MARKET_PLUGIN: MarketPlugin = {
 };
 
 /** What {@link fakePlugins} finds on "GitHub": a newer player, and the clips. */
-const TEST_RELEASES: ReadonlyArray<Omit<PluginPreview, "installed" | "added" | "latest" | "tag">> =
-  [
-    {
-      source: "hoard-test/plugin-player",
-      id: "player",
-      name: "Example player",
-      version: "1.1.0",
-      description: "Finds the video of the example player.",
-      match: ["player.example", "*.player.example", "player-two.example"],
-    },
-    {
-      source: TEST_MARKET_PLUGIN.source,
-      id: "clips",
-      name: "Example clips",
-      version: "0.3.0",
-      description: TEST_MARKET_PLUGIN.description,
-      match: ["clips.example"],
-    },
-  ];
+const TEST_RELEASES: ReadonlyArray<
+  Omit<PluginPreview, "installed" | "added" | "latest" | "tag" | "digest">
+> = [
+  {
+    source: "hoard-test/plugin-player",
+    id: "player",
+    name: "Example player",
+    version: "1.1.0",
+    description: "Finds the video of the example player.",
+    match: ["player.example", "*.player.example", "player-two.example"],
+  },
+  {
+    source: TEST_MARKET_PLUGIN.source,
+    id: "clips",
+    name: "Example clips",
+    version: "0.3.0",
+    description: TEST_MARKET_PLUGIN.description,
+    match: ["clips.example"],
+  },
+];
 
 /**
  * {@link Plugins} in memory that runs nothing and asks no one: "GitHub" has
@@ -389,12 +390,17 @@ export const fakePlugins = (
             ...found,
             tag: `v${found.version}`,
             latest: true,
+            digest: `digest of ${found.version}`,
             installed: installed?.version ?? null,
             added: found.match.filter((host) => installed?.match.includes(host) !== true),
           };
         }),
-      install: (source) =>
-        Effect.map(releaseOf(source), (found) => {
+      install: (source, _tag, digest) =>
+        Effect.gen(function* () {
+          const found = yield* releaseOf(source);
+          if (digest !== `digest of ${found.version}`) {
+            return yield* new PluginRefused({ reason: "This release has changed." });
+          }
           const replaced = now.get(found.id);
           if (replaced) before.set(found.id, replaced);
           return store({

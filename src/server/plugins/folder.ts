@@ -1,8 +1,9 @@
 /**
  * The plugins on disk, one folder each under the plugins folder:
  * `<id>/package.json`, `<id>/plugin.js` and `<id>/install.json`, which says
- * where it came from. `.previous/<id>` holds the version before it, and
- * `.new-…` one that is being installed.
+ * where it came from. `.previous/<id>` holds the version before it, `.new-…`
+ * one that is being installed, and `.swap-<id>` the version in use while it
+ * changes places with the one before it.
  */
 import {
   existsSync,
@@ -43,6 +44,7 @@ export interface StoredPlugin {
 
 const PREVIOUS = ".previous";
 const NEW = ".new-";
+const SWAP = ".swap-";
 const RECORD = "install.json";
 
 const isId = Schema.is(PluginId);
@@ -68,6 +70,13 @@ const read = (folder: string): StoredPlugin => {
     found,
     record: Option.getOrThrowWith(record, () => new Error("Its install.json cannot be read.")),
   };
+};
+
+/** Replaces the record in a plugin's folder. */
+const writeRecord = (folder: string, record: InstallRecord): void => {
+  const path = join(folder, RECORD);
+  writeFileSync(`${path}.new`, JSON.stringify(record, null, 2));
+  renameSync(`${path}.new`, path);
 };
 
 /** The plugins folder. What it says is what is on disk; every change is a rename. */
@@ -96,6 +105,14 @@ export class PluginFolder {
     const names = readdirSync(this.root);
     for (const name of names) {
       if (name.startsWith(NEW)) rmSync(join(this.root, name), { recursive: true, force: true });
+    }
+    // Hoard was stopped while two versions changed places.
+    for (const name of names) {
+      if (!name.startsWith(SWAP)) continue;
+      const [id, aside] = [name.slice(SWAP.length), join(this.root, name)];
+      if (!existsSync(this.at(id))) renameSync(aside, this.at(id));
+      else if (!existsSync(this.before(id))) renameSync(aside, this.before(id));
+      else rmSync(aside, { recursive: true, force: true });
     }
     // Hoard was stopped between putting the old version aside and the new one in place.
     if (existsSync(join(this.root, PREVIOUS))) {
@@ -155,19 +172,33 @@ export class PluginFolder {
     }
   }
 
-  /** Swaps the installed version with the previous one. */
-  swap(id: string): void {
-    const aside = join(this.root, `${NEW}${crypto.randomUUID()}`);
-    renameSync(this.at(id), aside);
-    renameSync(this.before(id), this.at(id));
-    renameSync(aside, this.before(id));
+  /**
+   * Swaps the installed version with the previous one, whose record becomes
+   * `record`. When it fails, the installed version is still in place.
+   */
+  swap(id: string, record: InstallRecord): void {
+    const [at, before, aside] = [this.at(id), this.before(id), join(this.root, `${SWAP}${id}`)];
+    // First, so a stop halfway cannot turn on what was turned off.
+    writeRecord(before, record);
+    renameSync(at, aside);
+    try {
+      renameSync(before, at);
+    } catch (error) {
+      renameSync(aside, at);
+      throw error;
+    }
+    try {
+      renameSync(aside, before);
+    } catch (error) {
+      renameSync(at, before);
+      renameSync(aside, at);
+      throw error;
+    }
   }
 
   /** Stores a changed record. */
   write(id: string, record: InstallRecord): void {
-    const path = join(this.at(id), RECORD);
-    writeFileSync(`${path}.new`, JSON.stringify(record, null, 2));
-    renameSync(`${path}.new`, path);
+    writeRecord(this.at(id), record);
   }
 
   /** Deletes a plugin and the version before it. */

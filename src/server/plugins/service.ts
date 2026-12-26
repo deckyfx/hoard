@@ -25,6 +25,7 @@ import { Plugins } from "../ports/Plugins.ts";
 import { UpdateProblem } from "../tools/github.ts";
 import { PluginFolder, shownPlugin, type StoredPlugin } from "./folder.ts";
 import {
+  digestOf,
   NotAPlugin,
   PLUGIN_HOSTS,
   type PluginHosts,
@@ -173,8 +174,11 @@ export const pluginsLayer = ({
     };
 
     /** Downloads, checks and puts in place a release's files. */
-    const install = async (source: string, tag: string): Promise<StoredPlugin> => {
+    const install = async (source: string, tag: string, digest: string): Promise<StoredPlugin> => {
       const found = await releases.at(source, tag);
+      if (digestOf(found) !== digest) {
+        throw new NotAPlugin("This release has changed since it was shown. Look at it again.");
+      }
       checkRoom(source, found);
       const staged = folder.stage();
       try {
@@ -266,17 +270,18 @@ export const pluginsLayer = ({
             name,
             version: found.version,
             description: found.description ?? null,
+            digest: digestOf(found),
             match,
             installed: now?.version ?? null,
             added: match.filter((host) => now?.hoard.match.includes(host) !== true),
           };
         }),
 
-      install: (source, tag) =>
+      install: (source, tag, digest) =>
         !SOURCE.test(source) || !TAG.test(tag)
           ? Effect.fail(new PluginRefused({ reason: "That is not a repository and its release." }))
           : // Left alone once it started: a page that is closed must not leave half an install.
-            alone(attempt(() => install(source, tag)).pipe(Effect.map(shown))).pipe(
+            alone(attempt(() => install(source, tag, digest)).pipe(Effect.map(shown))).pipe(
               Effect.uninterruptible,
             ),
 
@@ -303,10 +308,7 @@ export const pluginsLayer = ({
             }
             yield* attempt(() => checkRoom(record.source, previous.found));
             const next = { ...previous, record: { ...previous.record, enabled: record.enabled } };
-            yield* store(() => {
-              folder.swap(id);
-              folder.write(id, next.record);
-            });
+            yield* store(() => folder.swap(id, next.record));
             installed.set(id, next);
             return shown(next);
           }),

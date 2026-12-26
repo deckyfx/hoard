@@ -32,7 +32,7 @@ export class PluginsApi extends Context.Service<
     /** What a repository's release is. Installs nothing. */
     preview(address: string): Effect.Effect<PluginPreview, ApiError>;
     /** Installs a release, or updates to it. */
-    install(source: string, tag: string): Effect.Effect<InstalledPlugin, ApiError>;
+    install(source: string, tag: string, digest: string): Effect.Effect<InstalledPlugin, ApiError>;
     setEnabled(id: string, enabled: boolean): Effect.Effect<InstalledPlugin, ApiError>;
     /** Swaps the plugin with the version before it. */
     goBack(id: string): Effect.Effect<InstalledPlugin, ApiError>;
@@ -49,7 +49,8 @@ export class PluginsApi extends Context.Service<
         market: request(() => client.api.plugins.market.get()),
         refreshMarket: request(() => client.api.plugins.market.refresh.post()),
         preview: (address) => request(() => client.api.plugins.preview.post({ address }), explain),
-        install: (source, tag) => request(() => client.api.plugins.post({ source, tag }), explain),
+        install: (source, tag, digest) =>
+          request(() => client.api.plugins.post({ source, tag, digest }), explain),
         setEnabled: (id, enabled) =>
           request(() => client.api.plugins({ id }).patch({ enabled }), explain),
         goBack: (id) => request(() => client.api.plugins({ id }).previous.post(), explain),

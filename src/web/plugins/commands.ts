@@ -33,7 +33,7 @@ export class ReadPlugin extends Command.Service<ReadPlugin>()("plugins/ReadPlugi
 
 /** Installs the release that was shown, or updates to it. */
 export class InstallPlugin extends Command.Service<InstallPlugin>()("plugins/InstallPlugin", {
-  args: { source: Schema.String, tag: Schema.String },
+  args: { source: Schema.String, tag: Schema.String, digest: Schema.String },
   success: PluginsMessage,
   invalidates: () => [ListPlugins],
 }) {
@@ -41,8 +41,8 @@ export class InstallPlugin extends Command.Service<InstallPlugin>()("plugins/Ins
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* PluginsApi;
-      return ({ source, tag }) =>
-        api.install(source, tag).pipe(
+      return ({ source, tag, digest }) =>
+        api.install(source, tag, digest).pipe(
           Effect.match({
             onSuccess: (plugin) => PluginsMessage.SucceededInstall({ plugin }),
             onFailure: ({ status, reason }) => PluginsMessage.FailedInstall({ status, reason }),
