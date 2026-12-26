@@ -239,7 +239,11 @@ export const pluginsLayer = ({
         if (host === undefined) return null;
         for (const { found, record } of installed.values()) {
           if (record.enabled && matchesHost(found.hoard.match, host)) {
-            return { name: found.hoard.name, script: folder.script(found.hoard.id) };
+            return {
+              id: found.hoard.id,
+              name: found.hoard.name,
+              script: folder.script(found.hoard.id),
+            };
           }
         }
         return null;

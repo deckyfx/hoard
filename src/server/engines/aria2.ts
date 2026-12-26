@@ -20,6 +20,7 @@ import {
   shownFileName,
   prepareStaging,
   publishStaged,
+  clearStaging,
   removeJobFiles,
   stagingDirectory,
 } from "./partialFiles.ts";
@@ -331,7 +332,9 @@ const make = (options: Aria2Options, proxy: GuardProxy): DownloadEngine["Service
           let outcome = yield* run;
           if (outcome.cannotResume) {
             note("warning", "The server can't continue a partial file, so it starts over");
-            yield* discard(request);
+            yield* Effect.sync(() =>
+              clearStaging(stagingDirectory(request.directory, request.jobId)),
+            );
             outcome = yield* run;
           }
           if (outcome.failure === null) return yield* Queue.end(queue);

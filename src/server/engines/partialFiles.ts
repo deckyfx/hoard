@@ -84,6 +84,10 @@ const removeStaging = (staging: string): void => {
   rmSync(mediaPath(staging), { force: true });
 };
 
+/** Deletes the partial download alone, for one that starts over with the same media. */
+export const clearStaging = (staging: string): void =>
+  rmSync(staging, { recursive: true, force: true });
+
 /**
  * Makes the staging folder one for this media: what an earlier attempt left of
  * another is deleted, as a downloader would go on with it and mix the two.

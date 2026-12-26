@@ -135,7 +135,11 @@ describe("installing", () => {
         return plugins.claim("https://player.test/e/1");
       }),
     );
-    expect(claimed).toEqual({ name: "Player", script: join(folder, "player", "plugin.js") });
+    expect(claimed).toEqual({
+      id: "player",
+      name: "Player",
+      script: join(folder, "player", "plugin.js"),
+    });
     expect(folders()).toEqual(["player"]);
     expect(await start((plugins) => plugins.list)).toMatchObject([{ version: "1.0.0" }]);
   });
@@ -322,6 +326,43 @@ describe("what is installed", () => {
       { version: "1.2.0", previousVersion: "1.1.0" },
     ]);
     expect(folders()).toEqual([".previous", "player"]);
+  });
+
+  test("an update whose earlier version cannot be kept changes nothing", async () => {
+    await install();
+    for (const version of ["1.1.0"]) {
+      site.publish(SOURCE, packageOf(version));
+      await start((plugins) => get(plugins, SOURCE, `v${version}`));
+    }
+    site.publish(SOURCE, packageOf("1.2.0"));
+    chmodSync(join(folder, ".previous"), 0o500);
+    try {
+      await start((plugins) =>
+        Effect.gen(function* () {
+          expect((yield* Effect.flip(get(plugins, SOURCE, "v1.2.0")))._tag).toBe(
+            "PluginUnavailable",
+          );
+          expect(yield* plugins.list).toMatchObject([{ version: "1.1.0" }]);
+        }),
+      );
+      expect(folders()).toEqual([".previous", "player"]);
+    } finally {
+      chmodSync(join(folder, ".previous"), 0o700);
+    }
+    expect(await start((plugins) => plugins.list)).toMatchObject([{ version: "1.1.0" }]);
+  });
+
+  test("a folder that cannot be tidied still starts, with what is in place", async () => {
+    await install();
+    site.publish(SOURCE, packageOf("1.1.0"));
+    await start((plugins) => get(plugins, SOURCE, "v1.1.0"));
+    cpSync(join(folder, "player"), join(folder, ".swap-player"), { recursive: true });
+    chmodSync(join(folder, ".previous"), 0o500);
+    try {
+      expect(await start((plugins) => plugins.list)).toMatchObject([{ version: "1.1.0" }]);
+    } finally {
+      chmodSync(join(folder, ".previous"), 0o700);
+    }
   });
 
   test("a stop while going back loses neither version, and turns nothing on", async () => {

@@ -381,7 +381,9 @@ export const fakePlugins = (
       claim: (url) => {
         const host = new URL(url).hostname;
         const plugin = [...now.values()].find((one) => one.enabled && matchesHost(one.match, host));
-        return plugin === undefined ? null : { name: plugin.name, script: "/nowhere/plugin.js" };
+        return plugin === undefined
+          ? null
+          : { id: plugin.id, name: plugin.name, script: "/nowhere/plugin.js" };
       },
       preview: (address) =>
         Effect.map(releaseOf(address), (found) => {

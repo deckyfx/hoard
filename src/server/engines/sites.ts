@@ -10,7 +10,7 @@ import type { Cookie } from "../../domain/Job.ts";
 import { PLUGIN_LIMITS, PluginMedia, type PluginMediaKind } from "../../domain/Plugin.ts";
 import { sanitizeFileName } from "../jobs/fileName.ts";
 import { checkAddress } from "../jobs/requestChecks.ts";
-import type { ClaimPlugin } from "../ports/Plugins.ts";
+import type { ClaimPlugin, PluginClaim } from "../ports/Plugins.ts";
 import { askPlugin, PluginProblem } from "../plugins/run.ts";
 import type { GuardProxy } from "./guardProxy.ts";
 import { cookiesFor } from "./probe.ts";
@@ -71,7 +71,11 @@ const nameOf = (url: string, media: PluginMedia): string | null => {
 };
 
 /** The plugin's media as a request; its own referer and user agent win over the job's. */
-const mediaRequest = (request: SiteRequest, plugin: string, media: PluginMedia): SiteMedia => {
+const mediaRequest = (
+  request: SiteRequest,
+  { id, name: plugin }: PluginClaim,
+  media: PluginMedia,
+): SiteMedia => {
   let { referer, userAgent } = request;
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries(media.headers ?? {})) {
@@ -89,7 +93,7 @@ const mediaRequest = (request: SiteRequest, plugin: string, media: PluginMedia):
     cookies: request.cookies,
     headers,
     plugin,
-    identity: JSON.stringify([plugin, media.id ?? null, media.id ? null : host + pathname]),
+    identity: JSON.stringify([id, media.id ?? null, media.id ? null : host + pathname]),
     fileName: nameOf(request.url, media),
   };
 };
@@ -151,7 +155,7 @@ export const makeSites = (
       // The pattern lets through what no URL is, such as `https://%`.
       if (media === null || !URL.canParse(media.url))
         return yield* failed("Its answer is not one Hoard understands");
-      const found = mediaRequest(request, plugin.name, media);
+      const found = mediaRequest(request, plugin, media);
       yield* checkAddress({
         url: found.url,
         cookies: [],

@@ -35,6 +35,7 @@ export const routedEngine = (
 export const withSites = (
   engine: DownloadEngine["Service"],
   sites: Sites,
+  guard: HostGuard["Service"],
 ): DownloadEngine["Service"] => {
   /** Keeps what an earlier attempt fetched: the site may only be down for now. */
   const failure = (request: EngineRequest, reason: string) =>
@@ -71,6 +72,11 @@ export const withSites = (
             );
           }
           note("info", `${media.plugin} found the media`);
+          // Before what is here can be deleted for it: an address that is refused costs nothing.
+          if (hasStaged(stagingDirectory(request.directory, request.jobId))) {
+            const verdict = yield* Effect.promise(() => guard.check(new URL(media.url).hostname));
+            if (verdict.status !== "allowed") return yield* failure(request, verdict.reason);
+          }
           yield* stage(media.identity);
           const begun = hasStaged(stagingDirectory(request.directory, request.jobId));
           const download = engine.download(
@@ -112,7 +118,7 @@ export const enginesLayer = (
         aria2: yield* makeAria2Engine(aria2, proxy),
         ytdlp: makeYtdlpEngine(ytdlp, proxy),
       });
-      return Context.make(DownloadEngine, withSites(engines, sites)).pipe(
+      return Context.make(DownloadEngine, withSites(engines, sites, guard)).pipe(
         Context.add(PageLookup, makePageLookup(ytdlp, proxy, guard, { sites })),
       );
     }),

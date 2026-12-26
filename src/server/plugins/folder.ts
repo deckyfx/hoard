@@ -102,6 +102,31 @@ export class PluginFolder {
    */
   load(): ReadonlyArray<StoredPlugin> {
     if (!existsSync(this.root)) return [];
+    try {
+      this.tidy();
+    } catch (error) {
+      // What is in place is still used; the next start tries again.
+      console.warn(
+        `The plugins folder could not be tidied: ${error instanceof Error ? error.message : "unknown"}`,
+      );
+    }
+    return readdirSync(this.root).flatMap((name) => {
+      if (name.startsWith(".")) return [];
+      try {
+        const plugin = read(join(this.root, name));
+        if (plugin.found.hoard.id !== name) throw new Error("Its id is not its folder's name.");
+        return [plugin];
+      } catch (error) {
+        console.warn(
+          `The plugin in ${join(this.root, name)} is not used: ${error instanceof Error ? error.message : "it cannot be read"}`,
+        );
+        return [];
+      }
+    });
+  }
+
+  /** Finishes or undoes what a stopped change left. */
+  private tidy(): void {
     const names = readdirSync(this.root);
     for (const name of names) {
       if (name.startsWith(NEW)) rmSync(join(this.root, name), { recursive: true, force: true });
@@ -124,19 +149,6 @@ export class PluginFolder {
         if (isId(id) && !existsSync(this.at(id))) renameSync(this.before(id), this.at(id));
       }
     }
-    return readdirSync(this.root).flatMap((name) => {
-      if (name.startsWith(".")) return [];
-      try {
-        const plugin = read(join(this.root, name));
-        if (plugin.found.hoard.id !== name) throw new Error("Its id is not its folder's name.");
-        return [plugin];
-      } catch (error) {
-        console.warn(
-          `The plugin in ${join(this.root, name)} is not used: ${error instanceof Error ? error.message : "it cannot be read"}`,
-        );
-        return [];
-      }
-    });
   }
 
   /** The version before the installed one; `null` when there is none that works. */
@@ -165,6 +177,8 @@ export class PluginFolder {
     if (!existsSync(this.at(id))) return renameSync(staged, this.at(id));
     // The version before stays until the new one is in place.
     const aside = join(this.root, `${SWAP}${id}`);
+    // Left by an earlier change that could not be finished; it is older than both.
+    rmSync(aside, { recursive: true, force: true });
     renameSync(this.at(id), aside);
     try {
       renameSync(staged, this.at(id));
@@ -172,9 +186,16 @@ export class PluginFolder {
       renameSync(aside, this.at(id));
       throw error;
     }
-    mkdirSync(join(this.root, PREVIOUS), { recursive: true, mode: 0o700 });
-    rmSync(this.before(id), { recursive: true, force: true });
-    renameSync(aside, this.before(id));
+    try {
+      mkdirSync(join(this.root, PREVIOUS), { recursive: true, mode: 0o700 });
+      rmSync(this.before(id), { recursive: true, force: true });
+      renameSync(aside, this.before(id));
+    } catch (error) {
+      // The update fails as a whole, so what runs stays what Hoard says is installed.
+      renameSync(this.at(id), staged);
+      renameSync(aside, this.at(id));
+      throw error;
+    }
   }
 
   /**
@@ -183,6 +204,7 @@ export class PluginFolder {
    */
   swap(id: string, record: InstallRecord): void {
     const [at, before, aside] = [this.at(id), this.before(id), join(this.root, `${SWAP}${id}`)];
+    rmSync(aside, { recursive: true, force: true });
     // First, so a stop halfway cannot turn on what was turned off.
     writeRecord(before, record);
     renameSync(at, aside);

@@ -145,7 +145,9 @@ reviews:
         by the preview's digest; the program's own bytes are not shown to the admin and not
         bound. A plugin is asked again before each attempt; a partial file is continued only
         for the same media, told by the plugin's id for it, else by its address without the
-        query. The bytes themselves are not compared. Any API key may read GET
+        query. The bytes themselves are not compared. A rollback that fails only because the
+        folder turns unwritable between two renames is not handled. An enabled plugin
+        takes every request for its sites, direct files too, by design. Any API key may read GET
         /api/plugins/sites, the sites plugins are for, because the extension needs it.
     - path: "src/server/**"
       instructions: >-

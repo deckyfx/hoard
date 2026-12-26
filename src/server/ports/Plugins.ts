@@ -14,6 +14,8 @@ import type {
 
 /** The plugin that is for an address. */
 export interface PluginClaim {
+  /** Stays the same across its versions. */
+  readonly id: string;
   readonly name: string;
   /** Absolute path of its `plugin.js`. */
   readonly script: string;

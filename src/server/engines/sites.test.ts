@@ -146,7 +146,7 @@ afterAll(async () => {
 
 const claim: ClaimPlugin = (url) =>
   URL.parse(url)?.hostname === "player.test"
-    ? { name: "Player", script: join(root, "plugin.js") }
+    ? { id: "player", name: "Player", script: join(root, "plugin.js") }
     : null;
 
 const guarded = async () => {
@@ -172,7 +172,7 @@ describe("asking a plugin", () => {
     expect(await Effect.runPromise(sites.find(asked("/e/show")))).toEqual({
       url: address("/media/list.txt"),
       // No id of its own, so its address.
-      identity: JSON.stringify(["Player", null, `player.test:${server?.port}/media/list.txt`]),
+      identity: JSON.stringify(["player", null, `player.test:${server?.port}/media/list.txt`]),
       kind: "hls",
       referer: "http://player.test/",
       userAgent: "Chrome",
@@ -256,9 +256,14 @@ describe("a download of an address a plugin is for", () => {
       discard: unused,
     };
     const sites: Sites = { claims: () => media !== null, find: () => Effect.succeed(media) };
-    let failed: string | null = null;
+    let failed = null as string | null;
     const failure = await Effect.runPromise(
-      withSites(engine, sites)
+      withSites(engine, sites, {
+        check: async (host) =>
+          host === "private.test"
+            ? { status: "refused", reason: `${host} is private` }
+            : { status: "allowed", addresses: ["127.0.0.1"] },
+      })
         .download({ ...job, ...change }, () => {})
         .pipe(
           Stream.runDrain,
@@ -318,6 +323,20 @@ describe("a download of an address a plugin is for", () => {
     begin();
     await run(null, change);
     expect(existsSync(partial)).toBe(true);
+  });
+
+  test("another media on a refused host deletes nothing", async () => {
+    const change = { jobId: "job-4" };
+    const staging = stagingDirectory(job.directory, change.jobId);
+    await run(found, change);
+    mkdirSync(staging, { recursive: true });
+    writeFileSync(join(staging, "v.mp4"), "part");
+    const moved = { ...found, url: "http://private.test/v", identity: "two" };
+    const { got, failed, failure } = await run(moved, change);
+    expect(got).toEqual([]);
+    expect(failed).toBe("ResumableFailure");
+    expect(failure).toContain("private");
+    expect(existsSync(join(staging, "v.mp4"))).toBe(true);
   });
 
   test("a refusal keeps what an earlier attempt fetched", async () => {
