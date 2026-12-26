@@ -5,7 +5,7 @@ import { HtmlLocator, HtmlPlay, TestMediaQueries } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing";
 
 import type { ServerSettings } from "../domain/Settings.ts";
-import { version } from "../../package.json" with { type: "json" };
+import { homepage, version } from "../../package.json" with { type: "json" };
 import { App, AppNoDeps } from "./App.ts";
 import { AppRoute } from "./routes.ts";
 import { PHONE } from "./shell/Panel.ts";
@@ -241,6 +241,9 @@ describe("Shell: the settings area and the speed limit", () => {
             .expect(Locator.inside(Locator.tag("main"), Locator.attr("data-version")))
             .toHaveText(VERSION),
         );
+        yield* page
+          .expect(link("Hoard on GitHub (opens in a new tab)"))
+          .toHaveAttributes({ href: homepage, target: "_blank", rel: "noopener noreferrer" });
       }),
     ));
 

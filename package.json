@@ -1,6 +1,22 @@
 {
   "name": "hoard",
   "version": "0.1.0",
+  "description": "Self-hosted download manager with a web dashboard and a Chrome extension",
+  "keywords": [
+    "aria2",
+    "bun",
+    "chrome-extension",
+    "download-manager",
+    "self-hosted",
+    "yt-dlp"
+  ],
+  "homepage": "https://github.com/hoard-server/hoard",
+  "bugs": "https://github.com/hoard-server/hoard/issues",
+  "author": "deckyfx (https://github.com/deckyfx)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hoard-server/hoard.git"
+  },
   "module": "src/server/index.ts",
   "type": "module",
   "private": true,

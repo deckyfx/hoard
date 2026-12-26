@@ -8,6 +8,7 @@ import { Settings } from "../../../server/ports/Settings.ts";
 import { TEST_KEY, TEST_OTHER_KEY } from "../../../server/testing.ts";
 import { ALL_SITES } from "../../shared/url.ts";
 import { SAVED, testBrowser, type Setup } from "../../testing.ts";
+import { PROJECT_URL } from "../../../ui/ProjectLink.ts";
 import { OptionsPage } from "./OptionsPage.ts";
 
 const role = HtmlLocator.role;
@@ -237,6 +238,16 @@ describe("OptionsPage", () => {
           href: "https://hoard.example.com/keys",
           target: "_blank",
         });
+      }),
+    ));
+
+  test("links to the project's source code", () =>
+    play(firstUse, () =>
+      Effect.gen(function* () {
+        const page = yield* HtmlPlay.make(OptionsPage, PROPS);
+        yield* page
+          .expect(role("link", { name: "Hoard on GitHub (opens in a new tab)" }))
+          .toHaveAttributes({ href: PROJECT_URL, target: "_blank" });
       }),
     ));
 
