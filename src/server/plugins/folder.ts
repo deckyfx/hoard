@@ -176,7 +176,7 @@ export class PluginFolder {
     const aside = join(this.root, `${SWAP}${id}`);
     if (existsSync(aside)) {
       throw new UnfinishedChange(
-        "An earlier change of this plugin was not finished; restart Hoard",
+        "An earlier change of this plugin was not finished; restart Hoard, and see its log if this stays",
       );
     }
     return aside;

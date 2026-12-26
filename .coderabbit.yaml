@@ -151,7 +151,12 @@ reviews:
         are: a second failure during the startup recovery of an interrupted update may
         drop the older version; a removal that fails halfway may have dropped the earlier
         version; only the first host of a plugin's new address is checked before the old
-        partial file is deleted, not where it redirects. Any API key may read GET
+        partial file is deleted, not where it redirects; startup recovery that fails for one
+        folder may still put the earlier version live. A plugin's headers go to every redirect
+        hop, in the size probe as in the aria2 and yt-dlp download, so scoping them in the
+        probe alone would protect nothing; cookies are scoped per hop. A format picked in a
+        preview is a preference applied to whatever the plugin answers at download time, by
+        design. Any API key may read GET
         /api/plugins/sites, the sites plugins are for, because the extension needs it.
     - path: "src/server/**"
       instructions: >-
