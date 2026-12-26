@@ -18,6 +18,7 @@ import {
 } from "../ports/DownloadEngine.ts";
 import { childEnvironment } from "./aria2.ts";
 import { openCookieFile, openPrivateFile } from "./cookieFile.ts";
+import { type Disguise, removeDisguise } from "./disguise.ts";
 import type { GuardProxy } from "./guardProxy.ts";
 import {
   isComplete,
@@ -139,6 +140,31 @@ export const subtitleArguments = (media: Media): ReadonlyArray<string> => {
 };
 
 /**
+ * What ffmpeg may take a video job's files for: every container and codec
+ * yt-dlp downloads, its subtitles and its own notes, but no pictures. Without
+ * it, a stream disguised as PNG or JPEG becomes a "video" of those pictures,
+ * and the real one is lost. Refused, it fails, and the disguise is removed.
+ */
+const READABLE = [
+  "mp4,matroska,mpegts,mpeg,mpegvideo,flv,live_flv,avi,asf,rm,mxf,nut,ivf,dv,gif",
+  "h264,hevc,vvc,av1,obu,m4v,h263,vc1",
+  "aac,loas,mp3,ogg,flac,wav,w64,aiff,caf,amr,ac3,eac3,ac4,dts,dtshd,truehd,mlp,tta,wv,ape,au",
+  "webvtt,srt,ass,lrc,microdvd,subviewer,sami,mpl2,ffmetadata,concat",
+].join(",");
+
+/**
+ * {@link READABLE} for each step that reads a video job's files. yt-dlp takes
+ * options for ffmpeg's input by step only: named for all of them, they are ignored.
+ */
+const refusePictures: ReadonlyArray<string> = [
+  "Merger",
+  "FixupM3u8",
+  "EmbedSubtitle",
+  "VideoRemuxer",
+  "Metadata",
+].flatMap((step) => ["--postprocessor-args", `${step}+ffmpeg_i:-format_whitelist ${READABLE}`]);
+
+/**
  * yt-dlp's format options for what a job takes. Video takes the highest height
  * allowed, H.264 and AAC first, so it plays everywhere and merges into MP4;
  * where a site has no H.264 at that height (YouTube above 1080p is VP9 or
@@ -157,6 +183,7 @@ export const formatArguments = (media: Media): ReadonlyArray<string> =>
         "--merge-output-format",
         "mp4/mkv",
         "--embed-metadata",
+        ...refusePictures,
         ...subtitleArguments(media),
       ];
 
@@ -403,6 +430,9 @@ interface Outcome {
 /** yt-dlp's words for a failed post-processor, such as a merge that ffmpeg could not do. */
 const POSTPROCESSING = /^Postprocessing:/;
 
+/** Why a job fails whose site sent pictures with no video behind them. */
+const ONLY_PICTURES = "The site sent pictures instead of a video";
+
 /** Whether an earlier attempt left partial or finished media in the staging folder. */
 const hasStagedMedia = (folders: ReturnType<typeof workFolders>): boolean =>
   [folders.parts, folders.out].some((folder) => {
@@ -602,13 +632,48 @@ export const makeYtdlpEngine = (
     );
   };
 
+  /** Takes the disguise off what was downloaded; interrupting stops it before the folder is let go. */
+  const undisguise = (request: EngineRequest) => {
+    const { parts, tmp } = workFolders(stagingDirectory(request.directory, request.jobId));
+    return Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const stopping = new AbortController();
+        const done = removeDisguise(parts, tmp, stopping.signal).catch((): Disguise => {
+          // A full disk, for one: the job then fails with yt-dlp's own reason.
+          if (!stopping.signal.aborted) {
+            console.warn(`Could not look for a disguised video in job ${request.jobId}`);
+          }
+          return "none";
+        });
+        return { stopping, done };
+      }),
+      ({ done }) => Effect.promise(() => done),
+      ({ stopping, done }) =>
+        Effect.promise(async () => {
+          stopping.abort();
+          await done;
+        }),
+    );
+  };
+
+  /** Downloads, and processes once more when only a disguise was in the way. */
+  const transfer = (request: EngineRequest, onProgress: (progress: EngineProgress) => void) =>
+    Effect.gen(function* () {
+      const first = yield* attempt(request, onProgress);
+      if (!first.resumable || !POSTPROCESSING.test(first.failure ?? "")) return first;
+      const disguise = yield* undisguise(request);
+      if (disguise === "picture") return { ...first, failure: ONLY_PICTURES };
+      // Nothing is downloaded again, so the first attempt's numbers stay.
+      return disguise === "removed" ? yield* attempt(request, () => {}) : first;
+    });
+
   const download = (request: EngineRequest) =>
     Stream.callback<EngineProgress, EngineError | ResumableFailure>(
       (queue) =>
         Effect.gen(function* () {
           // A pause cannot fall between yt-dlp's clean exit and the note about it.
           const outcome = yield* Effect.uninterruptibleMask((restore) =>
-            restore(attempt(request, (progress) => Queue.offerUnsafe(queue, progress))),
+            restore(transfer(request, (progress) => Queue.offerUnsafe(queue, progress))),
           );
           if (outcome.failure === null) return yield* Queue.end(queue);
           // The server may be shutting down too: let it interrupt first, which

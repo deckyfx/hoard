@@ -75,6 +75,14 @@ const engineRequest = (fields: Partial<EngineRequest> = {}): EngineRequest => ({
   ...fields,
 });
 
+/** The options that keep ffmpeg from reading pictures, one for each step. */
+const refusals = ["Merger", "FixupM3u8", "EmbedSubtitle", "VideoRemuxer", "Metadata"].flatMap(
+  (step) => [
+    "--postprocessor-args",
+    expect.stringMatching(new RegExp(`^${step}\\+ffmpeg_i:-format_whitelist [a-z0-9_,]+$`)),
+  ],
+);
+
 describe("yt-dlp's options", () => {
   test("video prefers H.264 and AAC at the height allowed, and merges into MP4 or else MKV", () => {
     expect(formatArguments({ kind: "video", maxHeight: null })).toEqual([
@@ -85,6 +93,7 @@ describe("yt-dlp's options", () => {
       "--merge-output-format",
       "mp4/mkv",
       "--embed-metadata",
+      ...refusals,
     ]);
     expect(formatArguments({ kind: "video", maxHeight: 720 })).toContain(
       "res:720,vcodec:h264,acodec:aac",
@@ -102,6 +111,7 @@ describe("yt-dlp's options", () => {
       "--merge-output-format",
       "mp4/mkv",
       "--embed-metadata",
+      ...refusals,
       "--write-subs",
       "--write-auto-subs",
       "--sub-langs",
@@ -124,6 +134,14 @@ describe("yt-dlp's options", () => {
     // None asked for, or sound only: no subtitles at all.
     expect(subtitleArguments({ kind: "video", maxHeight: null, subtitles: [] })).toEqual([]);
     expect(subtitleArguments({ kind: "audio", maxHeight: null, subtitles: [en] })).toEqual([]);
+  });
+
+  test("ffmpeg may not take a video for pictures", () => {
+    const [, formats = ""] = formatArguments({ kind: "video", maxHeight: null })
+      .slice(-1)
+      .flatMap((option) => option.split(" ").slice(-2));
+    expect(formats.split(",")).toEqual(expect.arrayContaining(["mp4", "matroska", "mpegts"]));
+    expect(formats).not.toMatch(/image|pipe|png|jpe?g|bmp|webp/);
   });
 
   test("audio takes the sound as served, M4A first, with cover art and tags", () => {
@@ -394,6 +412,19 @@ beforeAll(() => {
     "v:0,agroup:aud a:0,agroup:aud,default:yes",
     join(media, "hls", "stream_%v.m3u8"),
   );
+  // And with both in one stream.
+  const whole = ["-c:v", "libx264", "-g", "25", "-c:a", "aac", "-f", "hls", "-hls_time", "1"];
+  ffmpeg(...clip, ...tone, ...whole, "-hls_playlist_type", "vod", join(media, "hls", "whole.m3u8"));
+  // Pictures to disguise the pieces with, from very small to one that ffmpeg takes for the video.
+  for (const [name, size] of [
+    ["bmp", "1x1"],
+    ["gif", "1x1"],
+    ["png", "400x400"],
+  ]) {
+    const noise = `nullsrc=s=${size},geq=random(1)*255:128:128`;
+    ffmpeg("-f", "lavfi", "-i", noise, "-frames:v", "1", join(media, `picture.${name}`));
+  }
+  writeFileSync(join(media, "picture.only"), readFileSync(join(media, "picture.png")));
   // The same streams with an English WebVTT track, as a site lists subtitles.
   writeFileSync(join(media, "hls", "en.vtt"), "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nHello\n");
   writeFileSync(
@@ -443,6 +474,16 @@ beforeAll(() => {
           { headers: { "content-type": TYPES["m3u8"] ?? "" } },
         );
       }
+      // The same streams with a picture in front of every piece: `/disguised/<picture>/<file>`.
+      const [, kind, piece] = /^\/disguised\/(\w+)\/(.+\.ts)$/.exec(url.pathname) ?? [];
+      if (kind !== undefined && piece !== undefined) {
+        return new Response(
+          Buffer.concat([
+            readFileSync(join(media, `picture.${kind}`)),
+            kind === "only" ? Buffer.alloc(0) : readFileSync(join(media, "hls", piece)),
+          ]),
+        );
+      }
       if (url.pathname === "/login.mp4" && incoming.headers.get("cookie") !== "sid=letmein") {
         return new Response("Forbidden", { status: 403 });
       }
@@ -451,7 +492,7 @@ beforeAll(() => {
           ? "/clip.mp4"
           : url.pathname === "/flip.mp4"
             ? "/long.mp4"
-            : url.pathname;
+            : url.pathname.replace(/^\/disguised\/\w+\//, "/hls/");
       const file = Bun.file(join(media, name));
       const type = TYPES[name.split(".").pop() ?? ""] ?? "application/octet-stream";
       return file.size > 0
@@ -741,6 +782,82 @@ describe.skipIf(!REAL)("yt-dlp downloads", () => {
       "video",
     ]);
     expect(seen.some((request) => request.path.endsWith(".ts"))).toBe(false);
+  });
+
+  // Without the refusal of pictures, `whole` as PNG would be "done" as a video of the pictures.
+  for (const [kind, list] of [
+    ["bmp", "master"],
+    ["bmp", "whole"],
+    ["gif", "whole"],
+    ["png", "master"],
+    ["png", "whole"],
+  ]) {
+    test(`a stream (${list}) disguised as ${kind} pictures becomes the video behind them`, async () => {
+      const { downloadDir, jobs } = setup();
+      const { job, states } = await download(jobs, address(`/disguised/${kind}/${list}.m3u8`));
+      expect(job).toMatchObject({ state: "done", error: null });
+      // The pieces came once: the disguise is taken off what was downloaded.
+      const pieces = seen.filter(({ path }) => path.endsWith(".ts")).map(({ path }) => path);
+      expect(pieces.length).toBe(new Set(pieces).size);
+      expect(states).toEqual([...new Set(states)]);
+      const file = join(downloadDir, job.fileName ?? "");
+      expect([...codecsOf(file)].sort()).toEqual(["audio:aac", "video:h264"]);
+      expect(durationOf(file)).toBeCloseTo(3, 0);
+    });
+  }
+
+  test("the sound alone of a disguised stream", async () => {
+    const { downloadDir, jobs } = setup();
+    const { job } = await download(jobs, address("/disguised/png/master.m3u8"), {
+      media: { kind: "audio", maxHeight: null },
+    });
+    expect(job).toMatchObject({ state: "done", error: null });
+    expect(codecsOf(join(downloadDir, job.fileName ?? ""))).toEqual(["audio:aac"]);
+  });
+
+  test("a disguised download that an older Hoard gave up on is finished by a resume", async () => {
+    const older = setup();
+    const created = await older.jobs.run((service) =>
+      service.create(request(address("/disguised/only/master.m3u8"), { engine: "ytdlp" }), CREATOR),
+    );
+    const paused = await older.jobs.until(
+      created.id,
+      ({ state }) => state === "paused" || state === "failed" || state === "done",
+    );
+    expect(paused).toMatchObject({
+      state: "paused",
+      error: "The site sent pictures instead of a video",
+    });
+    // What such a job has on disk: whole files, still disguised.
+    const parts = join(older.staging(created.id), "parts");
+    const files = readdirSync(parts).filter((name) => !name.includes(".temp."));
+    expect(files.length).toBeGreaterThan(0);
+    for (const name of files) {
+      const stream = /audio|aud/i.test(name) ? "stream_1" : "stream_0";
+      const pieces = readdirSync(join(media, "hls")).filter(
+        (piece) => piece.startsWith(stream) && piece.endsWith(".ts"),
+      );
+      const picture = readFileSync(join(media, "picture.bmp"));
+      writeFileSync(
+        join(parts, name),
+        Buffer.concat(
+          pieces.sort().flatMap((piece) => [picture, readFileSync(join(media, "hls", piece))]),
+        ),
+      );
+    }
+    seen.length = 0;
+    await older.jobs.run((service) => service.resume(created.id));
+    const done = await older.jobs.until(
+      created.id,
+      ({ state, error }) =>
+        state === "done" || state === "failed" || (state === "paused" && error !== paused.error),
+    );
+    expect(done).toMatchObject({ state: "done", error: null });
+    expect(seen.some(({ path }) => path.endsWith(".ts"))).toBe(false);
+    expect([...codecsOf(join(older.downloadDir, done.fileName ?? ""))].sort()).toEqual([
+      "audio:aac",
+      "video:h264",
+    ]);
   });
 
   test("a page refused on a resume keeps the earlier attempt's files and cookies", async () => {
