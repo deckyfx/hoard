@@ -410,7 +410,10 @@ const messageAfter = (prefix: RegExp, line: string): string | null => {
   const match = prefix.exec(line.trim().replace(/\/\/[^\s/@]+@/g, "//"));
   if (!match?.[1]) return null;
   // Up to the next blank, but punctuation that ends the address stays.
-  const text = match[1].replace(/(https?:\/\/[^\s?#]+)[?#]\S*?(?=[:;,.)]?(?:\s|$))/g, "$1");
+  const text = match[1]
+    .replace(/(https?:\/\/[^\s?#]+)[?#]\S*?(?=[:;,.)]?(?:\s|$))/g, "$1")
+    // `[site] id: message`: an id made of a whole token would leave no room for the message.
+    .replace(/^(\[[^\]]+\] )(?!https?:)\S{41,}: /, "$1");
   return text.length > MAX_REASON ? `${text.slice(0, MAX_REASON - 1)}…` : text;
 };
 
