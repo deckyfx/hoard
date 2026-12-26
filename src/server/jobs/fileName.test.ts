@@ -14,6 +14,12 @@ describe("sanitizeFileName", () => {
     ["gpj.\u202Eexe", "gpj._exe"],
     ["trailing. . ", "trailing"],
     ["アニメ 01.mkv", "アニメ 01.mkv"],
+    // What Windows does not allow, which a share would show as `IJCKNC~E.MP4`.
+    ["Episode 1 | Watch.mp4", "Episode 1 ｜ Watch.mp4"],
+    ['Who? "Me": <a*b>.mkv', "Who？ ＂Me＂： ＜a＊b＞.mkv"],
+    ["con.txt", "_con.txt"],
+    ["LPT1", "_LPT1"],
+    ["Contact.txt", "Contact.txt"],
   ])("%p becomes %p", (input, expected) => {
     expect(sanitizeFileName(input)).toBe(expected);
   });
