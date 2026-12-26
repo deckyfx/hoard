@@ -25,6 +25,7 @@ const PICTURES = {
   png: picture("\x89PNG\r\n\x1a\n", 90_000),
   jpeg: picture("\xff\xd8\xff\xe0", 3000),
   gif: picture("GIF89a", 826),
+  "gif of a packet's length": picture("GIF89a", 188),
   webp: picture("RIFF\x24\x00\x00\x00WEBPVP8 ", 44),
 };
 
@@ -84,6 +85,13 @@ describe("removeDisguise", () => {
       expect(found).toBe("picture");
       expect(read("film.mp4").equals(bytes)).toBe(true);
     }
+  });
+
+  test("a picture of a packet's length is no video", async () => {
+    const lone = picture("GIF87a", 188);
+    const { found, read } = await run({ "film.mp4": lone });
+    expect(found).toBe("picture");
+    expect(read("film.mp4").equals(lone)).toBe(true);
   });
 
   test("stopped, it leaves the file as it was", async () => {

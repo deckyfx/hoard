@@ -683,8 +683,12 @@ export const makeYtdlpEngine = (
       if (disguise === "picture") return { ...first, failure: ONLY_PICTURES };
       if (disguise !== "removed") return first;
       note("info", "The site disguised the video as pictures; that is taken off");
-      // Nothing is downloaded again, so the first attempt's numbers stay.
-      return yield* attempt(request, () => {}, note);
+      // Nothing is downloaded again, so the first attempt's numbers stay. The media is here
+      // whatever this attempt meets, such as a site that is down: a failure keeps it.
+      const second = yield* attempt(request, () => {}, note).pipe(
+        Effect.catch(({ reason }) => Effect.succeed({ ...first, failure: reason })),
+      );
+      return second.failure === null ? second : { ...second, resumable: true };
     });
 
   const download = (request: EngineRequest, note: Note) =>

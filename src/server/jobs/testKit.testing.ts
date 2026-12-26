@@ -291,11 +291,11 @@ export const memoryRepository = () => {
     log: (id) => Effect.sync(() => logs.get(id) ?? []),
     remove: (id) =>
       Effect.suspend(() => {
-        logs.delete(id);
         if (faults.removes > 0) {
           faults.removes -= 1;
           return Effect.die(new Error("Storage is unavailable"));
         }
+        logs.delete(id);
         return Effect.succeed(records.delete(id));
       }),
   });

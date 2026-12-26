@@ -55,9 +55,11 @@ export const sanitizeFileName = (raw: string): string | null => {
     .replace(FORBIDDEN, "_")
     .replace(/[|?:*"<>]/g, (character) => LOOKALIKES[character] ?? "_")
     // No leading dot: no `..`, no hidden files, nothing named like our own folder.
-    .replace(/^[.\s]+/, "")
-    .replace(DEVICE, "_$&");
-  const name = truncate(clean).replace(/[.\s]+$/, "");
+    .replace(/^[.\s]+/, "");
+  const fit = (text: string) => truncate(text).replace(/[.\s]+$/, "");
+  let name = fit(clean);
+  // Of the name as it ends up: cutting it can leave a device's name.
+  if (DEVICE.test(name)) name = fit(`_${name}`);
   return name === "" ? null : name;
 };
 

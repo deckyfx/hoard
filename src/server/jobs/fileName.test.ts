@@ -35,6 +35,13 @@ describe("sanitizeFileName", () => {
     expect(name?.isWellFormed()).toBe(true);
   });
 
+  test("a name that cutting turns into a device's is prefixed too, within 200 bytes", () => {
+    expect(sanitizeFileName(`CON${" ".repeat(196)}|`)).toBe("_CON");
+    const name = sanitizeFileName(`con.${"a".repeat(196)}`);
+    expect(name).toStartWith("_con.");
+    expect(Buffer.byteLength(name ?? "")).toBe(200);
+  });
+
   test("numbers a taken name before its extension", () => {
     expect(numberedFileName("a.tar.gz", 2)).toBe("a.tar (2).gz");
     expect(numberedFileName("noext", 1)).toBe("noext (1)");

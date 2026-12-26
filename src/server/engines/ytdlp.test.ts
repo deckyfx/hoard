@@ -482,12 +482,18 @@ beforeAll(() => {
           { headers: { "content-type": TYPES["m3u8"] ?? "" } },
         );
       }
+      // A disguised stream whose site goes down once it has sent the pieces.
+      if (url.pathname === "/disguised/down/master.m3u8" && flipped) {
+        if (seen.some(({ path }) => path.startsWith("/disguised/down/") && path.endsWith(".ts"))) {
+          return new Response("Down", { status: 503 });
+        }
+      }
       // The same streams with a picture in front of every piece: `/disguised/<picture>/<file>`.
       const [, kind, piece] = /^\/disguised\/(\w+)\/(.+\.ts)$/.exec(url.pathname) ?? [];
       if (kind !== undefined && piece !== undefined) {
         return new Response(
           Buffer.concat([
-            readFileSync(join(media, `picture.${kind}`)),
+            readFileSync(join(media, `picture.${kind === "down" ? "bmp" : kind}`)),
             kind === "only" ? Buffer.alloc(0) : readFileSync(join(media, "hls", piece)),
           ]),
         );
@@ -870,6 +876,34 @@ describe.skipIf(!REAL)("yt-dlp downloads", () => {
       "audio:aac",
       "video:h264",
     ]);
+  });
+
+  test("a site that is down when the disguise is off keeps the download, and a resume finishes it", async () => {
+    const { downloadDir, jobs, staging } = setup();
+    flipped = true;
+    try {
+      const created = await jobs.run((service) =>
+        service.create(
+          request(address("/disguised/down/master.m3u8"), { engine: "ytdlp" }),
+          CREATOR,
+        ),
+      );
+      const over = ({ state }: Job) => state === "paused" || state === "failed" || state === "done";
+      const paused = await jobs.until(created.id, over);
+      expect(paused.state).toBe("paused");
+      expect(paused.error).toContain("503");
+      expect(readdirSync(join(staging(created.id), "parts")).length).toBeGreaterThan(0);
+
+      flipped = false;
+      seen.length = 0;
+      await jobs.run((service) => service.resume(created.id));
+      const done = await jobs.until(created.id, (job) => over(job) && job.state !== "paused");
+      expect(done).toMatchObject({ state: "done", error: null });
+      expect(seen.some(({ path }) => path.endsWith(".ts"))).toBe(false);
+      expect(durationOf(join(downloadDir, done.fileName ?? ""))).toBeCloseTo(3, 0);
+    } finally {
+      flipped = false;
+    }
   });
 
   test("a page refused on a resume keeps the earlier attempt's files and cookies", async () => {

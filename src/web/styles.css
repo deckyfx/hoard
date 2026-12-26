@@ -814,8 +814,12 @@
     text-overflow: ellipsis;
     text-align: start;
     container-type: inline-size;
-    animation: marquee-truncated linear both;
-    animation-timeline: scroll(self inline);
+
+    /* Without the timeline the animation would end at once and flag every name. */
+    @supports (animation-timeline: scroll(self inline)) {
+      animation: marquee-truncated linear both;
+      animation-timeline: scroll(self inline);
+    }
   }
 
   button.marquee {

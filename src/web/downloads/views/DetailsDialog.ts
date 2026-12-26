@@ -67,26 +67,28 @@ const entry = (h: H, { id, at, level, text }: JobLogEntry) => {
     );
 };
 
-/** The entries, newest first, or why there are none. */
+/** The entries, newest first, or why there are none; both when only the last refresh failed. */
 const logBody = (
   h: H,
   log: AsyncResult.AsyncResult<ReadonlyArray<JobLogEntry>, ApiError>,
   labelId: string,
 ) => {
   const entries = Option.getOrNull(AsyncResult.value(log));
-  if (entries === null) {
-    return Option.match(AsyncResult.error(log), {
-      onNone: () => waiting(h, "Loading the log…"),
-      onSome: ({ reason }) => Notice(h, "danger", { className: "mt-2" }).children(reason),
-    });
-  }
-  return entries.length === 0
-    ? h.p.class(`mt-2 ${HINT}`).children("Nothing was logged for this download.")
-    : h.ol
-        .class("log mt-2")
-        // It scrolls, so the keyboard must reach it.
-        .attrs({ tabindex: "0", "aria-labelledby": labelId, role: "list" })
-        .children(entries.toReversed().map((one) => entry(h, one)));
+  const problem = Option.match(AsyncResult.error(log), {
+    onNone: () => null,
+    onSome: ({ reason }) =>
+      Notice(h, "danger", { className: "mt-2" }).key("problem").children(reason),
+  });
+  if (entries === null) return problem ?? waiting(h, "Loading the log…");
+  const list =
+    entries.length === 0
+      ? h.p.class(`mt-2 ${HINT}`).children("Nothing was logged for this download.")
+      : h.ol
+          .class("log mt-2")
+          // It scrolls, so the keyboard must reach it.
+          .attrs({ tabindex: "0", "aria-labelledby": labelId, role: "list" })
+          .children(entries.toReversed().map((one) => entry(h, one)));
+  return [problem, list.key("entries")];
 };
 
 /** One fact: its name and its value. */

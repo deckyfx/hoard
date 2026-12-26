@@ -62,6 +62,26 @@ describe("Downloads: details", () => {
         }),
     ));
 
+  test(
+    "a refresh that fails says so beside the entries it had, until one succeeds",
+    () =>
+      play({ jobs: EVERY_STATE }, (server, page) =>
+        Effect.gen(function* () {
+          const problem = says("The server hit an unexpected error");
+          yield* eventually(page.expect(row("done.pdf")).toExist());
+          yield* page.click(inRow("done.pdf", button("done.pdf")));
+          yield* eventually(page.expect(says("Added to the queue")).toExist());
+          yield* page.expect(problem).toBeAbsent();
+          server.state.fail.set("/api/jobs/done/log", 500);
+          yield* eventually(page.expect(problem).toExist());
+          yield* page.expect(says("Added to the queue")).toExist();
+          server.state.fail.delete("/api/jobs/done/log");
+          yield* eventually(page.expect(problem).toBeAbsent());
+        }),
+      ),
+    15_000,
+  );
+
   test("on a phone the name is no button, as a card is held to select it; the menu has Details", () =>
     play({ jobs: EVERY_STATE, phone: true }, (_, page) =>
       Effect.gen(function* () {
