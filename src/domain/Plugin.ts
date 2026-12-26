@@ -21,6 +21,8 @@ export const PLUGIN_LIMITS = {
   headerLength: 2048,
   urlLength: 8192,
   titleLength: 300,
+  /** Of the media's `id`. */
+  idLength: 300,
 } as const;
 
 /** The version of the contract between Hoard and its plugins. */
@@ -120,6 +122,16 @@ export const PluginMedia = Schema.Struct({
         );
         return bad === undefined ? undefined : `A plugin may not set ${bad}`;
       }),
+    ),
+  ),
+  /**
+   * What tells this media from any other of the plugin's, the same each time it
+   * is asked: a download that stopped goes on only with the media it began.
+   * Without one it is the address, its query left out.
+   */
+  id: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(PLUGIN_LIMITS.idLength)),
     ),
   ),
   /** The video's title, to name the file by. */

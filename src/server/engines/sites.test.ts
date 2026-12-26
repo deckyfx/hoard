@@ -7,7 +7,15 @@ import {
   setDefaultTimeout,
   test,
 } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -23,7 +31,7 @@ import {
   request,
   startJobs,
 } from "../jobs/testKit.testing.ts";
-import type { DownloadEngine, EngineRequest } from "../ports/DownloadEngine.ts";
+import { type DownloadEngine, EngineError, type EngineRequest } from "../ports/DownloadEngine.ts";
 import type { ClaimPlugin } from "../ports/Plugins.ts";
 import { packageOf, programOf } from "../plugins/plugins.testing.ts";
 import { inputFile } from "./aria2.ts";
@@ -31,6 +39,7 @@ import { content, findTool, MEDIA_TOOLS } from "./fixture.testing.ts";
 import { startGuardProxy } from "./guardProxy.ts";
 import { withSites } from "./index.ts";
 import { makePageLookup } from "./lookup.ts";
+import { stagingDirectory } from "./partialFiles.ts";
 import { makeSites, type SiteMedia, type SiteRequest, type Sites } from "./sites.ts";
 import { configFile } from "./ytdlp.ts";
 
@@ -162,6 +171,8 @@ describe("asking a plugin", () => {
     const { sites } = await guarded();
     expect(await Effect.runPromise(sites.find(asked("/e/show")))).toEqual({
       url: address("/media/list.txt"),
+      // No id of its own, so its address.
+      identity: JSON.stringify(["Player", null, `player.test:${server?.port}/media/list.txt`]),
       kind: "hls",
       referer: "http://player.test/",
       userAgent: "Chrome",
@@ -210,7 +221,7 @@ describe("a download of an address a plugin is for", () => {
     url: "http://player.test/e/1",
     engine: "ytdlp",
     media: { kind: "video", maxHeight: null },
-    directory: "/nowhere",
+    directory: "",
     fileName: null,
     referer: null,
     userAgent: null,
@@ -225,28 +236,42 @@ describe("a download of an address a plugin is for", () => {
     cookies: [],
     headers: { Origin: "http://player.test" },
     plugin: "Player",
+    identity: "one",
     fileName: "My show",
   };
 
-  const run = async (media: SiteMedia | null, change: Partial<EngineRequest> = {}) => {
+  beforeAll(() => void Object.assign(job, { directory: mkdtempSync(join(root, "sites-")) }));
+
+  const run = async (
+    media: SiteMedia | null,
+    change: Partial<EngineRequest> = {},
+    attempt: Stream.Stream<never, EngineError> = Stream.empty,
+  ) => {
     const got: Array<EngineRequest> = [];
     const unused = () => Effect.die("not used here");
     const engine: DownloadEngine["Service"] = {
-      download: (one) => (got.push(one), Stream.empty),
+      download: (one) => (got.push(one), attempt),
       completed: unused,
       publish: unused,
       discard: unused,
     };
     const sites: Sites = { claims: () => media !== null, find: () => Effect.succeed(media) };
+    let failed: string | null = null;
     const failure = await Effect.runPromise(
       withSites(engine, sites)
         .download({ ...job, ...change }, () => {})
         .pipe(
           Stream.runDrain,
-          Effect.match({ onSuccess: () => null, onFailure: ({ reason }) => reason }),
+          Effect.match({
+            onSuccess: () => null,
+            onFailure: ({ _tag, reason }) => {
+              failed = _tag;
+              return reason;
+            },
+          }),
         ),
     );
-    return { got, failure };
+    return { got, failure, failed };
   };
 
   test("fetches the media, under the person's name for it if they gave one", async () => {
@@ -270,6 +295,42 @@ describe("a download of an address a plugin is for", () => {
     const { got, failure } = await run(found, { engine: "aria2", media: null });
     expect(got).toEqual([]);
     expect(failure).toStartWith("Player found a video stream");
+  });
+
+  test("a stopped download goes on only with the media it began", async () => {
+    const change = { jobId: "job-2" };
+    const staging = stagingDirectory(job.directory, change.jobId);
+    const partial = join(staging, "v.mp4");
+    const begin = () => {
+      mkdirSync(staging, { recursive: true });
+      writeFileSync(partial, "part");
+    };
+    await run(found, change);
+    begin();
+    await run({ ...found, url: "http://cdn.test/list.txt?token=new" }, change);
+    expect(existsSync(partial)).toBe(true);
+    await run({ ...found, identity: "two" }, change);
+    expect(existsSync(partial)).toBe(false);
+    // The plugin was turned off: the job's own address is another file.
+    begin();
+    await run(null, change);
+    expect(existsSync(partial)).toBe(false);
+    begin();
+    await run(null, change);
+    expect(existsSync(partial)).toBe(true);
+  });
+
+  test("a refusal keeps what an earlier attempt fetched", async () => {
+    const change = { jobId: "job-3" };
+    const refused = Stream.fail(new EngineError({ reason: "private.test is private" }));
+    const tags: Array<string> = [];
+    const attempt = () => run(found, change, refused).then(({ failed }) => tags.push(failed ?? ""));
+    await attempt();
+    const staging = stagingDirectory(job.directory, change.jobId);
+    mkdirSync(staging, { recursive: true });
+    writeFileSync(join(staging, "v.mp4"), "part");
+    await attempt();
+    expect(tags).toEqual(["EngineError", "ResumableFailure"]);
   });
 
   test("the headers reach both programs, and not on a command line", () => {

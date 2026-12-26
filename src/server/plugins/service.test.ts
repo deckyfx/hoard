@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -306,6 +307,21 @@ describe("what is installed", () => {
     mkdirSync(join(folder, ".new-abc"));
     expect(await start((plugins) => plugins.list)).toMatchObject([{ version: "1.0.0" }]);
     expect(existsSync(join(folder, ".new-abc"))).toBe(false);
+  });
+
+  test("a stop once an update is in place keeps the version it replaced to go back to", async () => {
+    await install();
+    for (const version of ["1.1.0", "1.2.0"]) {
+      site.publish(SOURCE, packageOf(version));
+      await start((plugins) => get(plugins, SOURCE, `v${version}`));
+    }
+    // As it is then: 1.1.0 put aside, and the version before that still there.
+    renameSync(join(folder, ".previous", "player"), join(folder, ".swap-player"));
+    cpSync(join(folder, "player"), join(folder, ".previous", "player"), { recursive: true });
+    expect(await start((plugins) => plugins.list)).toMatchObject([
+      { version: "1.2.0", previousVersion: "1.1.0" },
+    ]);
+    expect(folders()).toEqual([".previous", "player"]);
   });
 
   test("a stop while going back loses neither version, and turns nothing on", async () => {

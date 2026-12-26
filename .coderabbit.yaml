@@ -143,9 +143,9 @@ reviews:
         but nothing stops a plugin that goes around it, and Hoard does not promise that. An
         install is bound to what the dialog showed (id, name, version, description and sites)
         by the preview's digest; the program's own bytes are not shown to the admin and not
-        bound. A plugin is asked again before each attempt, and its new address continues the
-        same partial file: Hoard does not check that a resumed file is the same one, by the
-        owner's choice to keep file handling simple. Any API key may read GET
+        bound. A plugin is asked again before each attempt; a partial file is continued only
+        for the same media, told by the plugin's id for it, else by its address without the
+        query. The bytes themselves are not compared. Any API key may read GET
         /api/plugins/sites, the sites plugins are for, because the extension needs it.
     - path: "src/server/**"
       instructions: >-

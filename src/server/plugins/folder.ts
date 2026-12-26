@@ -3,7 +3,7 @@
  * `<id>/package.json`, `<id>/plugin.js` and `<id>/install.json`, which says
  * where it came from. `.previous/<id>` holds the version before it, `.new-…`
  * one that is being installed, and `.swap-<id>` the version in use while it
- * changes places with the one before it.
+ * changes places with the one before it or makes room for a new one.
  */
 import {
   existsSync,
@@ -111,8 +111,12 @@ export class PluginFolder {
       if (!name.startsWith(SWAP)) continue;
       const [id, aside] = [name.slice(SWAP.length), join(this.root, name)];
       if (!existsSync(this.at(id))) renameSync(aside, this.at(id));
-      else if (!existsSync(this.before(id))) renameSync(aside, this.before(id));
-      else rmSync(aside, { recursive: true, force: true });
+      else {
+        mkdirSync(join(this.root, PREVIOUS), { recursive: true, mode: 0o700 });
+        // Still there after an update: the version before the one put aside.
+        rmSync(this.before(id), { recursive: true, force: true });
+        renameSync(aside, this.before(id));
+      }
     }
     // Hoard was stopped between putting the old version aside and the new one in place.
     if (existsSync(join(this.root, PREVIOUS))) {
@@ -158,18 +162,19 @@ export class PluginFolder {
   place(staged: string, { found, record }: StoredPlugin): void {
     const { id } = found.hoard;
     writeFileSync(join(staged, RECORD), JSON.stringify(record, null, 2));
-    const replaced = existsSync(this.at(id));
-    if (replaced) {
-      mkdirSync(join(this.root, PREVIOUS), { recursive: true, mode: 0o700 });
-      rmSync(this.before(id), { recursive: true, force: true });
-      renameSync(this.at(id), this.before(id));
-    }
+    if (!existsSync(this.at(id))) return renameSync(staged, this.at(id));
+    // The version before stays until the new one is in place.
+    const aside = join(this.root, `${SWAP}${id}`);
+    renameSync(this.at(id), aside);
     try {
       renameSync(staged, this.at(id));
     } catch (error) {
-      if (replaced) renameSync(this.before(id), this.at(id));
+      renameSync(aside, this.at(id));
       throw error;
     }
+    mkdirSync(join(this.root, PREVIOUS), { recursive: true, mode: 0o700 });
+    rmSync(this.before(id), { recursive: true, force: true });
+    renameSync(aside, this.before(id));
   }
 
   /**
@@ -203,7 +208,8 @@ export class PluginFolder {
 
   /** Deletes a plugin and the version before it. */
   remove(id: string): void {
-    // The previous one first: alone, it would be put back at the next start.
+    // The others first: alone, one would be put back at the next start.
+    rmSync(join(this.root, `${SWAP}${id}`), { recursive: true, force: true });
     rmSync(this.before(id), { recursive: true, force: true });
     rmSync(this.at(id), { recursive: true, force: true });
   }

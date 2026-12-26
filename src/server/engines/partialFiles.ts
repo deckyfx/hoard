@@ -75,7 +75,34 @@ export const prepareStaging = (staging: string): string | null => {
   return null;
 };
 
-const removeStaging = (staging: string): void => rmSync(staging, { recursive: true, force: true });
+/** Which media the staging folder holds, when a plugin found it. Beside it, as all in it is the download's. */
+const mediaPath = (staging: string): string =>
+  join(dirname(dirname(staging)), "media", basename(staging));
+
+const removeStaging = (staging: string): void => {
+  rmSync(staging, { recursive: true, force: true });
+  rmSync(mediaPath(staging), { force: true });
+};
+
+/**
+ * Makes the staging folder one for this media: what an earlier attempt left of
+ * another is deleted, as a downloader would go on with it and mix the two.
+ *
+ * @param media - What tells the media apart; `null` for the job's own address.
+ * @returns Whether anything was deleted.
+ */
+export const stageOnly = (staging: string, media: string | null): boolean => {
+  const path = mediaPath(staging);
+  const mark = media && new Bun.CryptoHasher("sha256").update(media).digest("hex");
+  if ((existsSync(path) ? readFileSync(path, "utf8") : null) === mark) return false;
+  const other = hasStaged(staging);
+  removeStaging(staging);
+  if (mark !== null) {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    writeFileSync(path, mark);
+  }
+  return other;
+};
 
 /**
  * The note that a job's transfer is complete. It is outside the staging folder

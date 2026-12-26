@@ -309,10 +309,10 @@ A plugin is a GitHub release with two files. `package.json` says what it is for:
 The release's tag is `v` and that version. `plugin.js` is one bundled file that Hoard runs with Bun,
 once per question. It reads one line of JSON-RPC on its standard input and prints one line back:
 
-| Method    | `params`                                                         | `result`                                                                  |
-| --------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `info`    | none                                                             | the `hoard` section and the `version`, the same as in `package.json`      |
-| `resolve` | `url`, `referer`, `userAgent`, `cookies` (each `name` + `value`) | `url`, `kind` (`file`, `hls` or `dash`), and optional `headers` + `title` |
+| Method    | `params`                                                         | `result`                                                                                                                                                                                         |
+| --------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `info`    | none                                                             | the `hoard` section and the `version`, the same as in `package.json`                                                                                                                             |
+| `resolve` | `url`, `referer`, `userAgent`, `cookies` (each `name` + `value`) | `url`, `kind` (`file`, `hls` or `dash`), and optional `headers`, `title` + `id` (what tells this media from others, the same each time; a stopped download goes on only with the media it began) |
 
 A failure is an `error` with a `message`, which is shown on the download. It has 30 seconds to
 answer, and is asked again before each attempt, as such addresses expire. Its requests go through

@@ -30,6 +30,8 @@ export interface SiteMedia extends SiteRequest {
   readonly headers: Readonly<Record<string, string>>;
   /** The plugin's name, for the job's log. */
   readonly plugin: string;
+  /** The same for the same media, whatever its address is by now. */
+  readonly identity: string;
   /** A name for the file: the video's title, else what the address ends with. `null` leaves it to the server. */
   readonly fileName: string | null;
 }
@@ -77,6 +79,7 @@ const mediaRequest = (request: SiteRequest, plugin: string, media: PluginMedia):
     else if (/^user-agent$/i.test(name)) userAgent = value;
     else headers[name] = value;
   }
+  const { host, pathname } = new URL(media.url);
   return {
     url: media.url,
     kind: media.kind,
@@ -86,6 +89,7 @@ const mediaRequest = (request: SiteRequest, plugin: string, media: PluginMedia):
     cookies: request.cookies,
     headers,
     plugin,
+    identity: JSON.stringify([plugin, media.id ?? null, media.id ? null : host + pathname]),
     fileName: nameOf(request.url, media),
   };
 };
