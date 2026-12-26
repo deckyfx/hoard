@@ -75,6 +75,7 @@ const setup = (
   const pages = fakeLookup(options.lookup);
   const names: Record<string, string[]> = {
     "files.example": [PUBLIC],
+    "player.example": [PUBLIC],
     "internal.example": ["10.0.0.5"],
     "both.example": [PUBLIC, "127.0.0.1"],
     "allowed.lan": ["192.168.1.10"],
@@ -472,6 +473,18 @@ describe("auto jobs", () => {
       });
     }
     expect(engine.started.map((one) => one.engine)).toEqual(["aria2", "aria2"]);
+  });
+
+  test("an address a plugin is for is looked up, though it was sent as a file", async () => {
+    const { pages, start } = setup();
+    const jobs = start();
+    for (const engine of [{}, { engine: "aria2" }] as const) {
+      const job = await jobs.run((service) =>
+        service.create(request("http://player.example/e/1", engine), CREATOR),
+      );
+      expect(job).toMatchObject({ engine: "auto" });
+    }
+    await eventually(() => pages.asked.length === 2);
   });
 
   test("a failed lookup fails the job with its reason", async () => {

@@ -13,6 +13,15 @@ import {
   type JobState,
 } from "../domain/Job.ts";
 import {
+  type InstalledPlugin,
+  type MarketPlugin,
+  matchesHost,
+  type PluginMarket,
+  PluginNotFound,
+  type PluginPreview,
+  PluginRefused,
+} from "../domain/Plugin.ts";
+import {
   EjsEngineUnavailable,
   type EjsEngine,
   type ToolId,
@@ -30,7 +39,9 @@ import { lastPlace, placesAfterMove } from "../domain/queue.ts";
 import { fakeLookup } from "./jobs/testKit.testing.ts";
 import { Jobs } from "./ports/Jobs.ts";
 import type { PageLookup } from "./ports/PageLookup.ts";
+import { Plugins } from "./ports/Plugins.ts";
 import { Tools } from "./ports/Tools.ts";
+import { readAddress } from "./plugins/release.ts";
 import { SESSION_COOKIE } from "./routes/access.ts";
 
 /** A key every test database holds, named `laptop`. */
@@ -277,6 +288,151 @@ export const fakeTools = (tools: ToolList = TEST_TOOLS): Layer.Layer<Tools> =>
     };
   });
 
+/** A plugin that is installed in tests, for `player.example`. */
+export const TEST_PLUGIN: InstalledPlugin = {
+  id: "player",
+  name: "Example player",
+  version: "1.0.0",
+  description: "Finds the video of the example player.",
+  match: ["player.example", "*.player.example"],
+  source: "hoard-test/plugin-player",
+  installedAt: "2026-12-26T10:00:00.000Z",
+  enabled: true,
+  previousVersion: null,
+};
+
+/** A plugin of the test market that is not installed, for `clips.example`. */
+export const TEST_MARKET_PLUGIN: MarketPlugin = {
+  id: "clips",
+  source: "hoard-test/plugin-clips",
+  name: "Example clips",
+  description: "Finds the clips of the example site.",
+};
+
+/** What {@link fakePlugins} finds on "GitHub": a newer player, and the clips. */
+const TEST_RELEASES: ReadonlyArray<
+  Omit<PluginPreview, "installed" | "added" | "latest" | "tag" | "digest">
+> = [
+  {
+    source: "hoard-test/plugin-player",
+    id: "player",
+    name: "Example player",
+    version: "1.1.0",
+    description: "Finds the video of the example player.",
+    match: ["player.example", "*.player.example", "player-two.example"],
+  },
+  {
+    source: TEST_MARKET_PLUGIN.source,
+    id: "clips",
+    name: "Example clips",
+    version: "0.3.0",
+    description: TEST_MARKET_PLUGIN.description,
+    match: ["clips.example"],
+  },
+];
+
+/**
+ * {@link Plugins} in memory that runs nothing and asks no one: "GitHub" has
+ * a newer {@link TEST_PLUGIN} and {@link TEST_MARKET_PLUGIN}.
+ */
+export const fakePlugins = (
+  first: ReadonlyArray<InstalledPlugin> = [TEST_PLUGIN],
+  market: Partial<PluginMarket> = {},
+): Layer.Layer<Plugins> =>
+  Layer.sync(Plugins, () => {
+    const now = new Map(first.map((plugin) => [plugin.id, plugin]));
+    const before = new Map<string, InstalledPlugin>();
+    const find = (id: string) =>
+      Effect.suspend(() => {
+        const plugin = now.get(id);
+        return plugin ? Effect.succeed(plugin) : Effect.fail(new PluginNotFound({ id }));
+      });
+    const store = (plugin: InstalledPlugin) => {
+      now.set(plugin.id, plugin);
+      return plugin;
+    };
+    const releaseOf = (address: string) =>
+      Effect.suspend(() => {
+        const source = readAddress(address)?.source;
+        const found = TEST_RELEASES.find((release) => release.source === source);
+        return found
+          ? Effect.succeed(found)
+          : Effect.fail(new PluginRefused({ reason: "No plugin found there." }));
+      });
+    return {
+      list: Effect.sync(() => [...now.values()]),
+      sites: Effect.sync(() => ({
+        match: [...now.values()].filter(({ enabled }) => enabled).flatMap(({ match }) => match),
+      })),
+      market: () =>
+        Effect.sync(() => ({
+          plugins: [
+            {
+              id: TEST_PLUGIN.id,
+              source: "hoard-test/plugin-player",
+              name: TEST_PLUGIN.name,
+              description: "Finds the video of the example player.",
+            },
+            TEST_MARKET_PLUGIN,
+          ],
+          current: true,
+          ...market,
+        })),
+      claim: (url) => {
+        const host = new URL(url).hostname;
+        const plugin = [...now.values()].find((one) => one.enabled && matchesHost(one.match, host));
+        return plugin === undefined
+          ? null
+          : { id: plugin.id, name: plugin.name, script: "/nowhere/plugin.js" };
+      },
+      preview: (address) =>
+        Effect.map(releaseOf(address), (found) => {
+          const installed = now.get(found.id);
+          return {
+            ...found,
+            tag: `v${found.version}`,
+            latest: true,
+            digest: `digest of ${found.version}`,
+            installed: installed?.version ?? null,
+            added: found.match.filter((host) => installed?.match.includes(host) !== true),
+          };
+        }),
+      install: (source, _tag, digest) =>
+        Effect.gen(function* () {
+          const found = yield* releaseOf(source);
+          if (digest !== `digest of ${found.version}`) {
+            return yield* new PluginRefused({ reason: "This release has changed." });
+          }
+          const replaced = now.get(found.id);
+          if (replaced) before.set(found.id, replaced);
+          return store({
+            ...found,
+            installedAt: "2026-12-26T11:00:00.000Z",
+            enabled: replaced?.enabled ?? true,
+            previousVersion: replaced?.version ?? null,
+          });
+        }),
+      setEnabled: (id, enabled) => Effect.map(find(id), (plugin) => store({ ...plugin, enabled })),
+      goBack: (id) =>
+        Effect.gen(function* () {
+          const plugin = yield* find(id);
+          const previous = before.get(id);
+          if (previous === undefined) {
+            return yield* new PluginRefused({
+              reason: "There is no earlier version to go back to.",
+            });
+          }
+          before.set(id, plugin);
+          return store({ ...previous, previousVersion: plugin.version });
+        }),
+      remove: (id) =>
+        Effect.map(find(id), () => {
+          now.delete(id);
+          before.delete(id);
+        }),
+    };
+  });
+
 /** In-memory jobs that never download anything. */
 const fakeJobs = Layer.sync(Jobs, () => {
   const jobs = new Map<string, Job>();
@@ -372,7 +528,7 @@ const fakeJobs = Layer.sync(Jobs, () => {
 });
 
 /**
- * A runtime over fake jobs, a fake lookup (see `fakeLookup`), fake tools and
+ * A runtime over fake jobs, a fake lookup (see `fakeLookup`), fake tools, fake plugins and
  * the real stores, for tests of the routes and their clients.
  *
  * @param storage - The stores; {@link memoryStorage} unless given.
@@ -383,7 +539,8 @@ export const testRuntime = (
   storage: Layer.Layer<Storage> = memoryStorage,
   tools: ToolList = TEST_TOOLS,
   lookup: Layer.Layer<PageLookup> = fakeLookup().layer,
-) => ManagedRuntime.make(Layer.mergeAll(fakeJobs, lookup, fakeTools(tools), storage));
+) =>
+  ManagedRuntime.make(Layer.mergeAll(fakeJobs, lookup, fakeTools(tools), fakePlugins(), storage));
 
 /** Something that answers requests, such as the app. */
 interface Handler {

@@ -1100,6 +1100,13 @@
     }
   }
 
+  /* The Plugin market's cards: as many beside each other as fit. */
+  .plugin-market {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+    gap: 1rem;
+  }
+
   /* Cards side by side where there is room for two. */
   .settings-columns {
     align-items: start;

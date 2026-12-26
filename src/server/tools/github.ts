@@ -27,6 +27,14 @@ const RECENT_RELEASES = 30;
  */
 export class UpdateProblem extends Error {
   override readonly name = "UpdateProblem";
+
+  /** @param status - GitHub's answer, when it was one that refused. */
+  constructor(
+    message: string,
+    readonly status: number | null = null,
+  ) {
+    super(message);
+  }
 }
 
 /** Where requests go, and which hosts a download may come from. */
@@ -160,7 +168,7 @@ const refusal = (response: Response): UpdateProblem => {
       `GitHub's limit of 60 checks an hour for this address was reached. Try again${at}.`,
     );
   }
-  return new UpdateProblem(`GitHub answered ${response.status}.`);
+  return new UpdateProblem(`GitHub answered ${response.status}.`, response.status);
 };
 
 /** The GitHub client that checks for and downloads updates. */

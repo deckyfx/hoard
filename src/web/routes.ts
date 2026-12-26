@@ -32,6 +32,8 @@ export const AppRoute = Route.union({
   Categories: Route.make("/settings/categories"),
   Capture: Route.make("/settings/capture"),
   Tools: Route.make("/settings/tools"),
+  Plugins: Route.make("/settings/plugins"),
+  PluginMarket: Route.make("/settings/plugins/market"),
   About: Route.make("/settings/about"),
   Setup: Route.make("/setup"),
   NotFound: Route.make("/*"),

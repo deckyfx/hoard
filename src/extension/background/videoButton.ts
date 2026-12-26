@@ -3,6 +3,7 @@ import { DEFAULT_CAPTURE_RULES, onSite } from "../../domain/captureMatch.ts";
 import { grantedFeatures } from "../shared/grants.ts";
 import {
   confirmInWindow,
+  framesOf,
   partitionOf,
   storeOf,
   streamHandoff,
@@ -37,8 +38,9 @@ const press = async (src: string, sender: chrome.runtime.MessageSender): Promise
     return confirmInWindow(await streamHandoff(tab, target.stream, found));
   }
   if (!isDownloadable(target.url)) return;
-  const [storeId, partitionKey] = await Promise.all([
+  const [storeId, frames, partitionKey] = await Promise.all([
     storeOf(tab.id),
+    target.kind === "page" ? framesOf(tab.id) : [],
     // Once the frame shows another document, the site's ordinary cookies alone are sent.
     partitionOf(tab.id, frameId, documentId),
   ]);
@@ -48,6 +50,7 @@ const press = async (src: string, sender: chrome.runtime.MessageSender): Promise
     frameUrl: frameId === 0 ? null : frameUrl,
     storeId,
     partitionKey,
+    ...(target.kind === "page" ? { title: tab.title ?? "", frames } : {}),
   });
 };
 

@@ -5,7 +5,7 @@
  * Both menu items are sent by hand, so neither looks at the popup's pause
  * switch: it pauses only what Hoard would catch on its own, streams and downloads.
  */
-import { confirmInWindow, partitionOf, storeOf } from "../shared/handoffWindow.ts";
+import { confirmInWindow, framesOf, partitionOf, storeOf } from "../shared/handoffWindow.ts";
 import { handoffFrom, pageHandoffFrom } from "./handoff.ts";
 import { keepContentScripts } from "./contentScripts.ts";
 import { answerNotifications } from "./notices.ts";
@@ -44,16 +44,17 @@ chrome.runtime.onInstalled.addListener(({ reason }) => {
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== MENU_ID && info.menuItemId !== PAGE_MENU_ID) return;
-  // Both lookups start before anything is awaited, so the frame has had the
+  // These lookups start before anything is awaited, so the frame has had the
   // least time to move to another site. `OnClickData` has no document id.
-  const [storeId, partitionKey] = await Promise.all([
+  const [storeId, partitionKey, frames] = await Promise.all([
     storeOf(tab?.id),
     partitionOf(tab?.id, info.frameId),
+    info.menuItemId === PAGE_MENU_ID ? framesOf(tab?.id) : [],
   ]);
   const pending =
     info.menuItemId === MENU_ID
       ? handoffFrom(info, storeId, partitionKey)
-      : pageHandoffFrom(info, storeId, partitionKey);
+      : pageHandoffFrom(info, storeId, partitionKey, { title: tab?.title ?? "", frames });
   if (pending === null) return;
   await confirmInWindow(pending);
 });

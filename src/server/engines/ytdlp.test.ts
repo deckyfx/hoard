@@ -311,6 +311,13 @@ describe("yt-dlp's output", () => {
         "ERROR: Unable to connect to proxy http://hoard:secret-pw@127.0.0.1:4000/ (refused)",
       ),
     ).toBe("Unable to connect to proxy http://127.0.0.1:4000/ (refused)");
+    // A site's id is kept, but not one so long that it hides what went wrong.
+    expect(errorReason("ERROR: [site] abc123: Video unavailable")).toBe(
+      "[site] abc123: Video unavailable",
+    );
+    expect(errorReason(`ERROR: [generic] ${"aB3_".repeat(100)}: HTTP Error 403: Forbidden`)).toBe(
+      "[generic] HTTP Error 403: Forbidden",
+    );
     expect(errorReason("WARNING: something")).toBeNull();
     // A warning goes to the job's log, cleaned the same way.
     expect(

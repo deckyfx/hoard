@@ -18,6 +18,7 @@ import {
   type JobState,
   UrlRefused,
 } from "../domain/Job.ts";
+import type { InstalledPlugin, PluginMarket } from "../domain/Plugin.ts";
 import type { ToolList } from "../domain/Tools.ts";
 import { type App, createApp } from "../server/app.ts";
 import type { LoginLimiter } from "../server/auth/limits.ts";
@@ -27,6 +28,7 @@ import { migrateDatabase } from "../server/db/migrate.ts";
 import { Jobs } from "../server/ports/Jobs.ts";
 import { SESSION_COOKIE } from "../server/routes/access.ts";
 import {
+  fakePlugins,
   fakeTools,
   memoryStorage,
   TEST_ADMIN,
@@ -241,6 +243,10 @@ export interface ServerSetup {
   readonly fresh?: boolean;
   /** What `GET /api/tools` lists; the four programs from the image, working, unless given. */
   readonly tools?: ToolList;
+  /** The installed plugins; one, unless given. */
+  readonly plugins?: ReadonlyArray<InstalledPlugin>;
+  /** What the plugin market answers differently. */
+  readonly market?: Partial<PluginMarket>;
   readonly loginLimiter?: LoginLimiter;
   /** How long a bulk action waits for its answers, in ms; the real 30 s unless a test is in a hurry. */
   readonly batchDeadline?: number;
@@ -259,6 +265,8 @@ export const testServer = ({
   missingFiles = [],
   fresh = false,
   tools = TEST_TOOLS,
+  plugins,
+  market,
   loginLimiter,
   url = "/",
   batchDeadline,
@@ -267,6 +275,7 @@ export const testServer = ({
     Layer.mergeAll(
       seededJobs(jobs, new Set(missingFiles)),
       fakeTools(tools),
+      fakePlugins(plugins, market),
       fakeLookup().layer,
       fresh ? emptyStorage : memoryStorage,
     ),

@@ -22,6 +22,12 @@ import {
 import type { CaptureRulesRefused } from "../../domain/Capture.ts";
 import type { CategoryNotFound, CategoryRefused } from "../../domain/Category.ts";
 import type { FileRefused, InvalidJobState, JobNotFound, UrlRefused } from "../../domain/Job.ts";
+import type {
+  PluginBusy,
+  PluginNotFound,
+  PluginRefused,
+  PluginUnavailable,
+} from "../../domain/Plugin.ts";
 import type { LookupBusy, LookupFailed } from "../../domain/Resolve.ts";
 import type {
   EjsEngineUnavailable,
@@ -36,6 +42,7 @@ import { ApiKeys } from "../ports/ApiKeys.ts";
 import type { Categories } from "../ports/Categories.ts";
 import type { Jobs } from "../ports/Jobs.ts";
 import type { PageLookup } from "../ports/PageLookup.ts";
+import type { Plugins } from "../ports/Plugins.ts";
 import type { Settings } from "../ports/Settings.ts";
 import type { Tools } from "../ports/Tools.ts";
 
@@ -45,7 +52,7 @@ export class InvalidQuery extends Schema.TaggedError<InvalidQuery>()("InvalidQue
 }) {}
 
 /** Services a route's effect may use. */
-type Services = Jobs | PageLookup | ApiKeys | Admins | Settings | Tools | Categories;
+type Services = Jobs | PageLookup | ApiKeys | Admins | Settings | Tools | Categories | Plugins;
 
 /** Runtime the routes run their effects on. */
 export type ApiRuntime = ManagedRuntime.ManagedRuntime<Services, never>;
@@ -85,7 +92,11 @@ export type Failure =
   | ToolBusy
   | ToolVersionChanged
   | ToolUpdateFailed
-  | EjsEngineUnavailable;
+  | EjsEngineUnavailable
+  | PluginNotFound
+  | PluginBusy
+  | PluginRefused
+  | PluginUnavailable;
 
 const STATUS = {
   UrlRefused: 400,
@@ -96,6 +107,7 @@ const STATUS = {
   JobNotFound: 404,
   ApiKeyNotFound: 404,
   ToolNotFound: 404,
+  PluginNotFound: 404,
   CategoryNotFound: 404,
   InvalidJobState: 409,
   FileRefused: 409,
@@ -103,6 +115,7 @@ const STATUS = {
   ApiKeyExists: 409,
   SetupDone: 409,
   ToolBusy: 409,
+  PluginBusy: 409,
   ToolVersionChanged: 409,
   EjsEngineUnavailable: 409,
   CaptureRulesRefused: 422,
@@ -111,12 +124,14 @@ const STATUS = {
   InvalidQuery: 422,
   LookupFailed: 422,
   ToolNotUpdatable: 422,
+  PluginRefused: 422,
   TooManyStreams: 429,
   // Busy, as for sign-ins: the caller may try again shortly.
   LookupBusy: 429,
   LoginThrottled: 429,
   LoginBusy: 429,
   ToolUpdateFailed: 502,
+  PluginUnavailable: 502,
 } as const;
 
 /** A status a failed request can get. */
@@ -173,6 +188,12 @@ const describe = (failure: Failure): string => {
       return "No such category";
     case "ToolNotFound":
       return "No such tool";
+    case "PluginNotFound":
+      return "No such plugin";
+    case "PluginBusy":
+      return "Another plugin is being installed, changed or removed";
+    case "PluginRefused":
+    case "PluginUnavailable":
     case "ToolNotUpdatable":
     case "ToolUpdateFailed":
       return failure.reason;

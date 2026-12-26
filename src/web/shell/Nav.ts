@@ -59,6 +59,8 @@ const SETTINGS_ROUTES: ReadonlySet<AppRoute["_tag"]> = new Set([
   "Capture",
   "Keys",
   "Tools",
+  "Plugins",
+  "PluginMarket",
   "About",
 ]);
 
@@ -180,6 +182,24 @@ export const settingsSections = (
         href: AppRoute.Tools.href(),
         count: null,
         current: route._tag === "Tools",
+      },
+      {
+        key: "plugins",
+        label: "Plugins",
+        hint: "Programs that find the video on sites Hoard can't read by itself",
+        icon: "plugin",
+        href: AppRoute.Plugins.href(),
+        count: null,
+        current: route._tag === "Plugins",
+      },
+      {
+        key: "plugin-market",
+        label: "Plugin market",
+        hint: "Plugins to install with a click",
+        icon: "market",
+        href: AppRoute.PluginMarket.href(),
+        count: null,
+        current: route._tag === "PluginMarket",
       },
       {
         key: "about",

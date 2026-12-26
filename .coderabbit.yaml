@@ -6,13 +6,12 @@ reviews:
     proxy. Do not count the plain HTTP listener, a non-loopback bind without TLS, or unenforced
     protected ingress as a security risk.
 
-    It is meant for its owner and people the owner trusts, not for public use. There may be
-    several users, but they are not adversaries. Do not count tenant isolation, per-user quotas
+    It is meant for its owner and people the owner trusts, not for public use. Users are not adversaries. Do not count tenant isolation, per-user quotas
     or ownership, or operators racing each other as risks. Authentication bypass, leaked
     keys, passwords or cookies, and requests to internal hosts still count.
 
     Callers: an admin does everything; an API key may use only the
-    jobs API and GET /api/me. Every caller controls every job by design. A job never depends on its caller.
+    jobs API, GET /api/me and /api/plugins/sites. Plugins are trusted, not sandboxed. Every caller controls every job by design. A job never depends on its caller.
 
     Until the first admin exists, the setup key (logged at start, 0600 file) alone guards
     POST /api/setup; its 192 random bits are why wrong keys get no back-off, by design. A server
@@ -136,6 +135,29 @@ reviews:
         is gone, so the window shows Removed even if the saved server was changed to another
         Hoard meanwhile, including between confirming a download and the window's first poll.
         Do not report that.
+    - path: "src/server/{plugins,engines}/**"
+      instructions: >-
+        Settled design for plugins, so do not report it again. A plugin is a program the admin
+        chose to trust: it runs with Hoard's own rights and is not sandboxed, as the README and
+        the install dialog say. It is given the guard proxy, which refuses internal addresses,
+        but nothing stops a plugin that goes around it, and Hoard does not promise that. An
+        install is bound to what the dialog showed (id, name, version, description and sites)
+        by the preview's digest; the program's own bytes are not shown to the admin and not
+        bound. A plugin is asked again before each attempt; a partial file is continued only
+        for the same media, told by the plugin's id for it, else by its address without the
+        query. The bytes themselves are not compared. A rollback that fails only because the
+        folder turns unwritable between two renames is not handled. An enabled plugin
+        takes every request for its sites, direct files too, by design. Also left as they
+        are: a second failure during the startup recovery of an interrupted update may
+        drop the older version; a removal that fails halfway may have dropped the earlier
+        version; only the first host of a plugin's new address is checked before the old
+        partial file is deleted, not where it redirects; startup recovery that fails for one
+        folder may still put the earlier version live. A plugin's headers go to every redirect
+        hop, in the size probe as in the aria2 and yt-dlp download, so scoping them in the
+        probe alone would protect nothing; cookies are scoped per hop. A format picked in a
+        preview is a preference applied to whatever the plugin answers at download time, by
+        design. Any API key may read GET
+        /api/plugins/sites, the sites plugins are for, because the extension needs it.
     - path: "src/server/**"
       instructions: >-
         Two kinds of caller. An admin signs in with username and password and gets the

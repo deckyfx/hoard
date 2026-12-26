@@ -17,6 +17,7 @@ import { Jobs } from "../ports/Jobs.ts";
 import {
   type Call,
   call,
+  fakePlugins,
   fakeTools,
   logText,
   memoryDatabase,
@@ -537,6 +538,7 @@ describe("progress streams of a session", () => {
       Layer.mergeAll(
         storage,
         fakeTools(),
+        fakePlugins(),
         fakeLookup().layer,
         Layer.succeed(Jobs, {
           create: () => Effect.die("unused"),
@@ -841,6 +843,7 @@ describe("progress streams and a second connection to the database", () => {
       Layer.mergeAll(
         storageLayer(path),
         fakeTools(),
+        fakePlugins(),
         fakeLookup().layer,
         Layer.succeed(Jobs, {
           create: () => Effect.die("unused"),

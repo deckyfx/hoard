@@ -18,6 +18,8 @@ export interface ProbeInput {
   readonly referer: string | null;
   readonly userAgent: string | null;
   readonly cookies: ReadonlyArray<Cookie>;
+  /** Sent too, for media a plugin found. */
+  readonly headers?: Readonly<Record<string, string>>;
 }
 
 /** What a probe found: the facts to show, and a file name the server gave, if any. */
@@ -36,17 +38,17 @@ const plain = (value: string | null, max: number): string | null => {
 };
 
 /**
- * The `Cookie` header for one request: the cookies whose domain, path and
- * secure flag match the address, and that have not expired, as a browser
- * and aria2 pick them.
+ * The cookies that go with one request: those whose domain, path and secure
+ * flag match the address, and that have not expired, as a browser and aria2
+ * pick them.
  */
-export const cookieHeader = (
+export const cookiesFor = (
   cookies: ReadonlyArray<Cookie>,
   url: URL,
   now: number = Date.now(),
-): string | null => {
+): ReadonlyArray<Cookie> => {
   const host = url.hostname.toLowerCase();
-  const matching = cookies.filter((cookie) => {
+  return cookies.filter((cookie) => {
     const domain = cookie.domain.replace(/^\.+/, "").toLowerCase();
     const domainOk = cookie.hostOnly
       ? host === domain
@@ -58,6 +60,15 @@ export const cookieHeader = (
     const fresh = cookie.expirationDate === undefined || cookie.expirationDate * 1000 > now;
     return domain !== "" && domainOk && pathOk && secureOk && fresh;
   });
+};
+
+/** The `Cookie` header for one request, from {@link cookiesFor}; `null` for none. */
+export const cookieHeader = (
+  cookies: ReadonlyArray<Cookie>,
+  url: URL,
+  now: number = Date.now(),
+): string | null => {
+  const matching = cookiesFor(cookies, url, now);
   return matching.length === 0
     ? null
     : matching.map((cookie) => `${cookie.name}=${cookie.value}`).join("; ");
@@ -122,7 +133,11 @@ export const probeFile = async (
   const signal = AbortSignal.timeout(timeoutMs);
   try {
     for (let hops = 0; hops <= MAX_REDIRECTS; hops += 1) {
-      const headers: Record<string, string> = { range: "bytes=0-0", "accept-encoding": "identity" };
+      const headers: Record<string, string> = {
+        ...input.headers,
+        range: "bytes=0-0",
+        "accept-encoding": "identity",
+      };
       if (input.userAgent !== null) headers["user-agent"] = input.userAgent;
       if (input.referer !== null) headers["referer"] = input.referer;
       const cookie = cookieHeader(input.cookies, url);

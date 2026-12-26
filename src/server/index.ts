@@ -14,7 +14,9 @@ import { storageLayer } from "./db/index.ts";
 import { jobsLayer } from "./jobs/index.ts";
 import { ytdlpFromToolPaths } from "./engines/ytdlp.ts";
 import { Admins } from "./ports/Admins.ts";
+import { Plugins } from "./ports/Plugins.ts";
 import { ToolPaths } from "./ports/ToolPaths.ts";
+import { pluginsLayer } from "./plugins/service.ts";
 import { toolLocation } from "./tools/paths.ts";
 import { locator, toolsLayer } from "./tools/service.ts";
 import { ARIA2 } from "./tools/specs.ts";
@@ -66,9 +68,11 @@ const main = async (args: ReadonlyArray<string>): Promise<void> => {
     toolsDir: envConfig.TOOLS_DIR,
     locate: locator(envConfig.TOOL_PINS, envConfig.TOOLS_IMAGE_DIR, envConfig.TOOLS_DIR),
   });
+  const plugins = pluginsLayer({ folder: envConfig.PLUGINS_DIR });
   const jobs = Layer.unwrap(
     Effect.gen(function* () {
       const paths = yield* ToolPaths;
+      const { claim } = yield* Plugins;
       return jobsLayer({
         downloadDir: envConfig.DOWNLOAD_DIR,
         secret,
@@ -77,11 +81,12 @@ const main = async (args: ReadonlyArray<string>): Promise<void> => {
         // restart. The cache is shared by all jobs, beside the database, so it outlives images.
         ytdlp: ytdlpFromToolPaths(paths, join(dataDir, "cache", "yt-dlp")),
         allowedHosts: envConfig.ALLOWED_HOSTS,
+        claimPlugin: claim,
       });
     }),
   );
   const runtime = ManagedRuntime.make(
-    jobs.pipe(Layer.provideMerge(tools), Layer.provideMerge(storage)),
+    jobs.pipe(Layer.provideMerge(Layer.mergeAll(tools, plugins)), Layer.provideMerge(storage)),
   );
   // Build the layers now, so a bad setting stops the start and queued jobs resume.
   await runtime.context();

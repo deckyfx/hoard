@@ -85,6 +85,11 @@ class EnvConfig {
     return resolve(Bun.env["TOOLS_IMAGE_DIR"] || "/opt/hoard/tools");
   }
 
+  /** Where installed plugins are kept: `<data dir>/plugins` unless set. */
+  get PLUGINS_DIR(): string {
+    return resolve(Bun.env["PLUGINS_DIR"] || join(dirname(this.DATABASE_PATH), "plugins"));
+  }
+
   /** Hosts downloads may use although they resolve to private addresses. */
   get ALLOWED_HOSTS(): ReadonlyArray<string> {
     return (Bun.env["ALLOWED_HOSTS"] ?? "")

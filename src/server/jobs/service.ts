@@ -808,7 +808,10 @@ export const jobCoreLayer = (
             const record: JobRecord = {
               id,
               url: url.href,
-              engine: input.engine ?? "aria2",
+              engine:
+                (input.engine ?? "aria2") === "aria2" && lookup.claims(url.href)
+                  ? "auto"
+                  : (input.engine ?? "aria2"),
               // An `auto` job gets the default choice when it is settled.
               media,
               fileName,

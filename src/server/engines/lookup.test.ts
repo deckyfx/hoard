@@ -474,7 +474,7 @@ const lookupWith = async (
     },
     proxy,
     guard,
-    bounds,
+    { bounds },
   );
   const resolve = (url: string, extra: Partial<ResolveRequest> = {}) =>
     Effect.runPromise(lookup.resolve({ url, cookies: [], ...extra }).pipe(Effect.result));

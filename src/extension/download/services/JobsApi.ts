@@ -24,6 +24,8 @@ export class JobsApi extends Context.Service<
     resolve(input: ResolveRequest): Effect.Effect<Resolved, ApiError>;
     /** What a download can be put in, `other` last. */
     readonly categories: Effect.Effect<ReadonlyArray<Category>, ApiError>;
+    /** The hosts the server's plugins find media on. */
+    readonly pluginSites: Effect.Effect<ReadonlyArray<string>, ApiError>;
     control(id: string, action: JobAction): Effect.Effect<Job, ApiError>;
     /**
      * Removes the job: an unfinished one is stopped and its partial files are
@@ -122,6 +124,9 @@ export class JobsApi extends Context.Service<
             request(() => client.api.jobs.resolve.post({ ...input, cookies: [...cookies] })),
           ),
         categories: Effect.flatMap(connect, (client) => request(() => client.api.categories.get())),
+        pluginSites: Effect.flatMap(connect, (client) =>
+          request(() => client.api.plugins.sites.get()),
+        ).pipe(Effect.map(({ match }) => match)),
         control: (id, action) =>
           Effect.flatMap(connect, (client) =>
             request(() => client.api.jobs({ id })[action].post()),

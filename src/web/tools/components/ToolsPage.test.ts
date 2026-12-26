@@ -283,6 +283,8 @@ describe("Tools: in the dashboard", () => {
       ["Browser capture", "download", false],
       ["API keys", "key", false],
       ["Tools", "tools", true],
+      ["Plugins", "plugin", false],
+      ["Plugin market", "market", false],
       ["About", "about", false],
     ]);
   });

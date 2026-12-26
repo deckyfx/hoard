@@ -3,6 +3,7 @@ import {
   chmodSync,
   existsSync,
   linkSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -13,11 +14,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import {
+  clearStaging,
   isComplete,
   markComplete,
   prepareStaging,
   publishStaged,
   removeJobFiles,
+  stageOnly,
   shownFileName,
   stagingDirectory,
 } from "./partialFiles.ts";
@@ -187,4 +190,23 @@ describe("publishing again", () => {
     expect(isComplete(staging)).toBe(true);
     expect(publishStaged(staging, directory, () => "").fileName).toBe("a.bin");
   });
+});
+
+test("a download that starts over keeps which media it is of", () => {
+  const staging = join(mkdtempSync(join(tmpdir(), "hoard-media-")), ".hoard", "partial", "job");
+  const partial = join(staging, "v.mp4");
+  const begin = () => {
+    mkdirSync(staging, { recursive: true });
+    writeFileSync(partial, "part");
+  };
+  stageOnly(staging, "one");
+  begin();
+  clearStaging(staging);
+  begin();
+  expect(stageOnly(staging, "one")).toBe(false);
+  expect(existsSync(partial)).toBe(true);
+  removeJobFiles(staging);
+  begin();
+  expect(stageOnly(staging, "one")).toBe(true);
+  rmSync(dirname(dirname(dirname(staging))), { recursive: true, force: true });
 });

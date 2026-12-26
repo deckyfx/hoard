@@ -154,6 +154,8 @@ describe("Shell: the settings area and the speed limit", () => {
           ["General", "Categories", "/settings/categories"],
           ["Access", "API keys 2", "/keys"],
           ["System", "Tools", "/settings/tools"],
+          ["System", "Plugins", "/settings/plugins"],
+          ["System", "Plugin market", "/settings/plugins/market"],
           ["System", "About", "/settings/about"],
         ] as const) {
           yield* eventually(
